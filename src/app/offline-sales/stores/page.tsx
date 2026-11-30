@@ -1,4 +1,5 @@
 'use client';
+import { dispatchAsStoreOrder } from '@/lib/store-records';
 
 import NumberInput from '@/components/common/NumberInput';
 import PaymentTermsField from '@/components/stores/PaymentTermsField';
@@ -461,7 +462,9 @@ export default function StoresPage() {
   };
 
   const areaAnalyses = useMemo(() => {
-    const orders = canViewSelling ? db.getSecondaryOrders() : [];
+    const ownOrders = db.getSecondaryOrders();
+    const known = new Set(db.getSecondaryOrders({ allBrands: true }).map((o) => o.id));
+    const orders = canViewSelling ? [...ownOrders, ...db.getDispatches().filter((d) => (!d.orderId || !known.has(d.orderId)) && !ownOrders.some((o) => o.dispatchId === d.id)).map(dispatchAsStoreOrder)] as typeof ownOrders : [];
     const products = db.getProducts();
     const counts = canViewSelling ? db.getStockCounts() : [];
     const stores = [...retailers.map(row => ({ ...row, entityType: 'RETAILER' as const })), ...branches.map(row => ({ ...row, entityType: 'BRANCH' as const }))];
