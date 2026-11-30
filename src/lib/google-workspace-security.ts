@@ -17,7 +17,8 @@ export const DRIVE_FEATURE_ACCESS: Record<DriveFeature, FeatureKey[]> = {
   shelf_photos: ['shelf_photos', 'beat_plans'],
   document_handover: ['document_handover'],
   cheque_tracker: ['cheque_tracker', 'beat_plans'],
-  dispatches: ['dispatches'],
+  // Riders upload the signed challan from their beat plan, without the dispatch page.
+  dispatches: ['dispatches', 'beat_plans'],
   beat_plans: ['beat_plans'],
   call_tracker: ['call_tracker'],
   reviews: ['reviews', 'order_desk'],

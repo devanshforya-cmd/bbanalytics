@@ -29,6 +29,7 @@ import { DISPATCH_STATUSES, canCorrect, destinationName, dispatchStatus, dispatc
 import { downloadDispatchWorkbook } from '@/lib/export/record-downloads';
 import { deliveryRiders } from '@/lib/staff-roles';
 import PagedList from '@/components/common/PagedList';
+import OrderPhotos from '@/components/orders/OrderPhotos';
 import { Bike, ScrollText } from 'lucide-react';
 
 const TONE: Record<string, string> = {
@@ -431,6 +432,8 @@ export default function DispatchPage() {
                   )}
                 </div>
 
+                <OrderPhotos dispatch={disp} />
+
                 {pricing?.id === disp.id && (
                   <div className="space-y-2 rounded-xl bg-violet-50/40 p-3 ring-2 ring-violet-200">
                     <p className="text-xs font-bold text-slate-800">Change rates and payment terms</p>
@@ -471,7 +474,6 @@ export default function DispatchPage() {
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Link href={`/offline-sales/dispatch/challan/${encodeURIComponent(disp.id)}`} target="_blank" className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"><Printer className="h-3.5 w-3.5" /> Order challan</Link>
                     {allowDownload && <button type="button" onClick={() => downloadDispatchWorkbook(disp, db.getProducts(), brands, seesMoney)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"><Download className="h-3.5 w-3.5" /> Excel</button>}
-                    {disp.documentUrl && <button type="button" onClick={() => setLightbox(disp.documentUrl || null)} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50 px-3 py-1.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"><FileCheck className="h-3.5 w-3.5" /> Signed challan</button>}
                     {canEdit && canCorrect(status) && disp.fulfilledBy !== 'DISTRIBUTOR' && <button type="button" onClick={() => setRiderFor(riderFor === disp.id ? null : disp.id)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"><Bike className="h-3.5 w-3.5" /> {disp.riderName ? `Rider: ${disp.riderName}` : 'Give to a rider'}</button>}
                     {canEdit && seesMoney && status !== 'CANCELLED' && disp.paymentStatus !== 'COLLECTED' && pricing?.id !== disp.id && <button type="button" onClick={() => startPricing(disp)} disabled={!!pricing} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"><Edit2 className="h-3 w-3" /> Rates &amp; terms</button>}
                     {canEdit && canCorrect(status) && !editing && <button type="button" onClick={() => startCorrecting(disp)} disabled={!!correcting} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"><Edit2 className="h-3 w-3" /> Edit products</button>}

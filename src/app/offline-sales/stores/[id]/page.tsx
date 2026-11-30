@@ -18,6 +18,7 @@ import StoreDeleteButton from '@/components/stores/StoreDeleteButton';
 import SetLocationModal from '@/components/stores/SetLocationModal';
 import StoreBrandsModal from '@/components/stores/StoreBrandsModal';
 import StockBalanceSheet from '@/components/stock/StockBalanceSheet';
+import OrderPhotos from '@/components/orders/OrderPhotos';
 import { balanceSheet } from '@/lib/store-stock';
 import { formatBsDateOnly, getTodayAd } from '@/lib/nepali-calendar';
 import StoreAreaEditor from '@/components/stores/StoreAreaEditor';
@@ -1202,6 +1203,7 @@ export default function StoreDetailPage() {
                       </div>
                     ))}
                   </div>
+                  <OrderPhotos order={ord} />
                 </div>
               ))} />}
             </div>

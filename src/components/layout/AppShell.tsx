@@ -77,7 +77,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         if ('Notification' in window && Notification.permission === 'granted') void fetch('/api/push/flush', { method: 'POST' }).catch(() => undefined);
       }
     };
-    const interval = window.setInterval(refresh, 60000);
+    const interval = window.setInterval(refresh, 30000);
     const onPush = (event: MessageEvent) => { if (event.data?.type === 'PUSH_RECEIVED') refresh(); };
     navigator.serviceWorker?.addEventListener('message', onPush);
     window.addEventListener('focus', refresh);
