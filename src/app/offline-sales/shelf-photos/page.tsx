@@ -546,7 +546,8 @@ export default function ShelfPhotosPage() {
                 <CameraCapture
                 folder="shelf_photos"
                   label="Before arrangement photos"
-                  sublabel="Capture or browse shelf arrangement photos before audit / restock"
+                  sublabel="Take photos of the shelf before you arrange it. Camera only."
+                  cameraOnly
                   maxFiles={6}
                   existingUrls={uploadBeforeUrls}
                   onRemoveExisting={(idx) => setUploadBeforeUrls((prev) => prev.filter((_, i) => i !== idx))}
@@ -561,7 +562,8 @@ export default function ShelfPhotosPage() {
                 <CameraCapture
                 folder="shelf_photos"
                   label="After arrangement photos"
-                  sublabel="Capture or browse aligned shelf photos after planogram restock"
+                  sublabel="Take photos of the shelf after you arrange it. Camera only."
+                  cameraOnly
                   maxFiles={6}
                   existingUrls={uploadAfterUrls}
                   onRemoveExisting={(idx) => setUploadAfterUrls((prev) => prev.filter((_, i) => i !== idx))}

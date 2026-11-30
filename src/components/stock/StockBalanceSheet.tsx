@@ -29,7 +29,8 @@ const signed = (n: number) => (n > 0 ? `+${n.toLocaleString()}` : n < 0 ? `−${
 
 const SOURCE: Record<BalanceRow['source'], { label: string; tone: string }> = {
   SYSTEM: { label: 'Billed here', tone: 'bg-emerald-100 text-emerald-800' },
-  NOT_BILLED: { label: 'Not billed here', tone: 'bg-amber-100 text-amber-900' },
+  OPENING: { label: 'Opening stock', tone: 'bg-blue-50 text-blue-800' },
+  NOT_BILLED: { label: 'Came without an order', tone: 'bg-amber-100 text-amber-900' },
   MIXED: { label: 'Partly billed here', tone: 'bg-slate-100 text-slate-700' },
   NONE: { label: '–', tone: 'text-slate-400' },
 };
@@ -38,8 +39,8 @@ function describe(move: StockMovement) {
   if (move.kind === 'RECEIVED') return { what: 'Delivered', detail: `${move.ref} · billed through this system` };
   if (move.kind === 'SOLD') return { what: 'Sold', detail: move.by ? `entered by ${move.by}` : 'sales entry' };
   const by = move.by ? ` by ${move.by}` : '';
-  if (move.opening) return { what: 'Opening stock', detail: `counted ${move.counted}${by} · not billed through this system` };
-  const gap = move.change < 0 ? `: ${-move.change} sold since last record` : move.change > 0 ? `: ${move.change} more than recorded, not billed through this system` : ': matches the records';
+  if (move.opening) return { what: 'Opening stock', detail: `first count, ${move.counted}${by}` };
+  const gap = move.change < 0 ? `: ${-move.change} sold since last record` : move.change > 0 ? `: ${move.change} more than recorded, came in without an order here` : ': matches the records';
   return { what: 'Shelf count', detail: `counted ${move.counted}${by}${gap}` };
 }
 
@@ -113,7 +114,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
       { key: 'closing', label: `Closing ${range.to}` }, { key: 'onOrder', label: 'On order' },
       { key: 'perDay', label: 'Goes per day' }, { key: 'daysLeft', label: 'Days left' }, { key: 'lastCountAd', label: 'Last counted' },
       { key: 'status', label: 'Status', formatter: (v) => STATUS[v as BalanceRow['status']].label },
-      { key: 'billedToDate', label: 'Billed through system (to date)' }, { key: 'notBilledToDate', label: 'Not billed through system (to date)' },
+      { key: 'openingToDate', label: 'Opening stock (first count)' }, { key: 'billedToDate', label: 'Billed through system (to date)' }, { key: 'notBilledToDate', label: 'Appeared without an order (to date)' },
       { key: 'source', label: 'Source', formatter: (v) => SOURCE[v as BalanceRow['source']].label },
     ], rows);
     downloadCSV(csv, `${fileLabel}-stock-${range.from}-to-${range.to}`);
@@ -151,10 +152,10 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
 
         <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
           {[
-            { label: 'Opening', value: totals.opening.toLocaleString(), tone: 'text-slate-900' },
+            { label: 'Opening', value: totals.opening.toLocaleString(), tone: 'text-slate-900', sub: 'includes first counts' },
             { label: 'Received', value: signed(totals.received), tone: 'text-emerald-700' },
             { label: 'Sold', value: totals.sold ? `−${totals.sold.toLocaleString()}` : '0', tone: 'text-slate-900', sub: totals.sold ? `${totals.entered.toLocaleString()} entered · ${totals.byCount.toLocaleString()} from counts` : undefined },
-            { label: 'Found by counts', value: totals.found ? `+${totals.found.toLocaleString()}` : '0', tone: 'text-slate-900', sub: 'opening stock, or more than recorded' },
+            { label: 'Found by counts', value: totals.found ? `+${totals.found.toLocaleString()}` : '0', tone: 'text-slate-900', sub: 'more than recorded, after the opening count' },
             { label: 'In stock now', value: totals.closing.toLocaleString(), tone: 'text-blue-800', sub: valueNow ? `Rs. ${Math.round(valueNow).toLocaleString()} at MRP` : undefined },
             { label: 'On order', value: totals.onOrder.toLocaleString(), tone: 'text-violet-700', sub: 'not delivered yet' },
           ].map((tile) => (
@@ -173,7 +174,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
 
         {notBilledRows.length > 0 && (
           <div className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
-            <p><strong>{notBilledRows.length} {notBilledRows.length === 1 ? 'product has' : 'products have'} {notBilledUnits.toLocaleString()} units not billed through this system</strong>{neverBilled ? ` (${neverBilled} never billed here at all)` : ''}: opening stock, stock from before the system, or a delivery nobody entered. If new stock keeps appearing in counts without an order, check the counts with the field officer.</p>
+            <p><strong>{notBilledRows.length} {notBilledRows.length === 1 ? 'product has' : 'products have'} {notBilledUnits.toLocaleString()} units that appeared after the opening count without an order here</strong>{neverBilled ? ` (${neverBilled} never billed here at all)` : ''}. The first count is the opening stock and is not counted here. Stock that appears later without an order means a delivery from somewhere else, a delivery nobody entered, or a wrong count: check with the field officer.</p>
             <button type="button" aria-pressed={onlyNotBilled} onClick={() => setOnlyNotBilled((v) => !v)} className={`shrink-0 rounded-lg px-3 py-1.5 font-bold ${onlyNotBilled ? 'bg-amber-700 text-white' : 'border border-amber-300 bg-white text-amber-900 hover:bg-amber-100'}`}>{onlyNotBilled ? 'Show all products' : 'Show only these'}</button>
           </div>
         )}
@@ -233,7 +234,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
                         <td className={`${num} text-slate-600`}>{row.perDay === null ? '–' : row.perDay}</td>
                         <td className={`${num} ${row.daysLeft !== null && row.daysLeft <= 7 ? 'font-semibold text-amber-700' : 'text-slate-600'}`}>{row.daysLeft === null ? '–' : row.daysLeft}</td>
                         <td className="px-3 py-2.5"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ${STATUS[row.status].tone}`}>{STATUS[row.status].label}</span></td>
-                        <td className="px-3 py-2.5" title={`${row.billedToDate} billed through this system, ${row.notBilledToDate} not`}><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ${SOURCE[row.source].tone}`}>{row.source === 'MIXED' ? `${row.notBilledToDate} not billed here` : SOURCE[row.source].label}</span></td>
+                        <td className="px-3 py-2.5" title={`Opening stock ${row.openingToDate}, billed through this system ${row.billedToDate}, appeared without an order ${row.notBilledToDate}`}><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ${SOURCE[row.source].tone}`}>{row.source === 'MIXED' ? `${row.notBilledToDate} without an order` : row.source === 'NOT_BILLED' ? `${row.notBilledToDate} without an order` : SOURCE[row.source].label}</span></td>
                       </tr>
                       {expanded && (
                         <tr>

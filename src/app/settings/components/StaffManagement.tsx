@@ -4,6 +4,7 @@ import { managerIdsOf } from '@/lib/team';
 import { roleLabel } from '@/lib/staff-roles';
 import PagedList from '@/components/common/PagedList';
 import Portal from '@/components/common/Portal';
+import PersonNotifications from './PersonNotifications';
 import React, { useState } from 'react';
 import {
   Users,
@@ -570,6 +571,7 @@ export default function StaffManagement() {
                         </div>
                       )}
                     </div>
+                    {isSuperAdmin(db.getCurrentUser()) && <PersonNotifications userId={editingUser?.id} access={personAccess} superAdmin={makeSuperAdmin} />}
                   </>
                 )}
               </div>

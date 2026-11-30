@@ -8,6 +8,7 @@ import { fetchLatestPingsFromSupabase, recordGpsPing } from '@/lib/db/gps-servic
 import { getSessionUser } from '@/lib/auth';
 import { geolocationMessage } from '@/lib/gps-validation';
 import { canPerform, getScope, hasAccess } from '@/lib/permissions';
+import LeaveBoard from '@/components/field/LeaveBoard';
 import { StaffLiveLocation, StaffLiveStatus, BeatItem, DutyStatus } from '@/lib/types';
 import InteractiveMap from '@/components/common/InteractiveMap';
 import PageGuard from '@/components/common/PageGuard';
@@ -115,7 +116,7 @@ export default function LiveStaffTrackingPage() {
       const reportedDuty = db.getOfficerDutyStatus(l.officerId) || l.dutyStatus || 'ONLINE';
       const pingAgeMs = Date.now() - Date.parse(l.lastPingTimestamp);
       const pingIsFresh = Number.isFinite(pingAgeMs) && pingAgeMs <= 120_000;
-      const dutyStatus = pingIsFresh ? reportedDuty : 'OFFLINE';
+      const dutyStatus: DutyStatus = reportedDuty === 'ON_LEAVE' ? 'ON_LEAVE' : pingIsFresh ? reportedDuty : 'OFFLINE';
       return {
         ...l,
         dutyStatus,
@@ -290,6 +291,7 @@ export default function LiveStaffTrackingPage() {
         </div>
       </div>
 
+      <LeaveBoard compact />
       {gpsError && (
         <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
           <strong>Live GPS is unavailable.</strong> {gpsError} Map positions may be cached on this device; they are not confirmed as shared live data.

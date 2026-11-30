@@ -130,8 +130,9 @@ test('UI Flow - Beat Route Assignment & Staff Leave Relief Workflow', () => {
   const result = db.reassignOfficerBeatsAndTasks({
     fromOfficerId: absentOfficer.id,
     toOfficerId: reliefOfficer.id,
-    leaveStartDateAd: '2026-10-25',
-    leaveEndDateAd: '2026-10-28',
+    // Only work on the days of the leave moves to the person covering.
+    leaveStartDateAd: new Date().toISOString().split('T')[0],
+    leaveEndDateAd: new Date(Date.now() + 3 * 86400000).toISOString().split('T')[0],
     reason: 'Medical Leave',
   });
 
@@ -141,8 +142,8 @@ test('UI Flow - Beat Route Assignment & Staff Leave Relief Workflow', () => {
   assert.equal(updatedTask?.assignedTo, reliefOfficer.id);
   assert.ok(updatedTask?.description?.includes('Covering for Test Absent Officer'));
 
-  const updatedAbsentOfficer = db.getUsers().find((u) => u.id === absentOfficer.id);
-  assert.equal(updatedAbsentOfficer?.dutyStatus, 'ON_LEAVE');
+  // Leave comes from the leave register, so it also ends by itself.
+  assert.equal(db.getOfficerDutyStatus(absentOfficer.id), 'ON_LEAVE');
 
   // Clean up test users
   db.deleteUser(reliefOfficer.id);

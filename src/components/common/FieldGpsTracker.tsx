@@ -6,8 +6,11 @@ import { db } from '@/lib/db/db-service';
 import { clearPendingGps, recordGpsPing, retryPendingGps } from '@/lib/db/gps-service';
 import { hasAccess } from '@/lib/permissions';
 import { geolocationMessage, freshGpsFix, type GpsFix } from '@/lib/gps-validation';
+import { nepalClock } from '@/lib/work-hours';
 
 const consentKey = (id: string) => `bb_gps_enabled_v1_${id}`;
+/** Set when someone ends their day early, so working-hours sharing stops for the rest of that day. */
+export const dayEndedKey = (id: string) => `bb_day_ended_v1_${id}`;
 
 /** Runs device GPS sharing in the background on every page. Its controls live in the profile drawer (GpsSharingPanel). */
 export default function FieldGpsTracker() {
@@ -18,7 +21,15 @@ export default function FieldGpsTracker() {
   const [lastSaved, setLastSaved] = useState('');
   const lastFix = useRef<GpsFix | null>(null);
   const allowed = hasAccess(user, 'beat_plans');
-  const onDuty = user.dutyStatus !== 'OFFLINE' && user.dutyStatus !== 'ON_LEAVE';
+  // Working hours (Settings → Beats & visits): sharing is on by itself, with nothing to switch on,
+  // unless the person ended their day early.
+  const [clock, setClock] = useState(0);
+  useEffect(() => { const timer = window.setInterval(() => setClock((t) => t + 1), 60000); return () => window.clearInterval(timer); }, []);
+  void clock;
+  const endedToday = typeof window !== 'undefined' && localStorage.getItem(dayEndedKey(user.id)) === nepalClock().dateAd;
+  const automatic = allowed && db.autoTrackingNow(user.id) && !endedToday;
+  const onDuty = automatic || (user.dutyStatus !== 'OFFLINE' && user.dutyStatus !== 'ON_LEAVE' && !db.leaveOn(user.id));
+  const sharing = automatic || enabled;
 
   useEffect(() => {
     const update = () => setUser({ ...db.getCurrentUser() });
@@ -31,7 +42,7 @@ export default function FieldGpsTracker() {
   }, [user.id]);
 
   useEffect(() => {
-    if (!allowed || !enabled || !onDuty || localStorage.getItem(consentKey(user.id)) !== 'on') return;
+    if (!allowed || !onDuty || (!automatic && (!enabled || localStorage.getItem(consentKey(user.id)) !== 'on'))) return;
     if (!window.isSecureContext || !navigator.geolocation) { setMessage('GPS requires HTTPS or localhost and a browser with Location Services.'); return; }
     let disposed = false;
     let blocked = false;
@@ -65,12 +76,12 @@ export default function FieldGpsTracker() {
     const timer = window.setInterval(refresh, 30000);
     window.addEventListener('online', refresh); document.addEventListener('visibilitychange', refresh);
     return () => { disposed = true; navigator.geolocation.clearWatch(watch); window.clearInterval(timer); window.removeEventListener('online', refresh); document.removeEventListener('visibilitychange', refresh); };
-  }, [allowed, enabled, onDuty, user.id, user.fullName, user.dutyStatus, retry]);
+  }, [allowed, enabled, automatic, onDuty, user.id, user.fullName, user.dutyStatus, retry]);
 
   // Publish what the profile drawer needs, and let it switch sharing on and off.
   useEffect(() => {
-    publishGpsSharing({ allowed, enabled, onDuty, message, lastSaved });
-  }, [allowed, enabled, onDuty, message, lastSaved]);
+    publishGpsSharing({ allowed, enabled: sharing, onDuty, message, lastSaved, automatic, hours: `${db.getWorkHours().start}–${db.getWorkHours().end}` });
+  }, [allowed, sharing, onDuty, message, lastSaved, automatic]);
   useEffect(() => {
     registerGpsActions({
       setEnabled: (on) => {

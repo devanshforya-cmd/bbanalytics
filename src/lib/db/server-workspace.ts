@@ -19,15 +19,17 @@ import { WORKSPACE_COLLECTIONS, isWorkspaceCollection, isLookupCollection, type 
 import { RESERVED_PREFIXES, brandPrefix, isShortDocumentId, isPendingDocumentId, validateBrandPrefix } from '../document-ids';
 import { nextDocumentId, documentIdTaken } from './document-counter';
 import { validateOrderControls } from '../order-controls';
+import { validateWorkHours } from '../work-hours';
 import { canMoveTo, dispatchFromOrder, dispatchStatus, linesChanged, orderFromDispatch, orderStatusFor, statusLabel, type StoreRef } from '../dispatch-flow';
 import { notifyEvent } from '../notify-server';
 import { editNeedsReason, historyEntries } from '../order-history';
 import { isFullPhone, phoneDigits } from '../customer-lookup';
 import { sameName } from '../marketing';
+import { mergeRecord } from '../record-merge';
 import { canReadWorkspaceRecord, canWriteWorkspaceRecord, recordBrandCodes, teamMemberIds, type StoredWorkspaceRecord } from './workspace-policy';
 
 export class WorkspaceError extends Error {
-  constructor(public status: number, message: string, public currentVersion?: number) { super(message); }
+  constructor(public status: number, message: string, public currentVersion?: number, public details?: Record<string, unknown>) { super(message); }
 }
 
 const USER_COLUMNS = 'id,full_name,name,email,phone,role,is_super_admin,duty_status,is_active,assigned_brands,territory,assigned_territory,reports_to_id,reports_to_ids,job_title,permissions,custom_permissions,calendar_preference';
@@ -188,6 +190,7 @@ export function validateWorkspaceMutation(value: unknown): asserts value is Work
     || typeof m.mutationId !== 'string' || m.mutationId.length < 8 || m.mutationId.length > 180
     || !Number.isSafeInteger(m.expectedVersion) || m.expectedVersion < 0) throw new WorkspaceError(400, 'Invalid workspace mutation.');
   if (m.operation === 'upsert' && (!m.data || typeof m.data !== 'object' || Array.isArray(m.data) || m.data.id !== m.id)) throw new WorkspaceError(400, 'The record ID must match its mutation.');
+  if (m.base !== undefined && (!m.base || typeof m.base !== 'object' || Array.isArray(m.base) || Buffer.byteLength(JSON.stringify(m.base)) > 3 * 1024 * 1024)) delete m.base;
   if (m.data) {
     // Photos taken with no signal ride on the record until the hourly job moves them to Drive,
     // so they get extra room; everything else keeps the 512 KB limit.
@@ -453,6 +456,12 @@ export function prepareRecordData(user: User, mutation: WorkspaceMutation, prior
     if (data.followUpPlan === undefined && prior.data.followUpPlan !== undefined) data.followUpPlan = prior.data.followUpPlan;
     if (data.dashboardTemplates === undefined && prior.data.dashboardTemplates !== undefined) data.dashboardTemplates = prior.data.dashboardTemplates;
     if (data.orderControls === undefined && prior.data.orderControls !== undefined) data.orderControls = prior.data.orderControls;
+    if (data.workHours === undefined && prior.data.workHours !== undefined) data.workHours = prior.data.workHours;
+  }
+  if (mutation.collection === 'workspaceConfig' && data.workHours !== undefined) {
+    data.workHours = validateWorkHours(data.workHours);
+    if (JSON.stringify(data.workHours) !== JSON.stringify(validateWorkHours(prior?.data.workHours)) && !isSuperAdmin(user) && !canPerform(user, 'p.settings_beats', 'EDIT'))
+      throw new WorkspaceError(403, 'Changing working hours needs the Field sales settings.');
   }
   if (mutation.collection === 'workspaceConfig' && data.orderControls !== undefined) {
     data.orderControls = validateOrderControls(data.orderControls);
@@ -696,6 +705,22 @@ export async function saveWorkspaceMutation(user: User, input: unknown, supplied
     mutation.data = { ...merged, id: mutation.id, _edit: { ...edit, overwrote: overwrote.name } };
     mutation.expectedVersion = prior.version;
   }
+  let mergedWithOthers = false;
+  // Changed elsewhere since this person loaded it: take each field from whoever changed it.
+  // Only fields both changed to different values come back as a conflict for the person to decide.
+  if (prior && mutation.operation === 'upsert' && mutation.base && typeof mutation.base === 'object' && prior.version !== mutation.expectedVersion
+    && prior.last_mutation_id !== mutation.mutationId) {
+    const { merged, conflicts } = mergeRecord(mutation.base as Record<string, unknown>, mutation.data as Record<string, unknown>, prior.data as Record<string, unknown>);
+    if (conflicts.length) {
+      const visible = canReadWorkspaceRecord(user, prior, context.users, context.records);
+      throw new WorkspaceError(409, 'Someone else changed the same details of this record.', prior.version,
+        { conflicts, ...(visible ? { current: prior.data } : {}), changedBy: prior.data.lastEditedByName || undefined });
+    }
+    mutation.data = { ...merged, id: mutation.id } as typeof mutation.data;
+    mutation.expectedVersion = prior.version;
+    mergedWithOthers = true;
+  }
+  delete mutation.base;
   if (mutation.operation === 'delete' && mutation.collection === 'influencerNiches' && prior
     && context.records.some(row => row.collection === 'influencers' && Array.isArray(row.data.nicheIds) && row.data.nicheIds.includes(mutation.id))) throw new WorkspaceError(409, 'This niche is used by at least one influencer. Archive or merge it instead.');
   if (mutation.operation === 'delete' && mutation.collection === 'influencers' && prior) {
@@ -813,7 +838,7 @@ export async function saveWorkspaceMutation(user: User, input: unknown, supplied
         .eq('collection', 'tasks').eq('id', taskId).eq('version', task.data.version);
     }
   }
-  return { version: mutation.operation === 'delete' ? 0 : version, ...(mutation.operation === 'upsert' && !prior ? { assigned: { orderNumber: mutation.data?.orderNumber, sendNumber: mutation.data?.sendNumber, dispatchNumber: mutation.data?.dispatchNumber } } : {}) };
+  return { version: mutation.operation === 'delete' ? 0 : version, ...(mergedWithOthers ? { merged: true } : {}), ...(mutation.operation === 'upsert' && !prior ? { assigned: { orderNumber: mutation.data?.orderNumber, sendNumber: mutation.data?.sendNumber, dispatchNumber: mutation.data?.dispatchNumber } } : {}) };
 }
 
 /** Find a store record (retailer, chain outlet or distributor/chain) for a dispatch order. */

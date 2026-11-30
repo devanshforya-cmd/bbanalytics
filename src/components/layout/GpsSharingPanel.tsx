@@ -6,7 +6,7 @@ import { gpsActions, useGpsSharing } from '@/lib/gps-sharing-store';
 
 /** GPS sharing controls, shown in the profile and duty drawer under the duty status. */
 export default function GpsSharingPanel({ userId }: { userId: string }) {
-  const { allowed, enabled, onDuty, message, lastSaved } = useGpsSharing();
+  const { allowed, enabled, onDuty, message, lastSaved, automatic, hours } = useGpsSharing();
   const [nativeOpen, setNativeOpen] = useState(false);
   const [nativeStatus, setNativeStatus] = useState('');
   const [device, setDevice] = useState<{ identifier: string; expiresAt: string; serverUrl: string } | null>(null);
@@ -40,7 +40,7 @@ export default function GpsSharingPanel({ userId }: { userId: string }) {
     <section aria-label="GPS sharing" className="space-y-3">
       <div>
         <h4 className="text-xs font-medium text-slate-500">GPS sharing</h4>
-        <p className="text-[11px] text-slate-500">Shares your location with the office while you are on duty.</p>
+        <p className="text-[11px] text-slate-500">{automatic ? `On by itself during working hours (${hours}). Nothing to switch on. Keep this app open on your phone.` : 'Shares your location with the office while you are on duty.'}</p>
       </div>
       <div className="rounded-xl border border-black/[0.08] bg-white p-3">
         <div className="flex items-start gap-3">
@@ -48,16 +48,16 @@ export default function GpsSharingPanel({ userId }: { userId: string }) {
             <MapPin className="h-4 w-4" />
           </span>
           <div className="min-w-0 flex-1" role="status">
-            <p className="text-[13px] font-medium text-slate-900">{!enabled ? 'Not sharing' : !onDuty ? 'Paused, you are off duty' : 'Sharing your location'}</p>
+            <p className="text-[13px] font-medium text-slate-900">{!enabled ? 'Not sharing' : !onDuty ? 'Paused, you are off duty' : automatic ? 'Sharing your location (working hours)' : 'Sharing your location'}</p>
             <p className="mt-0.5 text-xs leading-snug text-slate-500">
               {!enabled ? 'Turn on to share your location while this app is open.' : !onDuty ? 'It resumes when you go on duty above.' : message}
               {lastSaved && live ? ` · last confirmed ${lastSaved}` : ''}
             </p>
           </div>
-          <button type="button" role="switch" aria-checked={enabled} aria-label="Share GPS from this device" onClick={() => gpsActions.setEnabled(!enabled)}
+          {!automatic && <button type="button" role="switch" aria-checked={enabled} aria-label="Share GPS from this device" onClick={() => gpsActions.setEnabled(!enabled)}
             className={`relative mt-1 h-6 w-11 shrink-0 rounded-full transition-colors ${enabled ? 'bg-blue-600' : 'bg-slate-300'}`}>
             <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${enabled ? 'translate-x-5' : ''}`} />
-          </button>
+          </button>}
         </div>
         {live && <button type="button" onClick={gpsActions.retry} className="mt-2 ml-11 text-xs font-medium text-blue-700 hover:underline">Find my position again</button>}
       </div>

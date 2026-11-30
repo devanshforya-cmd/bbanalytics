@@ -13,6 +13,7 @@ function failure(error: unknown) {
   if (!(error instanceof WorkspaceError)) console.error('[Workspace] Request failed:', error instanceof Error ? error.message : 'unknown');
   return NextResponse.json({ success: false, error: error instanceof WorkspaceError ? error.message : 'Workspace storage is temporarily unavailable.',
     ...(error instanceof WorkspaceError && error.currentVersion !== undefined ? { currentVersion: error.currentVersion } : {}),
+    ...(error instanceof WorkspaceError && error.details ? error.details : {}),
   }, { status: error instanceof WorkspaceError ? error.status : 503, headers: { 'Cache-Control': 'private, no-store' } });
 }
 

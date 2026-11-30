@@ -35,6 +35,7 @@ const FEATURES: Record<WorkspaceCollection, AccessKey[]> = {
   campaigns: ['p.sales_offers'],
   customerCalls: ['customer_calls'],
   banks: ['cheque_tracker', 'beat_plans', 'p.settings_lists'],
+  staffLeaves: ['beat_plans'],
 };
 
 const GLOBAL_CATALOG = new Set<WorkspaceCollection>([
@@ -54,6 +55,7 @@ export function collectionFeatures(collection: WorkspaceCollection, read = false
   if (read && collection === 'campaigns') return ['p.sales_offers', 'settings', 'marketing', 'orderflow', 'order_desk', 'dashboard'];
   if (read && collection === 'banks') return ['cheque_tracker', 'beat_plans', 'settings', 'stores', 'dashboard'];
   if (read && collection === 'failureReasons') return ['orderflow', 'order_desk', 'settings', 'reviews', 'dashboard'];
+  if (read && collection === 'staffLeaves') return ['beat_plans', 'staff_scorecards', 'gps_tracking', 'tasks'];
   if (read && collection === 'stockCounts') return ['beat_plans', 'dispatches', 'stock_counts', 'stores'];
   if (read && collection === 'secondaryOrders') return ['beat_plans', 'stock_counts'];
   // Cheques, documents and orders can be for a whole MT chain, so those who take them can see chains.

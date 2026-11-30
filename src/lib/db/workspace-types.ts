@@ -17,6 +17,8 @@ export const WORKSPACE_COLLECTIONS = [
   'customerCalls',
   // Banks on cheque forms: a shared list staff extend inline.
   'banks',
+  // Staff leave: who is away, from when to when, and who covers.
+  'staffLeaves',
 ] as const;
 
 /** Shared pick-lists that staff can extend inline and admins manage in Settings. */
@@ -37,6 +39,8 @@ export interface WorkspaceMutation {
   data?: WorkspaceRecord;
   mutationId: string;
   expectedVersion: number;
+  /** The record as this person last saw it, so a change made elsewhere in between can be merged field by field. */
+  base?: WorkspaceRecord;
 }
 
 export function isWorkspaceCollection(value: unknown): value is WorkspaceCollection {

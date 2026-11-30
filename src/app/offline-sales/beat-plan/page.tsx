@@ -5,7 +5,7 @@ import BankSelect from '@/components/common/BankSelect';
 import NumberInput from '@/components/common/NumberInput';
 import StoredPhoto from '@/components/common/StoredPhoto';
 import Portal from '@/components/common/Portal';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useRef, useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -54,6 +54,10 @@ import EndOfDayModal from './components/EndOfDayModal';
 import WeeklyRoutesBoard from './components/WeeklyRoutesBoard';
 import { AssignJobPanel, DayJobsList, DeliveriesToAssign } from './components/DayJobs';
 import type { DayJob } from '@/lib/weekly-beat';
+import LiveCamera, { hasNativeCamera } from '@/components/common/LiveCamera';
+import LeaveBoard from '@/components/field/LeaveBoard';
+import { dayEndedKey } from '@/components/common/FieldGpsTracker';
+import { nepalClock } from '@/lib/work-hours';
 import { isFieldOfficer } from '@/lib/staff-roles';
 import { getTodayAd } from '@/lib/nepali-calendar';
 
@@ -69,6 +73,7 @@ export default function BeatPlanPage() {
   const [showCheckInModal, setShowCheckInModal] = useState(false);
   const [showCheckInOverlay, setShowCheckInOverlay] = useState(false);
   const [showStoreActionDashboard, setShowStoreActionDashboard] = useState(false);
+  const [shelfCamera, setShelfCamera] = useState<'before' | 'after' | null>(null);
   const [showCheckOutSummary, setShowCheckOutSummary] = useState(false);
   const [completedActions, setCompletedActions] = useState<Set<string>>(new Set());
   const [activeCheckInTime, setActiveCheckInTime] = useState<string>('');
@@ -268,29 +273,22 @@ export default function BeatPlanPage() {
 
   const handleConfirmLeaveReassign = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!leaveToOfficerId) {
-      toast.error('Please select a covering/reliever sales staff member.');
-      return;
-    }
-    if (leaveFromOfficerId === leaveToOfficerId) {
+    if (leaveToOfficerId && leaveFromOfficerId === leaveToOfficerId) {
       toast.error('Covering staff member cannot be the same person on leave.');
       return;
     }
     const fromUser = db.getUsers().find((u) => u.id === leaveFromOfficerId);
     const toUser = db.getUsers().find((u) => u.id === leaveToOfficerId);
-    const result = db.reassignOfficerBeatsAndTasks({
-      fromOfficerId: leaveFromOfficerId,
-      toOfficerId: leaveToOfficerId,
-      leaveStartDateAd: leaveStartDate,
-      leaveEndDateAd: leaveEndDate,
-      reason: leaveReason,
-    });
+    let result;
+    try {
+      result = db.addStaffLeave({ officerId: leaveFromOfficerId, fromAd: leaveStartDate, toAd: leaveEndDate, reason: leaveReason, coveringOfficerId: leaveToOfficerId || undefined });
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'Leave not saved.'); return; }
     setShowLeaveModal(false);
     reloadBeatData();
     refreshTasks();
-    toast.success(
-      `Leave registered for ${fromUser?.fullName || 'Staff'}. Reassigned ${result.reassignedBeatsCount} beat stops and ${result.reassignedTasksCount} tasks to ${toUser?.fullName || 'Covering Staff'}.`
-    );
+    toast.success(toUser
+      ? `Leave saved for ${fromUser?.fullName || 'staff'}. ${result.movedStops} stops and ${result.movedTasks} tasks on those days go to ${toUser.fullName}.`
+      : `Leave saved for ${fromUser?.fullName || 'staff'}. Nobody is covering, so their weekly stops are paused on those days.`);
   };
 
   const refreshTasks = () => {
@@ -319,7 +317,7 @@ export default function BeatPlanPage() {
     };
 
     // Today's standing weekly stops join the route once (a manager adds them for the team, a rider for themselves).
-    const addWeekly = () => { try { const me = db.getCurrentUser(); const manager = isSuperAdmin(me) || getScope(me, 'beat_plans') !== 'OWN'; db.ensureWeeklyBeats(getTodayAd(), manager ? undefined : [me.id]); } catch { /* planning is best effort */ } };
+    const addWeekly = () => { try { const me = db.getCurrentUser(); const manager = isSuperAdmin(me) || getScope(me, 'beat_plans') !== 'OWN'; db.ensureWeeklyBeats(getTodayAd(), manager ? undefined : [me.id]); db.ensureDeliveryStops(getTodayAd(), manager ? undefined : [me.id]); } catch { /* planning is best effort */ } };
     addWeekly();
     refreshData();
     if (typeof window !== 'undefined') {
@@ -342,6 +340,8 @@ export default function BeatPlanPage() {
     return () => window.removeEventListener('bb-gps-fix', receive);
   }, [currentUser.id]);
 
+  const dayEnded = typeof window !== 'undefined' && localStorage.getItem(dayEndedKey(currentUser.id)) === nepalClock().dateAd;
+  const autoDuty = db.autoTrackingNow(currentUser.id) && !dayEnded;
   const handleToggleDuty = () => {
     const nextStatus: DutyStatus =
       officerDuty === 'ONLINE' ? 'OFFLINE' : officerDuty === 'OFFLINE' ? 'ONLINE' : 'ONLINE';
@@ -357,49 +357,67 @@ export default function BeatPlanPage() {
     toast.success(newStatus === 'COMPLETED' ? 'Task marked complete.' : 'Task reopened.');
   };
 
-  // GPS Check-in with real Geolocation
+  // GPS check-in: keep listening while the check-in window is open, so the position stays fresh
+  // and gets more precise, however long the photo or the note takes.
+  const gpsWatch = useRef<number | null>(null);
+  const stopGpsWatch = () => { if (gpsWatch.current !== null && typeof navigator !== 'undefined') navigator.geolocation?.clearWatch(gpsWatch.current); gpsWatch.current = null; };
+  useEffect(() => { if (!showCheckInModal) stopGpsWatch(); }, [showCheckInModal]);
+  useEffect(() => () => stopGpsWatch(), []);
+  const startGps = () => {
+    stopGpsWatch();
+    setCurrentGpsCoords(null); setGpsError('Finding your location… This can take up to 20 seconds.');
+    if (typeof window === 'undefined' || !navigator.geolocation) { setGpsError('This browser cannot read your location. Use Chrome or Safari on your phone.'); return; }
+    gpsWatch.current = navigator.geolocation.watchPosition(
+      (position) => {
+        const fix = { lat: position.coords.latitude, lng: position.coords.longitude, capturedAt: new Date(position.timestamp || Date.now()).toISOString(), accuracy: position.coords.accuracy };
+        setCurrentGpsCoords((previous) => {
+          // A newer reading replaces the old one unless it is much less precise and the old one is still fresh.
+          if (previous && freshGpsFix(previous) && (previous.accuracy || 9999) < (fix.accuracy || 9999) / 2 && Date.now() - Date.parse(previous.capturedAt) < 60000) return previous;
+          return fix;
+        });
+        setGpsError(null);
+      },
+      (error) => {
+        setCurrentGpsCoords((previous) => {
+          if (!previous) setGpsError(error.code === 1
+            ? 'Location is blocked for this site. Tap the lock icon in the address bar → Location → Allow, then tap Try again. On a Mac, also turn on System Settings → Privacy & Security → Location Services for your browser.'
+            : geolocationMessage(error.code));
+          return previous;
+        });
+      },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 15000 },
+    );
+  };
   const handleOpenCheckIn = (beat: BeatItem) => {
     setTargetBeat(beat);
     setShowCheckInModal(true);
-    setCurrentGpsCoords(null); setGpsError('Finding a fresh device location…'); setOverrideReason('');
-
-    if (typeof window !== 'undefined' && navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          const lat = position.coords.latitude;
-          const lng = position.coords.longitude;
-          setCurrentGpsCoords({ lat, lng, capturedAt: new Date(position.timestamp).toISOString(), accuracy: position.coords.accuracy });
-          setGpsError(null);
-        },
-        (error) => {
-          setGpsError(geolocationMessage(error.code));
-          setCurrentGpsCoords(null);
-        },
-        { enableHighAccuracy: true, timeout: 10000 }
-      );
-    } else {
-      setGpsError('This browser does not support device GPS.');
-    }
+    setOverrideReason('');
+    startGps();
   };
 
   const handleConfirmArrival = (photoUrl?: string) => {
     if (!targetBeat) return;
-    if (!freshGpsFix(currentGpsCoords)) { toast.error('A fresh device GPS fix is required. Retry check-in after allowing location.'); return; }
-    if (currentGpsCoords.accuracy !== undefined && currentGpsCoords.accuracy > 200) { toast.error('GPS accuracy is too low for check-in. Move outdoors and retry.'); return; }
-    if (calculatedDistance > 150 && !overrideReason.trim()) { toast.error('Enter why you are checking in away from the store.'); return; }
+    if (!freshGpsFix(currentGpsCoords)) { toast.error('Your location is not ready yet. Wait a moment or tap Try again.'); return; }
+    const accuracy = currentGpsCoords.accuracy;
+    // Distance that is certainly beyond the store, allowing for how precise the reading is.
+    const certainlyAway = calculatedDistance - Math.min(accuracy || 0, 500) > 150;
+    if (targetPinned && certainlyAway && !overrideReason.trim()) { toast.error('Enter why you are checking in away from the store.'); return; }
+    const flags = accuracy !== undefined && accuracy > 200 ? [`Low location accuracy (±${Math.round(accuracy)} m)`] : [];
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     setActiveCheckInTime(timeStr);
 
     const { lat, lng } = currentGpsCoords;
+    stopGpsWatch();
 
     db.checkInBeat(
       targetBeat.id,
       lat,
       lng,
       targetPinned ? calculatedDistance : undefined,
-      calculatedDistance > 150,
-      calculatedDistance > 150 ? overrideReason : undefined,
-      photoUrl
+      targetPinned && certainlyAway,
+      targetPinned && certainlyAway ? overrideReason : undefined,
+      photoUrl,
+      flags
     );
 
     void recordGpsPing(
@@ -567,6 +585,9 @@ export default function BeatPlanPage() {
       db.skipBeatItem(item.id, 'Other task assigned', reason);
     });
 
+    // A store left checked in is checked out now, so time in stores is not left open overnight.
+    beatItems.filter((b) => b.checkedInAt && !b.checkedOutAt).forEach((item) => db.checkOutBeat(item.id, 'Checked out at end of day'));
+
     const summary = db.generateEndOfDaySummary(currentUser.id);
     setDailySummary(summary);
     setBeatItems(db.getTodayBeat());
@@ -574,6 +595,9 @@ export default function BeatPlanPage() {
     setShowSummaryModal(true);
     db.setOfficerDutyStatus(currentUser.id, 'OFFLINE');
     setOfficerDuty('OFFLINE');
+    // Working-hours sharing stops for the rest of today too.
+    try { localStorage.setItem(dayEndedKey(currentUser.id), nepalClock().dateAd); } catch { /* private mode */ }
+    window.dispatchEvent(new Event('bb-db-updated'));
     toast.success('Day concluded. Field operations summary generated.');
   };
 
@@ -637,13 +661,19 @@ export default function BeatPlanPage() {
               </>
             )}
 
+            {autoDuty ? (
+              <span className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800" title="Location is shared automatically during working hours">
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-emerald-500" />On duty · working hours {db.getWorkHours().start}–{db.getWorkHours().end}
+              </span>
+            ) : (
             <button type="button" onClick={handleToggleDuty} className="btn btn-secondary" aria-pressed={officerDuty === 'ONLINE'}>
               <span aria-hidden="true" className={`h-2 w-2 rounded-full ${officerDuty === 'ONLINE' ? 'bg-emerald-500' : 'bg-slate-300'}`} />
               {officerDuty === 'ONLINE' ? 'On duty' : 'Off duty'}
             </button>
+            )}
 
-            <button type="button" onClick={() => setShowEndDayModal(true)} disabled={officerDuty === 'OFFLINE'} className={`btn ${officerDuty === 'OFFLINE' ? 'btn-secondary opacity-60' : pendingBeatCount === 0 ? 'btn-primary' : 'btn-secondary'}`}>
-              {officerDuty === 'OFFLINE' ? 'Shift ended' : 'End my day'}
+            <button type="button" onClick={() => setShowEndDayModal(true)} disabled={officerDuty === 'OFFLINE' && !autoDuty} className={`btn ${officerDuty === 'OFFLINE' && !autoDuty ? 'btn-secondary opacity-60' : pendingBeatCount === 0 ? 'btn-primary' : 'btn-secondary'}`}>
+              {officerDuty === 'OFFLINE' && !autoDuty ? 'Shift ended' : 'End my day'}
             </button>
           </div>
         </div>
@@ -699,13 +729,16 @@ export default function BeatPlanPage() {
           <DayJobsList jobs={plan.errands} laterCount={laterTasks} onDeliver={handleDeliver} onToggleTask={(taskId) => { const task = db.getTasks().find((t) => t.id === taskId); if (task) handleToggleTask(task); }} />
         </div>
 
+        {isAdmin && <LeaveBoard onAdd={() => { if (!fieldStaff.some((u) => u.id === leaveFromOfficerId)) setLeaveFromOfficerId(firstStaff()); setShowLeaveModal(true); }} compact />}
+        {!isAdmin && db.leaveOn(currentUser.id) && (
+          <p className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">You are on leave today ({db.leaveOn(currentUser.id)!.reason}). Your stops are paused or covered by {db.leaveOn(currentUser.id)!.coveringOfficerName || 'nobody'}.</p>
+        )}
         {isAdmin && canPerform(currentUser, 'dispatches', 'EDIT') && <DeliveriesToAssign onChange={() => reloadBeatData()} />}
 
         {/* 58a. Modular Beat Route List */}
         <BeatRouteList
           beatItems={beatItems}
           jobsByBeat={jobsByBeat}
-          onDeliver={handleDeliver}
           activeBeatId={activeBeatId}
           onSelectBeat={(item) => setActiveBeatId(item.id)}
           onOpenCheckIn={handleOpenCheckIn}
@@ -727,8 +760,10 @@ export default function BeatPlanPage() {
           targetBeat={targetBeat}
           calculatedDistance={calculatedDistance}
           storePinned={targetPinned}
-          gpsReady={freshGpsFix(currentGpsCoords) && (currentGpsCoords.accuracy === undefined || currentGpsCoords.accuracy <= 200)}
-          gpsMessage={gpsError || (currentGpsCoords ? `GPS accuracy ±${Math.round(currentGpsCoords.accuracy || 0)} m` : 'Waiting for location.')}
+          gpsReady={freshGpsFix(currentGpsCoords)}
+          gpsMessage={gpsError || (currentGpsCoords ? (currentGpsCoords.accuracy !== undefined && currentGpsCoords.accuracy > 200 ? `Location found, but only roughly (±${Math.round(currentGpsCoords.accuracy)} m). You can check in; it will be marked for review. Stepping outside makes it more precise.` : `Location found (±${Math.round(currentGpsCoords.accuracy || 0)} m)`) : 'Finding your location…')}
+          gpsAccuracy={currentGpsCoords?.accuracy}
+          onRetryGps={startGps}
           overrideReason={overrideReason}
           setOverrideReason={setOverrideReason}
           completedActions={completedActions}
@@ -736,6 +771,15 @@ export default function BeatPlanPage() {
           onDismissCheckIn={() => setShowCheckInModal(false)}
           onOpenAction={(actionKey) => setActiveActionModal(actionKey)}
           onConcludeStoreVisit={handleConcludeStoreVisit}
+          deliveries={(targetBeat?.dispatchIds || []).map((id) => db.getDispatches().find((d) => d.id === id)).filter((d): d is NonNullable<typeof d> => !!d)}
+          onDeliver={(dispatchId, photoUrl) => {
+            try {
+              const done = db.completeDelivery(dispatchId, undefined, photoUrl);
+              handleActionComplete('DELIVERY');
+              toast.success(`${done.dispatchNumber || 'Order'} delivered at ${targetBeat?.storeName || 'the store'}.`);
+              reloadBeatData();
+            } catch (error) { toast.error(error instanceof Error ? error.message : 'Not saved.'); }
+          }}
         />
 
         <CheckOutSummary
@@ -905,6 +949,7 @@ export default function BeatPlanPage() {
         )}
 
         {/* In-Store Shelf Photos Modal */}
+        {shelfCamera && <LiveCamera title={shelfCamera === 'before' ? 'Shelf before arranging' : 'Shelf after arranging'} onClose={() => setShelfCamera(null)} onPhoto={(file) => takeShelfPhoto(shelfCamera, file)} />}
         {activeActionModal === 'SHELF_PHOTOS' && targetBeat && (
           <Portal><div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-xs p-0 sm:p-4">
             <div className="w-full max-w-lg bg-white rounded-t-2xl sm:rounded-2xl shadow-xl flex flex-col max-h-[90vh] overflow-hidden animate-in slide-in-from-bottom duration-200">
@@ -960,7 +1005,7 @@ export default function BeatPlanPage() {
                         <Loader2 className="h-5 w-5 animate-spin text-blue-600" />Uploading…
                       </div>
                     ))}
-                    <label className="w-20 h-20 flex flex-col items-center justify-center border border-dashed border-slate-300 hover:border-blue-500 rounded-xl cursor-pointer text-slate-500 text-[11px] gap-1 hover:bg-blue-50/30">
+                    <label onClick={(e) => { if (!hasNativeCamera()) { e.preventDefault(); setShelfCamera('before'); } }} className="w-20 h-20 flex flex-col items-center justify-center border border-dashed border-slate-300 hover:border-blue-500 rounded-xl cursor-pointer text-slate-500 text-[11px] gap-1 hover:bg-blue-50/30">
                       <Camera className="w-4 h-4 text-blue-600" />
                       <span>+ Before</span>
                       <input
@@ -995,7 +1040,7 @@ export default function BeatPlanPage() {
                         <Loader2 className="h-5 w-5 animate-spin text-blue-600" />Uploading…
                       </div>
                     ))}
-                    <label className="w-20 h-20 flex flex-col items-center justify-center border border-dashed border-slate-300 hover:border-emerald-500 rounded-xl cursor-pointer text-slate-500 text-[11px] gap-1 hover:bg-emerald-50/30">
+                    <label onClick={(e) => { if (!hasNativeCamera()) { e.preventDefault(); setShelfCamera('after'); } }} className="w-20 h-20 flex flex-col items-center justify-center border border-dashed border-slate-300 hover:border-emerald-500 rounded-xl cursor-pointer text-slate-500 text-[11px] gap-1 hover:bg-emerald-50/30">
                       <Camera className="w-4 h-4 text-emerald-600" />
                       <span>+ After</span>
                       <input
@@ -1414,7 +1459,7 @@ export default function BeatPlanPage() {
                     className="w-full p-2.5 bg-amber-50/50 border border-amber-300 rounded-xl font-bold text-slate-800 focus:ring-2 focus:ring-amber-500"
                     required
                   >
-                    <option value="">-- Choose covering staff member --</option>
+                    <option value="">Nobody covers (pause their stops)</option>
                     {fieldStaff
                       .filter((u) => u.id !== leaveFromOfficerId)
                       .map((u) => (

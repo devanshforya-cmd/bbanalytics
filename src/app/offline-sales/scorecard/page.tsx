@@ -12,6 +12,7 @@ import { db } from '@/lib/db/db-service';
 import { getSessionUser } from '@/lib/auth';
 import Breadcrumbs from '@/components/common/Breadcrumbs';
 import PageGuard from '@/components/common/PageGuard';
+import FieldActivityReport from '@/components/field/FieldActivityReport';
 import EmptyState from '@/components/common/EmptyState';
 import { getScope, isSuperAdmin, canPerform } from '@/lib/permissions';
 import {
@@ -1262,6 +1263,29 @@ function ScorecardContent() {
   );
 }
 
+/** Scorecards, or the check-in and travel report (?view=activity). */
+function ScorecardViews() {
+  const params = useSearchParams();
+  const [view, setView] = useState<'cards' | 'activity'>(params?.get('view') === 'activity' ? 'activity' : 'cards');
+  const pick = (next: 'cards' | 'activity') => {
+    setView(next);
+    const url = new URL(window.location.href);
+    if (next === 'activity') url.searchParams.set('view', 'activity'); else url.searchParams.delete('view');
+    window.history.replaceState(null, '', url.toString());
+  };
+  return (
+    <div className="space-y-4">
+      <div role="tablist" aria-label="Staff scorecards" className="mx-auto flex max-w-7xl gap-1 rounded-xl bg-slate-100 p-1 text-sm sm:w-fit">
+        {([['cards', 'Scorecards'], ['activity', 'Check-ins & travel']] as const).map(([key, label]) => (
+          <button key={key} type="button" role="tab" aria-selected={view === key} onClick={() => pick(key)}
+            className={`flex-1 rounded-lg px-4 py-1.5 font-semibold sm:flex-none ${view === key ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}>{label}</button>
+        ))}
+      </div>
+      {view === 'activity' ? <div className="mx-auto max-w-7xl pb-16"><FieldActivityReport /></div> : <ScorecardContent />}
+    </div>
+  );
+}
+
 export default function ScorecardPage() {
   return (
     <PageGuard feature="staff_scorecards">
@@ -1272,7 +1296,7 @@ export default function ScorecardPage() {
           </div>
         }
       >
-        <ScorecardContent />
+        <ScorecardViews />
       </Suspense>
     </PageGuard>
   );

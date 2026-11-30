@@ -105,12 +105,14 @@ import * as routeHelpers from '../src/app/api/_workspace.ts';
 import * as sharedProjection from '../src/app/api/shared/[token]/projection.ts';
 import * as crypto from 'node:crypto';
 import * as gpsValidation from '../src/lib/gps-validation.ts';
+import * as workHours from '../src/lib/work-hours.ts';
 function loadGpsServer(storage: unknown) {
   const source = readFileSync(new URL('../src/lib/gps-server.ts', import.meta.url), 'utf8');
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
   const routeModule = { exports: {} };
   new Function('require', 'module', 'exports', compiled)((name: string) => {
     if (name === './db/supabase-server') return { supabaseAdmin: storage };
+    if (name === './work-hours') return workHours;
     throw new Error(`Unexpected GPS dependency: ${name}`);
   }, routeModule, routeModule.exports);
   return routeModule.exports;
