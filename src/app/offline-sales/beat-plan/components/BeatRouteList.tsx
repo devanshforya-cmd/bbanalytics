@@ -150,7 +150,7 @@ export default function BeatRouteList({
                   }}
                   className="px-3.5 py-2 rounded-xl border border-emerald-300 bg-white hover:bg-emerald-50 text-emerald-800 font-bold text-xs transition self-end sm:self-center shadow-2xs"
                 >
-                  {item.checkedInAt && !item.checkedOutAt ? 'Continue' : 'View / reopen stop'}
+                  {item.checkedInAt && !item.checkedOutAt ? 'Continue' : 'View visit'}
                 </button>
               </div>
             );

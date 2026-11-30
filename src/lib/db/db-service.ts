@@ -2948,6 +2948,19 @@ export class DatabaseService {
     return disp;
   }
 
+  /**
+   * The rider could not hand an order over. The order stays open (it goes on a new stop to try again)
+   * and the reason goes in its history, where the office sees it.
+   */
+  public recordFailedDelivery(dispatchId: string, reason: string): Dispatch {
+    const disp = this.dispatches.find((d) => d.id === dispatchId);
+    if (!disp) throw new Error('This delivery was not found. Refresh and try again.');
+    if (!reason.trim()) throw new Error('Say why it was not delivered.');
+    disp.statusHistory = [...(disp.statusHistory || []), { status: dispatchStatus(disp), at: new Date().toISOString(), byName: this.currentUser.fullName, note: `Not delivered: ${reason.trim().slice(0, 200)}` }];
+    this.persistState();
+    return disp;
+  }
+
   /** The rider marks their delivery done from their day plan. A packed order is dispatched first. */
   public completeDelivery(dispatchId: string, note?: string, documentUrl?: string): Dispatch {
     const disp = this.dispatches.find((d) => d.id === dispatchId);

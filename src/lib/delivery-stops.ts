@@ -33,10 +33,11 @@ export function deliveryStopChanges(beats: BeatItem[], dispatches: Dispatch[], o
   const delivered = new Set(dispatches.filter((d) => dispatchStatus(d) === 'DELIVERED').map((d) => d.id));
   const changes: DeliveryStopChanges = { update: [], create: [], remove: [] };
 
-  // A finished stop keeps only what was delivered there; anything still open moves on to a new run.
+  // A finished stop keeps its orders as a record of what was taken there (delivered or not).
+  // Orders still open after it was finished go to a new run.
   const next = new Map<string, string[]>();
-  for (const beat of day) next.set(beat.id, (beat.dispatchIds || []).filter((id) => delivered.has(id) || (stillOpen(beat) && mine.has(id))));
-  const placed = new Set([...next.values()].flat().filter((id) => !delivered.has(id)));
+  for (const beat of day) next.set(beat.id, stillOpen(beat) ? (beat.dispatchIds || []).filter((id) => delivered.has(id) || mine.has(id)) : [...(beat.dispatchIds || [])]);
+  const placed = new Set(day.filter(stillOpen).flatMap((beat) => next.get(beat.id) || []).filter((id) => !delivered.has(id)));
 
   const byStore = new Map<string, Dispatch[]>();
   for (const dispatch of dispatches) {

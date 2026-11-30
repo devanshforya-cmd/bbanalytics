@@ -432,6 +432,13 @@ export default function DispatchPage() {
                   )}
                 </div>
 
+                {(() => {
+                  // A failed delivery attempt is shown on the card, not hidden in the history.
+                  const last = [...(disp.statusHistory || [])].reverse().find((h) => h.note?.startsWith('Not delivered:'));
+                  return last && status !== 'DELIVERED' && status !== 'CANCELLED' ? (
+                    <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900"><strong>Delivery attempt failed</strong> ({last.byName}, {new Date(last.at).toLocaleString('en-GB', { timeZone: 'Asia/Kathmandu', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}): {last.note!.replace(/^Not delivered:\s*/, '')}. It is on the rider&apos;s route again.</p>
+                  ) : null;
+                })()}
                 <OrderPhotos dispatch={disp} />
 
                 {pricing?.id === disp.id && (
