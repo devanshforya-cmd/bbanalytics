@@ -1,7 +1,8 @@
 /**
  * Deliveries given to a rider become stops on that rider's route for the day, tagged as deliveries.
- * A store already on the route for a sales visit carries the delivery too. Pure, so the planner,
- * the rider's phone and the tests agree.
+ * A store already on the route for a visit that is not finished carries the delivery too. A store
+ * can get several deliveries in a day: once a stop there is finished, the next delivery gets a new
+ * stop. Pure, so the planner, the rider's phone and the tests agree.
  */
 import type { BeatItem, Dispatch } from './types';
 import { dispatchStatus } from './dispatch-flow';
@@ -9,14 +10,18 @@ import { dispatchStatus } from './dispatch-flow';
 /** Still to be delivered by someone. */
 export const openDelivery = (dispatch: Dispatch) => ['PACKED', 'DISPATCHED'].includes(dispatchStatus(dispatch)) && dispatch.fulfilledBy !== 'DISTRIBUTOR';
 
-export const deliveryStopId = (officerId: string, storeId: string, dateAd: string) => `delivery_${officerId}_${storeId}_${dateAd}`.slice(0, 170);
+/** One stop per delivery run: the first delivery on it names it, so a second run the same day is a new stop. */
+export const deliveryStopId = (officerId: string, storeId: string, dateAd: string, firstDispatchId?: string) =>
+  `delivery_${officerId}_${storeId}_${dateAd}${firstDispatchId ? `_${firstDispatchId}` : ''}`.slice(0, 170);
 
 const storeOf = (dispatch: Dispatch) => dispatch.storeId || dispatch.branchId || dispatch.distributorId;
+/** A stop that can still take a delivery: not skipped and not checked out. */
+const stillOpen = (beat: BeatItem) => beat.status === 'PENDING' || (beat.status === 'VISITED' && !!beat.checkedInAt && !beat.checkedOutAt);
 
 export interface DeliveryStopChanges {
   /** Existing stops whose delivery list changes. */
   update: { beatId: string; dispatchIds: string[] }[];
-  /** New delivery stops: one per store, with every delivery for it. */
+  /** New delivery stops: one per store run, with every open delivery for it. */
   create: { storeId: string; dispatches: Dispatch[] }[];
   /** Delivery-only stops not started whose deliveries went to someone else or were cancelled. */
   remove: string[];
@@ -24,25 +29,32 @@ export interface DeliveryStopChanges {
 
 export function deliveryStopChanges(beats: BeatItem[], dispatches: Dispatch[], officerId: string, dateAd: string): DeliveryStopChanges {
   const day = beats.filter((beat) => beat.officerId === officerId && beat.dateAd === dateAd);
-  const mine = dispatches.filter((dispatch) => dispatch.riderId === officerId && openDelivery(dispatch) && storeOf(dispatch));
-  const byStore = new Map<string, Dispatch[]>();
-  for (const dispatch of mine) byStore.set(storeOf(dispatch)!, [...(byStore.get(storeOf(dispatch)!) || []), dispatch]);
+  const mine = new Set(dispatches.filter((d) => d.riderId === officerId && openDelivery(d) && storeOf(d)).map((d) => d.id));
   const delivered = new Set(dispatches.filter((d) => dispatchStatus(d) === 'DELIVERED').map((d) => d.id));
-
   const changes: DeliveryStopChanges = { update: [], create: [], remove: [] };
-  for (const beat of day) {
-    const wanted = (byStore.get(beat.entityId) || []).map((d) => d.id);
-    // Keep deliveries done at this stop, so the stop still shows what was delivered there.
-    const kept = (beat.dispatchIds || []).filter((id) => delivered.has(id) || wanted.includes(id));
-    // Checked in counts as visited straight away; a stop still takes deliveries until check-out.
-    const next = [...new Set([...kept, ...(beat.status !== 'SKIPPED' && !beat.checkedOutAt ? wanted : [])])];
-    const same = next.length === (beat.dispatchIds || []).length && next.every((id) => beat.dispatchIds!.includes(id));
-    if (beat.visitType === 'DELIVERY' && beat.status === 'PENDING' && !beat.checkedInAt && !next.length) { changes.remove.push(beat.id); continue; }
-    if (!same) changes.update.push({ beatId: beat.id, dispatchIds: next });
+
+  // A finished stop keeps only what was delivered there; anything still open moves on to a new run.
+  const next = new Map<string, string[]>();
+  for (const beat of day) next.set(beat.id, (beat.dispatchIds || []).filter((id) => delivered.has(id) || (stillOpen(beat) && mine.has(id))));
+  const placed = new Set([...next.values()].flat().filter((id) => !delivered.has(id)));
+
+  const byStore = new Map<string, Dispatch[]>();
+  for (const dispatch of dispatches) {
+    if (!mine.has(dispatch.id) || placed.has(dispatch.id)) continue;
+    const store = storeOf(dispatch)!;
+    byStore.set(store, [...(byStore.get(store) || []), dispatch]);
   }
   for (const [storeId, list] of byStore) {
-    if (day.some((beat) => beat.entityId === storeId)) continue;
-    changes.create.push({ storeId, dispatches: list });
+    const open = day.find((beat) => beat.entityId === storeId && stillOpen(beat));
+    if (open) next.set(open.id, [...new Set([...(next.get(open.id) || []), ...list.map((d) => d.id)])]);
+    else changes.create.push({ storeId, dispatches: list });
+  }
+
+  for (const beat of day) {
+    const ids = next.get(beat.id) || [];
+    if (beat.visitType === 'DELIVERY' && beat.status === 'PENDING' && !beat.checkedInAt && !ids.length) { changes.remove.push(beat.id); continue; }
+    const before = beat.dispatchIds || [];
+    if (ids.length !== before.length || ids.some((id) => !before.includes(id))) changes.update.push({ beatId: beat.id, dispatchIds: ids });
   }
   return changes;
 }

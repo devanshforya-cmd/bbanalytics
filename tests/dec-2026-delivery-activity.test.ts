@@ -63,3 +63,17 @@ test('activity: first check-in, last check-out, time in stores and km, by day, w
   assert.equal(month[0].km, 15.4);
   assert.equal(periodOf('2026-11-30', 'WEEK'), '2026-11-29');
 });
+
+test('a second delivery to the same store the same day gets its own stop once the first is finished', () => {
+  const first = beat('run1', { visitType: 'DELIVERY', dispatchIds: ['d1'], status: 'VISITED', checkedInAt: '2026-11-30T05:00:00Z', checkedOutAt: '2026-11-30T05:20:00Z' });
+  const plan = deliveryStopChanges([first], [dispatch('d1', { status: 'DELIVERED' }), dispatch('d2')], 'r', '2026-11-30');
+  assert.deepEqual(plan.create.map((c) => c.dispatches.map((d) => d.id)), [['d2']]);
+  assert.deepEqual(plan.update, [], 'the finished stop keeps only what was delivered there');
+  // Still in the store: the new delivery joins the open stop.
+  const inStore = deliveryStopChanges([{ ...first, checkedOutAt: undefined, dispatchIds: ['d1'] }], [dispatch('d1', { status: 'DELIVERED' }), dispatch('d2')], 'r', '2026-11-30');
+  assert.deepEqual(inStore.update, [{ beatId: 'run1', dispatchIds: ['d1', 'd2'] }]);
+  // Checked out without delivering: the open delivery moves to a new stop.
+  const left = deliveryStopChanges([{ ...first, dispatchIds: ['d2'] }], [dispatch('d2')], 'r', '2026-11-30');
+  assert.deepEqual(left.update, [{ beatId: 'run1', dispatchIds: [] }]);
+  assert.deepEqual(left.create.map((c) => c.dispatches.map((d) => d.id)), [['d2']]);
+});

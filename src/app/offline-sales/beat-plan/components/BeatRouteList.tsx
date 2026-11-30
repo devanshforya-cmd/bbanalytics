@@ -16,6 +16,7 @@ import { BeatItem } from '@/lib/types';
 import { JOB_LABEL, type DayJob } from '@/lib/weekly-beat';
 import { MapPinOff, Truck } from 'lucide-react';
 import { stopKind } from '@/lib/delivery-stops';
+import { db } from '@/lib/db/db-service';
 import { priorityColor as getPriorityColor } from '@/lib/ui-utils';
 
 interface BeatRouteListProps {
@@ -38,9 +39,12 @@ function StopKindTag({ item }: { item: BeatItem }) {
   const kind = stopKind(item);
   const count = item.dispatchIds?.length || 0;
   if (kind === 'VISIT') return <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-blue-50 text-blue-800 border border-blue-200">Sales visit</span>;
+  // Which orders this stop is for, so two deliveries to the same store are told apart.
+  const orders = (item.dispatchIds || []).map((id) => db.getDispatches().find((d) => d.id === id)).filter((d): d is NonNullable<typeof d> => !!d);
   return (
     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-violet-100 text-violet-800 border border-violet-200">
-      <Truck className="h-3 w-3" />{kind === 'DELIVERY' ? 'Delivery' : 'Visit + delivery'}{count > 1 ? ` (${count} orders)` : ''}
+      <Truck className="h-3 w-3" />{kind === 'DELIVERY' ? 'Delivery' : 'Visit + delivery'}
+      {orders.length ? `: ${orders.map((d) => `${d.dispatchNumber || d.orderNumber || 'order'}${d.status === 'DELIVERED' ? ' ✓' : ''}`).join(', ')}` : count > 1 ? ` (${count} orders)` : ''}
     </span>
   );
 }

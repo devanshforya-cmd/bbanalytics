@@ -2043,7 +2043,7 @@ export class DatabaseService {
       for (const { storeId, dispatches } of plan.create) {
         const store = this.getUnifiedStoreById(storeId);
         const first = dispatches[0];
-        const id = deliveryStopId(officerId, storeId, dateAd);
+        const id = deliveryStopId(officerId, storeId, dateAd, first.id);
         if (this.beatItems.some((b) => b.id === id)) continue;
         const sequence = this.beatItems.filter((b) => b.officerId === officerId && b.dateAd === dateAd).length + 1;
         this.beatItems.push({
