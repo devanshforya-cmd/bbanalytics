@@ -2,12 +2,13 @@
 
 import { managerIdsOf } from '@/lib/team';
 import InfoTip from '@/components/common/InfoTip';
-import React, { useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { db } from '@/lib/db/db-service';
 import { fetchLatestPingsFromSupabase, recordGpsPing } from '@/lib/db/gps-service';
 import { getSessionUser } from '@/lib/auth';
 import { geolocationMessage } from '@/lib/gps-validation';
 import { getTodayAd } from '@/lib/nepali-calendar';
+import { pinnedStores, storeAt } from '@/lib/store-presence';
 import { canPerform, getScope, hasAccess } from '@/lib/permissions';
 import LeaveBoard from '@/components/field/LeaveBoard';
 import { StaffLiveLocation, StaffLiveStatus, BeatItem, DutyStatus } from '@/lib/types';
@@ -82,6 +83,17 @@ export default function LiveStaffTrackingPage() {
   const currentUser = getSessionUser() || db.getCurrentUser();
   const canEditGps = canPerform(currentUser, 'gps_tracking', 'EDIT');
 
+  // Every store with a pin, and which one each person is standing at (within 150 m).
+  const mappedStores = useMemo(() => pinnedStores(db.getRetailers(), db.getBranches(), db.getDistributors()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [beatItems.length, locations.length]);
+  const nearby = (loc: StaffLiveLocation) => Number.isFinite(loc.currentLat) && Number.isFinite(loc.currentLng) ? storeAt({ lat: loc.currentLat, lng: loc.currentLng }, mappedStores) : null;
+  // Today's stops per person: checked in (visited) out of planned.
+  const stopsFor = (officerId: string) => {
+    const mine = beatItems.filter((b) => b.officerId === officerId);
+    return { planned: mine.length, visited: mine.filter((b) => b.checkedInAt || b.status === 'VISITED').length };
+  };
+
   // Today's kilometres per person, from the stored GPS trail.
   const [kmToday, setKmToday] = useState<Record<string, number>>({});
   const loadKm = () => {
@@ -138,7 +150,9 @@ export default function LiveStaffTrackingPage() {
       };
     });
     setLocations(enriched);
-    setBeatItems(db.getBeatItems());
+    // Only today's stops: older ones would crowd the map with past visits.
+    const today = getTodayAd();
+    setBeatItems(db.getBeatItems().filter((b) => b.dateAd === today));
     if (!selectedStaffId && enriched.length > 0) {
       setSelectedStaffId(enriched[0].officerId);
     }
@@ -402,11 +416,11 @@ export default function LiveStaffTrackingPage() {
                     <PowerOff className="w-3.5 h-3.5 text-slate-500" />
                     <span>{currentDuty === 'ON_LEAVE' ? 'On leave today.' : 'Off duty. Location is not shared outside working hours.'}</span>
                   </div>
-                ) : loc.status === 'AT_STORE' ? (
+                ) : nearby(loc) || loc.status === 'AT_STORE' ? (
                   <div className="flex items-center justify-between text-slate-700 font-medium">
                     <span className="flex items-center gap-1.5 text-emerald-700">
                       <MapPin className="w-3.5 h-3.5" />
-                      {loc.currentStoreName || 'Retail Outlet'}
+                      At {nearby(loc)?.store.name || loc.currentStoreName || 'a store'}{nearby(loc) ? <span className="font-normal text-slate-500"> ({Math.round(nearby(loc)!.distance)} m)</span> : null}
                     </span>
                     <span className="inline-flex items-center gap-1 text-slate-500 font-normal">
                       <Clock className="h-3 w-3" aria-hidden="true" />{loc.timeAtCurrentStoreMinutes ? `${loc.timeAtCurrentStoreMinutes}m dwell` : 'Just arrived'}
@@ -424,7 +438,7 @@ export default function LiveStaffTrackingPage() {
 
                 <div className="flex items-center justify-between text-slate-500 pt-1">
                   <span>Today: <strong className="text-slate-800">{kmToday[loc.officerId] ?? loc.todayDistanceKm ?? 0} km</strong></span>
-                  <span>Stops: <strong className="text-blue-600">{loc.todayRoute.length} done</strong></span>
+                  <span>Stops: <strong className="text-blue-600">{stopsFor(loc.officerId).visited} of {stopsFor(loc.officerId).planned} visited</strong></span>
                 </div>
               </div>
 
@@ -527,6 +541,7 @@ export default function LiveStaffTrackingPage() {
             <InteractiveMap
               reps={locations}
               beatItems={beatItems}
+              stores={mappedStores}
               selectedRepId={selectedStaff?.officerId}
               onSelectRep={setSelectedStaffId}
               kmByOfficer={kmToday}
@@ -550,7 +565,7 @@ export default function LiveStaffTrackingPage() {
                 </span>
               </div>
               <div className="flex items-center gap-4">
-                <span>Stops today: <strong className="text-white">{selectedStaff.todayRoute.length}</strong></span>
+                <span>Stops today: <strong className="text-white">{stopsFor(selectedStaff.officerId).visited} of {stopsFor(selectedStaff.officerId).planned} visited</strong></span>
                 <span>Battery: <strong className="text-white">Not reported</strong></span>
                 <span>Speed: <strong className="text-white">Not collected</strong></span>
                 <span>Accuracy: <strong className="text-white">Not collected</strong></span>

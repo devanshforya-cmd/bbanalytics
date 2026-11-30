@@ -104,3 +104,11 @@ test('server: field staff can pin a store or chain they can only view; nothing e
   // Anything beyond the pin still needs edit rights.
   await assert.rejects(saveWorkspaceMutation(rider, { collection: 'distributors', id: 'dist1', operation: 'upsert', data: { ...saved, creditTerms: 'Cash' }, expectedVersion: 6, mutationId: 'mutation_terms_1' } as any), /outside your permitted/);
 });
+
+test('the live map knows which mapped store someone is at', async () => {
+  const { pinnedStores, storeAt } = await import('../src/lib/store-presence.ts');
+  const stores = pinnedStores([{ id: 'r1', name: 'Kirana', lat: 27.7, lng: 85.33 }, { id: 'r0', name: 'No pin', lat: 0, lng: 0 }], [], [{ id: 'd1', name: 'B.K Marketing', lat: 27.7061, lng: 85.3362 }]);
+  assert.deepEqual(stores.map((s) => s.id), ['r1', 'd1'], 'stores without a pin are left out');
+  assert.equal(storeAt({ lat: 27.7062, lng: 85.3363 }, stores)?.store.name, 'B.K Marketing');
+  assert.equal(storeAt({ lat: 27.72, lng: 85.36 }, stores), null, 'nowhere near a store');
+});
