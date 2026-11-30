@@ -708,6 +708,22 @@ export async function saveWorkspaceMutation(user: User, input: unknown, supplied
   let mergedWithOthers = false;
   // Changed elsewhere since this person loaded it: take each field from whoever changed it.
   // Only fields both changed to different values come back as a conflict for the person to decide.
+  // Older phones send no "before" copy. For dispatch orders and route stops, the server copy stands in
+  // for it: lists still keep both sides' entries, and an order can only move forward (the step check
+  // further down refuses going back), so a rider's "delivered" from an old copy still lands.
+  if (prior && mutation.operation === 'upsert' && !mutation.base && prior.version !== mutation.expectedVersion && prior.last_mutation_id !== mutation.mutationId
+    && (mutation.collection === 'dispatches' || mutation.collection === 'beatItems')) {
+    const theirs = prior.data as Record<string, unknown>;
+    const mine = (mutation.data || {}) as Record<string, unknown>;
+    // An old copy never takes an order back a step it has already passed.
+    const STEP: Record<string, number> = { ORDER_RECEIVED: 0, PACKED: 1, DISPATCHED: 2, DELIVERED: 3 };
+    if (mutation.collection === 'dispatches' && typeof mine.status === 'string' && typeof theirs.status === 'string' && mine.status in STEP && theirs.status in STEP && STEP[mine.status] < STEP[theirs.status]) {
+      for (const key of ['status', 'dispatchDateAd', 'dispatchDateBs', 'deliveredDateAd', 'paymentDueDateAd', 'paymentDueDateBs']) mine[key] = theirs[key];
+    }
+    mutation.base = Object.fromEntries(Object.keys(theirs).map((key) => [key, Array.isArray(theirs[key]) && Array.isArray(mine[key])
+      ? (theirs[key] as unknown[]).filter((item) => (mine[key] as unknown[]).some((other) => JSON.stringify(other) === JSON.stringify(item)))
+      : theirs[key]])) as unknown as WorkspaceMutation['base'];
+  }
   if (prior && mutation.operation === 'upsert' && mutation.base && typeof mutation.base === 'object' && prior.version !== mutation.expectedVersion
     && prior.last_mutation_id !== mutation.mutationId) {
     const { merged, conflicts } = mergeRecord(mutation.base as Record<string, unknown>, mutation.data as Record<string, unknown>, prior.data as Record<string, unknown>);

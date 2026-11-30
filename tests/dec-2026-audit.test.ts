@@ -60,3 +60,27 @@ test('office dispatches while the rider delivers: no conflict, delivered wins, b
   // Cancelled against delivered is a real decision.
   assert.deepEqual(mergeRecord(base, rider, { ...office, status: 'CANCELLED' }).conflicts, ['status']);
 });
+
+test('server: a rider\'s "delivered" from a phone on an older version still lands', async () => {
+  const { FakeDatabase } = await import('./fake-supabase.ts');
+  const { setTestDatabaseClient } = await import('../src/lib/db/supabase-server.ts');
+  const { saveWorkspaceMutation } = await import('../src/lib/db/server-workspace.ts');
+  const db = new FakeDatabase();
+  const perms = { _v: 2, beat_plans: { scope: 'OWN', access: 'FULL', actions: ['VIEW', 'CREATE', 'EDIT'] }, distributors: { scope: 'ALL', access: 'VIEW_ONLY', actions: ['VIEW'] }, products: { scope: 'ALL', access: 'VIEW_ONLY', actions: ['VIEW'] } };
+  db.tables.users = [{ id: 'rider', full_name: 'Parthak', role: 'STAFF', is_super_admin: false, is_active: true, assigned_brands: ['ALL'], custom_permissions: perms, permissions: {} },
+    { id: 'office', full_name: 'Aayush', role: 'STAFF', is_super_admin: false, is_active: true, assigned_brands: ['ALL'], custom_permissions: {}, permissions: {} }];
+  db.tables.brands = [{ id: 'b', code: 'BB_FOR', name: 'Forya', is_active: true }];
+  db.seed('products', { id: 'p1', name: 'Serum', brandCode: 'BB_FOR', active: true });
+  db.seed('distributors', { id: 's1', name: 'B.K Marketing', type: 'Distributor', contacts: [] });
+  const record = { id: 'd4', dispatchNumber: 'DP-0004', status: 'DISPATCHED', riderId: 'rider', storeId: 's1', entityType: 'DISTRIBUTOR', distributorId: 's1', items: [{ productId: 'p1', productName: 'Serum', brandCode: 'BB_FOR', quantity: 2 }],
+    statusHistory: [{ at: '2026-11-30T10:12:40Z', status: 'ORDER_RECEIVED', byName: 'Aayush' }, { at: '2026-11-30T10:12:52Z', status: 'DISPATCHED', byName: 'Aayush' }] };
+  (db as any).tables.workspace_records.push({ collection: 'dispatches', id: 'd4', data: record, created_by: 'office', version: 3, last_mutation_id: 'x' });
+  setTestDatabaseClient(db as any);
+  const rider: any = { id: 'rider', fullName: 'Parthak', role: 'STAFF', active: true, assignedBrands: ['ALL'], customPermissions: perms };
+  const mine = { ...record, status: 'DELIVERED', deliveredDateAd: '2026-11-30', statusHistory: [record.statusHistory[0], { at: '2026-11-30T10:14:00Z', status: 'DELIVERED', byName: 'Parthak' }] };
+  const result = await saveWorkspaceMutation(rider, { collection: 'dispatches', id: 'd4', operation: 'upsert', data: mine, expectedVersion: 2, mutationId: 'mutation_old_phone_1' } as any);
+  assert.equal(result.version, 4);
+  const saved = (db as any).tables.workspace_records.find((r: any) => r.collection === 'dispatches' && r.id === 'd4').data;
+  assert.equal(saved.status, 'DELIVERED');
+  assert.deepEqual(saved.statusHistory.map((h: any) => h.status), ['ORDER_RECEIVED', 'DISPATCHED', 'DELIVERED'], 'the office line is kept');
+});
