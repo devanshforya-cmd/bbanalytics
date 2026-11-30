@@ -74,6 +74,6 @@ test('a second delivery to the same store the same day gets its own stop once th
   assert.deepEqual(inStore.update, [{ beatId: 'run1', dispatchIds: ['d1', 'd2'] }]);
   // Checked out without delivering: the open delivery moves to a new stop.
   const left = deliveryStopChanges([{ ...first, dispatchIds: ['d2'] }], [dispatch('d2')], 'r', '2026-11-30');
-  assert.deepEqual(left.update, [{ beatId: 'run1', dispatchIds: [] }]);
+  assert.deepEqual(left.update, [], 'the finished stop keeps the order on record');
   assert.deepEqual(left.create.map((c) => c.dispatches.map((d) => d.id)), [['d2']]);
 });

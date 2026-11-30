@@ -48,6 +48,10 @@ interface CheckInFlowProps {
   gpsAccuracy?: number;
   /** Ask the device for the location again. */
   onRetryGps?: () => void;
+  /** Close the stop screen without checking out; the stop shows "Continue". */
+  onMinimize?: () => void;
+  /** The rider could not hand an order over. */
+  onNotDelivered?: (dispatchId: string, reason: string) => void;
 }
 
 export default function CheckInFlow({
@@ -64,7 +68,12 @@ export default function CheckInFlow({
   onDeliver,
   gpsAccuracy,
   onRetryGps,
+  onMinimize,
+  onNotDelivered,
 }: CheckInFlowProps) {
+  // Orders the rider says were not handed over at this stop, with the reason.
+  const [notDelivered, setNotDelivered] = useState<Record<string, string>>({});
+  const [askAtCheckout, setAskAtCheckout] = useState(false);
   const [challans, setChallans] = useState<Record<string, string>>({});
   const [photoUrl, setPhotoUrl] = useState<string>('');
   const [savingPhoto, setSavingPhoto] = useState(false);
@@ -233,6 +242,33 @@ export default function CheckInFlow({
     );
   }
 
+  // A stop already checked out is a record: it opens as a summary, never checked out again.
+  if (showStoreActionDashboard && targetBeat.checkedOutAt) {
+    const clock = (iso?: string) => iso ? new Date(iso).toLocaleTimeString('en-GB', { timeZone: 'Asia/Kathmandu', hour: 'numeric', minute: '2-digit' }) : '–';
+    const minutes = targetBeat.checkedInAt ? Math.max(0, Math.round((Date.parse(targetBeat.checkedOutAt) - Date.parse(targetBeat.checkedInAt)) / 60000)) : null;
+    return (
+      <Portal><div className="fixed inset-0 z-40 flex items-end justify-center bg-slate-900/60 p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={`Visit to ${targetBeat.storeName}`} onClick={onMinimize}>
+        <div className="w-full max-w-md space-y-3 rounded-t-3xl bg-white p-5 text-sm shadow-2xl sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-bold text-emerald-700">Visit finished</p>
+              <h3 className="text-base font-bold text-slate-900">{targetBeat.storeName}</h3>
+            </div>
+            <button type="button" onClick={onMinimize} aria-label="Close" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5" /></button>
+          </div>
+          <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-700">Checked in {clock(targetBeat.checkedInAt)} · checked out {clock(targetBeat.checkedOutAt)}{minutes !== null ? ` · ${minutes} min in the store` : ''}</p>
+          {deliveries.length > 0 && (
+            <ul className="space-y-1 text-xs">
+              {deliveries.map((d) => <li key={d.id} className="flex justify-between gap-2"><span className="font-mono font-semibold">{d.dispatchNumber || 'Order'}</span><span className={dispatchStatus(d) === 'DELIVERED' ? 'font-semibold text-emerald-700' : 'font-semibold text-amber-800'}>{dispatchStatus(d) === 'DELIVERED' ? 'Delivered' : 'Not delivered here'}</span></li>)}
+            </ul>
+          )}
+          <p className="text-[11px] text-slate-500">To visit this store again today, ask your manager to add it as a new stop.</p>
+          <button type="button" onClick={onMinimize} className="h-11 w-full rounded-xl bg-slate-900 font-bold text-white">Close</button>
+        </div>
+      </div></Portal>
+    );
+  }
+
   // 2. Full-Screen In-Store Operational Workspace (Section 5 & 12)
   if (showStoreActionDashboard) {
     const deliveryOnly = targetBeat.visitType === 'DELIVERY';
@@ -293,9 +329,11 @@ export default function CheckInFlow({
 
             {/* Quick close / minimize */}
             <button
-              onClick={onDismissCheckIn}
-              className="p-1.5 text-slate-500 hover:text-white rounded-lg transition"
-              title="Minimize workspace"
+              type="button"
+              onClick={onMinimize || onDismissCheckIn}
+              className="p-1.5 text-slate-300 hover:text-white rounded-lg transition"
+              title="Close for now. You stay checked in; tap Continue on the stop to come back."
+              aria-label="Close for now, stay checked in"
             >
               <X className="w-5 h-5" />
             </button>
@@ -377,13 +415,43 @@ export default function CheckInFlow({
             </div>
           </div>
 
+          {askAtCheckout && openDeliveries.some((d) => !notDelivered[d.id]?.trim()) && (
+            <div role="alertdialog" aria-label="Before you check out" className="space-y-2 border-t border-amber-200 bg-amber-50 px-4 py-3 text-xs">
+              <p className="font-bold text-amber-950">Before you check out: did you hand these over?</p>
+              {openDeliveries.filter((d) => !notDelivered[d.id]?.trim()).map((d) => (
+                <div key={d.id} className="flex flex-col gap-2 rounded-lg bg-white p-2.5 sm:flex-row sm:items-center sm:justify-between">
+                  <span className="font-semibold text-slate-900"><span className="font-mono">{d.dispatchNumber || 'Order'}</span> · {d.items.length} {d.items.length === 1 ? 'product' : 'products'}</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {onDeliver && <button type="button" onClick={() => onDeliver(d.id, challans[d.id])} className="rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700">Yes, delivered</button>}
+                    <select aria-label={`Why ${d.dispatchNumber || 'this order'} was not delivered`} defaultValue="" onChange={(e) => setNotDelivered((n) => ({ ...n, [d.id]: e.target.value }))} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5">
+                      <option value="" disabled>No, not delivered…</option>
+                      <option>Store was closed</option>
+                      <option>Store refused the order</option>
+                      <option>Owner or person in charge not there</option>
+                      <option>Payment not ready</option>
+                      <option>Wrong or missing products</option>
+                      <option>Ran out of time</option>
+                    </select>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Section 5: Big 56px Check-Out Button */}
           <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
             <div className="text-xs text-slate-500 hidden sm:block">
               {deliveryOnly ? `${deliveries.length - openDeliveries.length} of ${deliveries.length} delivered` : `${completedActions.size} of ${actions.length} store actions completed`}
             </div>
             <button
-              onClick={onConcludeStoreVisit}
+              type="button"
+              onClick={() => {
+                const unanswered = openDeliveries.filter((d) => !notDelivered[d.id]?.trim());
+                if (unanswered.length) { setAskAtCheckout(true); return; }
+                for (const d of openDeliveries) onNotDelivered?.(d.id, notDelivered[d.id]);
+                setNotDelivered({}); setAskAtCheckout(false);
+                onConcludeStoreVisit();
+              }}
               className="flex-1 sm:flex-initial sm:px-8 h-14 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-base font-bold shadow-sm transition flex items-center justify-center gap-2"
             >
               <LogOut className="w-5 h-5" />

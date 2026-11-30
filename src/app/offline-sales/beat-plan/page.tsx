@@ -779,6 +779,8 @@ export default function BeatPlanPage() {
           onDismissCheckIn={() => setShowCheckInModal(false)}
           onOpenAction={(actionKey) => setActiveActionModal(actionKey)}
           onConcludeStoreVisit={handleConcludeStoreVisit}
+          onMinimize={() => { setShowStoreActionDashboard(false); reloadBeatData(); }}
+          onNotDelivered={(dispatchId, reason) => { try { db.recordFailedDelivery(dispatchId, reason); } catch { /* the check-out still goes ahead */ } }}
           deliveries={(targetBeat?.dispatchIds || []).map((id) => db.getDispatches().find((d) => d.id === id)).filter((d): d is NonNullable<typeof d> => !!d)}
           onDeliver={(dispatchId, photoUrl) => {
             try {
