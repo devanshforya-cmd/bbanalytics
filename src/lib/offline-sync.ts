@@ -1,4 +1,5 @@
 import { WorkspaceCollection, WorkspaceMutation, WorkspaceSnapshot, WorkspaceVersions } from './db/workspace-types';
+import { mergeRecord } from './record-merge';
 
 export type SyncState = 'SYNCED' | 'PENDING' | 'OFFLINE';
 export interface QueuedSyncItem {
@@ -11,6 +12,8 @@ export interface QueuedSyncItem {
   lastAttemptAt?: string;
   lastError?: string;
   conflictVersion?: number;
+  /** When someone else changed the same details: which ones, and the server's copy (if this person may see it). */
+  conflict?: { fields: string[]; theirs?: Record<string, unknown>; changedBy?: string };
 }
 const LEGACY_QUEUE_KEY = 'bb_command_center_offline_queue';
 const QUEUE_PREFIX = 'bb_workspace_queue_v1:';
@@ -202,6 +205,7 @@ export class OfflineSyncManager {
     if (generation !== this.generation) return 0;
     const snapshot = clone(this.queue);
     const failedRecords = new Set<string>();
+    let mergedSeen = false;
     for (const item of snapshot) {
       if (generation !== this.generation || !this.isOnline || this.isSimulatedOffline) break;
       const mutation = item.type === 'WORKSPACE_MUTATION' ? item.payload as unknown as WorkspaceMutation : null;
@@ -226,6 +230,9 @@ export class OfflineSyncManager {
         if (!response.ok || !result?.success) {
           if (response.status === 409) {
             current.conflictVersion = Number.isFinite(result?.currentVersion) ? result.currentVersion : -1;
+            current.conflict = { fields: Array.isArray(result?.conflicts) ? result.conflicts.filter((f: unknown) => typeof f === 'string') : [],
+              ...(result?.current && typeof result.current === 'object' ? { theirs: result.current } : {}), ...(typeof result?.changedBy === 'string' ? { changedBy: result.changedBy } : {}) };
+            if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('bb-sync-conflict'));
             throw new Error(`${mutation?.collection || 'Record'} ${mutation?.id || ''} changed on the server. Download your pending changes and review the conflict before retrying.`);
           }
           throw new Error(result?.error || `Save failed (${response.status}). Check your connection and access, then retry.`);
@@ -243,6 +250,8 @@ export class OfflineSyncManager {
           }
           if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('bb-workspace-mutation-synced', { detail: { collection: mutation.collection, id: mutation.id, version, assigned: result.assigned } }));
         }
+        // The server merged in someone else's change: fetch the combined record.
+        if (result.merged) mergedSeen = true;
         count++; this.saveQueue();
       } catch (error) {
         if (generation !== this.generation) break;
@@ -252,6 +261,7 @@ export class OfflineSyncManager {
         failedRecords.add(key); this.saveQueue();
       } finally { this.inFlight.delete(item.id); }
     }
+    if (mergedSeen && generation === this.generation) void this.refreshWorkspace?.();
     if (count && generation === this.generation) {
       this.lastSyncTime = new Date().toLocaleString();
       try { localStorage.setItem(`bb_last_sync_timestamp:${this.userId}`, this.lastSyncTime); } catch {}
@@ -269,6 +279,29 @@ export class OfflineSyncManager {
       this.refreshError = result?.success === false ? result.message || 'Workspace refresh failed. Retry when connected.' : '';
     }
     this.notify(); return count;
+  }
+  /** Changes stopped because someone else changed the same details. */
+  public getConflicts(): QueuedSyncItem[] { return clone(this.queue.filter((item) => item.conflictVersion !== undefined)); }
+  /**
+   * Settle a conflict. "mine": keep my values for the disputed details and everyone's other changes.
+   * "theirs": drop my change to this record and take the server's copy back.
+   */
+  public resolveConflict(itemId: string, keep: 'mine' | 'theirs'): boolean {
+    const item = this.queue.find((entry) => entry.id === itemId);
+    if (!item || item.conflictVersion === undefined || this.inFlight.has(itemId)) return false;
+    if (keep === 'theirs') { const done = this.discardItem(itemId); void this.refreshWorkspace?.(); return done; }
+    const mutation = item.payload as unknown as WorkspaceMutation;
+    const theirs = item.conflict?.theirs;
+    if (theirs && mutation.data && mutation.base) {
+      mutation.data = { ...mergeRecord(mutation.base as Record<string, unknown>, mutation.data as Record<string, unknown>, theirs, 'mine').merged, id: mutation.id } as typeof mutation.data;
+      mutation.base = theirs as typeof mutation.base;
+    }
+    delete item.conflict;
+    if (item.conflictVersion < 0) { delete item.conflictVersion; delete item.lastError; delete item.lastAttemptAt; this.saveQueue(); }
+    else this.retryConflict(itemId);
+    this.notify();
+    void this.triggerSync(true);
+    return true;
   }
   public retryConflict(itemId: string) {
     const item = this.queue.find((entry) => entry.id === itemId);

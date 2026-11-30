@@ -18,6 +18,8 @@ import StoreDeleteButton from '@/components/stores/StoreDeleteButton';
 import SetLocationModal from '@/components/stores/SetLocationModal';
 import StoreBrandsModal from '@/components/stores/StoreBrandsModal';
 import StockBalanceSheet from '@/components/stock/StockBalanceSheet';
+import { balanceSheet } from '@/lib/store-stock';
+import { formatBsDateOnly, getTodayAd } from '@/lib/nepali-calendar';
 import StoreAreaEditor from '@/components/stores/StoreAreaEditor';
 import Breadcrumbs from '@/components/common/Breadcrumbs';
 import { toast } from '@/components/common/Toast';
@@ -861,6 +863,37 @@ export default function StoreDetailPage() {
       {activeTab === 'SALES_INTELLIGENCE' && canViewSelling && <StoreUpsellPanel analysis={areaAnalysis} promotions={promotions} />}
 
       {/* TAB 2: STOCK COUNTS */}
+
+      {activeTab === 'STOCK' && isChain && outletFilter === 'ALL' && chainOutlets.length > 0 && (() => {
+        const today = getTodayAd();
+        const rows = chainOutlets.map((outlet) => {
+          const sheet = balanceSheet({ storeId: outlet.id, dispatches: db.getDispatches(), secondaryOrders: db.getSecondaryOrders({ allBrands: true }), stockCounts: db.getStockCounts() }, today, today);
+          const lastCount = db.getStockCounts().filter((c) => c.entityId === outlet.id).map((c) => (c.dateAd || c.createdAt || '').slice(0, 10)).sort().pop();
+          return { outlet, units: sheet.rows.reduce((sum, r) => sum + Math.max(0, r.closing), 0), out: sheet.rows.filter((r) => r.status === 'OUT').length, products: sheet.rows.length, lastCount };
+        });
+        return (
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+            <h3 className="text-sm font-bold text-slate-900">Stock at each outlet</h3>
+            <p className="mt-0.5 text-xs text-slate-500">Every outlet keeps its own balance sheet. Open one to see its products, opening stock and movements.</p>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full min-w-[560px] text-xs">
+                <thead className="text-[11px] text-slate-500"><tr className="border-b border-slate-100"><th className="py-2 text-left font-semibold">Outlet</th><th className="py-2 text-right font-semibold">Units in stock</th><th className="py-2 text-right font-semibold">Products out</th><th className="py-2 text-left pl-4 font-semibold">Last counted</th><th /></tr></thead>
+                <tbody className="divide-y divide-slate-100">
+                  {rows.map(({ outlet, units, out, products, lastCount }) => (
+                    <tr key={outlet.id}>
+                      <td className="py-2 font-semibold text-slate-800">{outlet.name}</td>
+                      <td className="py-2 text-right tabular-nums">{products ? units.toLocaleString() : '–'}</td>
+                      <td className={`py-2 text-right tabular-nums ${out ? 'font-bold text-rose-700' : 'text-slate-400'}`}>{out || '–'}</td>
+                      <td className="py-2 pl-4 text-slate-600">{lastCount ? formatBsDateOnly(`${lastCount}T12:00:00`) : 'Never: first count sets its opening stock'}</td>
+                      <td className="py-2 text-right"><button type="button" onClick={() => setOutletFilter(outlet.id)} className="rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-blue-700 hover:bg-blue-50">Open its sheet</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
 
       {activeTab === 'STOCK' && (
         <StockBalanceSheet storeIds={scope.map((s) => s.id)} fileLabel={store.name} version={refreshTick * 1000 + stockCounts.length}

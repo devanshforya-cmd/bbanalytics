@@ -10,6 +10,10 @@ export interface GpsSharingState {
   onDuty: boolean;
   message: string;
   lastSaved: string;
+  /** On by itself because it is working hours. */
+  automatic?: boolean;
+  /** Working hours, "10:00–18:00". */
+  hours?: string;
 }
 
 const listeners = new Set<() => void>();

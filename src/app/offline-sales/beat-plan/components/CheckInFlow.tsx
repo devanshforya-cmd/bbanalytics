@@ -17,7 +17,11 @@ import {
   Lightbulb,
   Upload,
 } from 'lucide-react';
-import { BeatItem } from '@/lib/types';
+import { BeatItem, Dispatch } from '@/lib/types';
+import { Truck } from 'lucide-react';
+import CameraCapture from '@/components/common/CameraCapture';
+import Money from '@/components/common/Money';
+import { dispatchStatus, dispatchUnits } from '@/lib/dispatch-flow';
 import { db } from '@/lib/db/db-service';
 
 interface CheckInFlowProps {
@@ -37,6 +41,13 @@ interface CheckInFlowProps {
   onDismissCheckIn: () => void;
   onOpenAction: (action: any) => void;
   onConcludeStoreVisit: () => void;
+  /** Orders to deliver at this stop. */
+  deliveries?: Dispatch[];
+  onDeliver?: (dispatchId: string, photoUrl?: string) => void;
+  /** How precise the current reading is, in metres. */
+  gpsAccuracy?: number;
+  /** Ask the device for the location again. */
+  onRetryGps?: () => void;
 }
 
 export default function CheckInFlow({
@@ -49,7 +60,12 @@ export default function CheckInFlow({
   onDismissCheckIn,
   onOpenAction,
   onConcludeStoreVisit,
+  deliveries = [],
+  onDeliver,
+  gpsAccuracy,
+  onRetryGps,
 }: CheckInFlowProps) {
+  const [challans, setChallans] = useState<Record<string, string>>({});
   const [photoUrl, setPhotoUrl] = useState<string>('');
   const [savingPhoto, setSavingPhoto] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
@@ -100,7 +116,9 @@ export default function CheckInFlow({
 
   // Check-in only records a genuine device position.
   if (showCheckInModal) {
-    const canCheckIn = !savingPhoto && gpsReady && (!photoRequired || Boolean(photoUrl)) && (calculatedDistance <= 150 || Boolean(overrideReason.trim()));
+    // Only ask for a reason when the reading is certainly beyond the store, allowing for its precision.
+    const certainlyAway = storePinned && calculatedDistance - Math.min(gpsAccuracy || 0, 500) > 150;
+    const canCheckIn = !savingPhoto && gpsReady && (!photoRequired || Boolean(photoUrl)) && (!certainlyAway || Boolean(overrideReason.trim()));
 
     return (
       <Portal><div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-xs p-0 sm:p-4">
@@ -112,7 +130,7 @@ export default function CheckInFlow({
                   <MapPin className="w-6 h-6" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-bold text-slate-900">Check in at store</h3>
+                  <h3 className="text-lg font-bold text-slate-900">{targetBeat.visitType === 'DELIVERY' ? 'Check in to deliver' : 'Check in at store'}</h3>
                   <p className="text-xs text-slate-500 font-medium">{targetBeat.storeName}</p>
                 </div>
               </div>
@@ -129,12 +147,15 @@ export default function CheckInFlow({
                 {targetBeat.address || 'Kathmandu Beat Route'}
               </div>
               <div className="text-[11px] text-slate-500">
-                Tap Check In to begin shelf audits, stock counting, and booking orders.
+                {targetBeat.visitType === 'DELIVERY' ? `Delivery stop: ${deliveries.length} ${deliveries.length === 1 ? 'order' : 'orders'} to hand over. No shelf count needed.` : 'Tap Check In to begin shelf audits, stock counting, and booking orders.'}
               </div>
             </div>
 
-            <div role="status" className={`rounded-xl p-3 text-xs ${gpsReady ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`}>{gpsMessage}{gpsReady ? (storePinned ? ` · ${calculatedDistance} m from store` : ' · This store has no pinned location, so there is no distance check. Your check-in location is saved.') : ' Check-in needs a fresh fix with accuracy within 200 m.'}</div>
-            {gpsReady && calculatedDistance > 150 && <label className="block text-xs font-semibold text-slate-700">You are more than 150 m from the store. Explain this check-in.<textarea value={overrideReason} onChange={event => setOverrideReason(event.target.value)} className="mt-1 block w-full rounded-xl border p-2" required maxLength={500} /></label>}
+            <div role="status" className={`rounded-xl p-3 text-xs ${gpsReady ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`}>
+              {gpsMessage}{gpsReady ? (storePinned ? ` · about ${calculatedDistance} m from the store` : ' · This store has no pinned location, so there is no distance check. Your check-in location is saved.') : ''}
+              {!gpsReady && onRetryGps && <button type="button" onClick={onRetryGps} className="mt-2 block rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-bold text-amber-900 hover:bg-amber-100">Try again</button>}
+            </div>
+            {gpsReady && certainlyAway && <label className="block text-xs font-semibold text-slate-700">You are more than 150 m from the store. Say why you are checking in from here.<textarea value={overrideReason} onChange={event => setOverrideReason(event.target.value)} className="mt-1 block w-full rounded-xl border p-2" required maxLength={500} /></label>}
             {/* Section 10: Mandatory Entrance Photo if configured */}
             {photoRequired && (
               <div className="space-y-2">
@@ -214,7 +235,8 @@ export default function CheckInFlow({
 
   // 2. Full-Screen In-Store Operational Workspace (Section 5 & 12)
   if (showStoreActionDashboard) {
-    const actions = [
+    const deliveryOnly = targetBeat.visitType === 'DELIVERY';
+    const salesActions = [
       {
         id: 'STOCK_COUNT',
         title: 'Shelf stock count',
@@ -244,6 +266,9 @@ export default function CheckInFlow({
         color: 'text-amber-600 bg-amber-50',
       },
     ];
+    // A delivery stop is only about handing over the order (and taking payment if the store pays on delivery).
+    const actions = deliveryOnly ? salesActions.filter((act) => act.id === 'COLLECT_CHEQUE').map((act) => ({ ...act, desc: 'If the store pays by cheque on delivery' })) : salesActions;
+    const openDeliveries = deliveries.filter((d) => !['DELIVERED', 'CANCELLED'].includes(dispatchStatus(d)));
 
     return (
       <Portal><div className="fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-0 sm:p-4">
@@ -254,8 +279,8 @@ export default function CheckInFlow({
               <div className="w-3 h-3 rounded-full bg-emerald-500" />
               <div>
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-emerald-400 font-bold ">
-                    In-store session
+                  <span className={`text-[11px] font-bold ${deliveryOnly ? 'text-violet-300' : 'text-emerald-400'}`}>
+                    {deliveryOnly ? 'Delivery stop' : deliveries.length ? 'Store visit + delivery' : 'In-store session'}
                   </span>
                   <span className="text-xs font-mono font-bold text-amber-300 bg-slate-800 px-2 py-0.5 rounded-full flex items-center gap-1">
                     <Clock className="w-3 h-3" />
@@ -278,8 +303,41 @@ export default function CheckInFlow({
 
           {/* Action Grid */}
           <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
+            {deliveries.length > 0 && (
+              <section aria-label="Orders to deliver" className="space-y-2">
+                <h4 className="flex items-center gap-1.5 text-xs font-bold text-slate-900"><Truck className="h-4 w-4 text-violet-600" /> Orders to deliver ({openDeliveries.length} left)</h4>
+                {deliveries.map((d) => {
+                  const done = dispatchStatus(d) === 'DELIVERED';
+                  const amount = d.amountDue ?? d.totalAmount;
+                  return (
+                    <div key={d.id} className={`rounded-xl border p-3 ${done ? 'border-emerald-300 bg-emerald-50/50' : 'border-violet-200 bg-violet-50/40'}`}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900"><span className="font-mono">{d.dispatchNumber || d.orderNumber || 'Order'}</span>{done && <span className="ml-1.5 text-emerald-700">Delivered ✓</span>}</p>
+                          <p className="text-[11px] text-slate-600">{d.items.length} {d.items.length === 1 ? 'product' : 'products'} · {dispatchUnits(d).toLocaleString()} units{amount ? <> · <Money>{Math.round(amount).toLocaleString()}</Money></> : null}{d.paymentTerms ? ` · ${d.paymentTerms}` : ''}</p>
+                          <details className="mt-1 text-[11px] text-slate-600"><summary className="cursor-pointer font-semibold text-slate-700">What is in it</summary>
+                            <ul className="mt-1 space-y-0.5">{d.items.map((item) => <li key={item.productId}>{item.productName}: <strong>{item.quantity}</strong></li>)}</ul>
+                          </details>
+                        </div>
+                        {!done && onDeliver && (
+                          <button type="button" onClick={() => onDeliver(d.id, challans[d.id])} className="shrink-0 rounded-lg bg-violet-600 px-3 py-2 text-xs font-bold text-white hover:bg-violet-700">Mark delivered</button>
+                        )}
+                      </div>
+                      {!done && (
+                        <div className="mt-2">
+                          <CameraCapture folder="dispatches" label="Signed challan" sublabel="Optional. Photo of the challan the store signed." maxFiles={1}
+                            existingUrls={challans[d.id] ? [challans[d.id]] : []} onRemoveExisting={() => setChallans((c) => { const next = { ...c }; delete next[d.id]; return next; })}
+                            onUpload={(results) => setChallans((c) => ({ ...c, [d.id]: results[0]?.url || '' }))} />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </section>
+            )}
+
             <div className="text-xs text-slate-500 font-medium">
-              Record the actions relevant to this visit before checking out.
+              {deliveryOnly ? 'Hand over the order, then check out. Collect a cheque only if the store pays now.' : 'Record the actions relevant to this visit before checking out.'}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -322,7 +380,7 @@ export default function CheckInFlow({
           {/* Section 5: Big 56px Check-Out Button */}
           <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
             <div className="text-xs text-slate-500 hidden sm:block">
-              {completedActions.size} of {actions.length} store actions completed
+              {deliveryOnly ? `${deliveries.length - openDeliveries.length} of ${deliveries.length} delivered` : `${completedActions.size} of ${actions.length} store actions completed`}
             </div>
             <button
               onClick={onConcludeStoreVisit}

@@ -5,7 +5,8 @@ import { supabaseAdmin } from '@/lib/db/supabase-server';
 import { mapStoredUser } from '@/lib/db/server-workspace';
 import { hasAccess } from '@/lib/permissions';
 import { parseNativeFix } from '@/lib/gps-validation';
-import { saveTrustedGps } from '@/lib/gps-server';
+import { inServerWorkHours, saveTrustedGps } from '@/lib/gps-server';
+import { isFieldOfficer } from '@/lib/staff-roles';
 
 export const dynamic = 'force-dynamic';
 const response = (status: number, message: string) => new NextResponse(message, { status, headers: { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain' } });
@@ -45,10 +46,11 @@ async function receive(request: Request) {
     if (!row) return response(401, 'Unknown device');
     const user = mapStoredUser(row);
     if (user.active === false || row.active === false || !hasAccess(user, 'beat_plans')) return response(403, 'Device access revoked');
-    if (user.dutyStatus === 'OFFLINE' || user.dutyStatus === 'ON_LEAVE') return response(200, 'Duty ended; position not stored');
+    const working = await inServerWorkHours(user, isFieldOfficer(user));
+    if (!working && (user.dutyStatus === 'OFFLINE' || user.dutyStatus === 'ON_LEAVE')) return response(200, 'Duty ended; position not stored');
     let fix;
     try { fix = parseNativeFix(params); } catch { return response(400, 'Invalid position or timestamp'); }
-    await saveTrustedGps(user, fix, user.dutyStatus === 'ON_BREAK' ? 'IDLE' : 'IN_TRANSIT', undefined, fix.batteryLevel);
+    await saveTrustedGps(user, fix, user.dutyStatus === 'ON_BREAK' && !working ? 'IDLE' : 'IN_TRANSIT', undefined, fix.batteryLevel);
     return response(200, 'OK');
   } catch { return response(503, 'GPS receiver temporarily unavailable'); }
 }

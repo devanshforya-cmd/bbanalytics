@@ -454,6 +454,27 @@ export interface BeatItem {
   }[];
   estimatedVisitMinutes?: number;
   distanceFromPreviousKm?: number;
+  /** DELIVERY: the stop is only to deliver orders (no shelf count or new order). Missing means a sales visit. */
+  visitType?: 'SALES' | 'DELIVERY';
+  /** Dispatch orders to deliver at this stop. A sales visit can carry deliveries too. */
+  dispatchIds?: string[];
+}
+
+/** A person away from work for one or more days. Their stops and jobs go to the person covering. */
+export interface StaffLeave {
+  id: string;
+  officerId: string;
+  officerName: string;
+  fromAd: string;
+  toAd: string;
+  reason: string;
+  coveringOfficerId?: string;
+  coveringOfficerName?: string;
+  note?: string;
+  createdBy: string;
+  createdAt: string;
+  /** Called off before or during the leave. */
+  cancelledAt?: string;
 }
 
 export interface Visit {

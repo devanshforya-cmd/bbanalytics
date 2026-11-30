@@ -35,6 +35,7 @@ import { cleanTemplates, type PublishedTemplate } from '../metrics/dashboards';
 import {
   User,
   CustomerCall,
+  StaffLeave,
   FollowUpPlan,
   Brand,
   Product,
@@ -109,6 +110,8 @@ import type { RecurringScheduleEntry } from '../types';
 import { syncManager } from '../offline-sync';
 import { applyKarmaEvent, KARMA_RULES } from '../karma-calculator';
 import { adToBs, formatBsDateOnly, getTodayAd, getTodayBs } from '../nepali-calendar';
+import { deliveryStopChanges, deliveryStopId } from '../delivery-stops';
+import { DEFAULT_WORK_HOURS, inWorkHours, nepalClock, validateWorkHours, type WorkHours } from '../work-hours';
 import { DEFAULT_ORDER_CONTROLS, validateOrderControls, type OrderControls } from '../order-controls';
 import { canMoveTo, dispatchFromOrder, dispatchStatus, dispatchValue, paymentDueDate, repriceDispatch, statusLabel, type StoreRef } from '../dispatch-flow';
 
@@ -170,6 +173,7 @@ export class DatabaseService {
   private banks: Bank[] = [];
   private campaigns: SaleCampaign[] = [];
   private customerCalls: CustomerCall[] = [];
+  private staffLeaves: StaffLeave[] = [];
   private followUpPlan: FollowUpPlan | null = null;
   private dashboardTemplates: PublishedTemplate[] = [];
   private userPreferences: UserPreferenceRecord[] = [];
@@ -184,6 +188,7 @@ export class DatabaseService {
 
   private requireStorePhotoAtCheckIn: boolean = false;
   private orderControls: OrderControls = { ...DEFAULT_ORDER_CONTROLS };
+  private workHours: WorkHours = { ...DEFAULT_WORK_HOURS };
   private alertRules: AlertRules = { ...DEFAULT_ALERT_RULES };
   private orderOptions: OrderOptions | null = null;
   private recurringSchedules: RecurringScheduleEntry[] = [];
@@ -265,7 +270,7 @@ export class DatabaseService {
   public exportSnapshot(): WorkspaceSnapshot {
     const snapshot: WorkspaceSnapshot = {};
     for (const collection of WORKSPACE_COLLECTIONS) {
-      if (collection === 'workspaceConfig') snapshot[collection] = [{ id: 'workspace', requireStorePhotoAtCheckIn: this.requireStorePhotoAtCheckIn, alertRules: this.alertRules, ...(this.orderOptions ? { orderOptions: this.orderOptions } : {}), ...(Object.keys(this.brandPrefixes).length ? { brandPrefixes: this.brandPrefixes } : {}), ...(this.followUpPlan ? { followUpPlan: this.followUpPlan } : {}), ...(this.dashboardTemplates.length ? { dashboardTemplates: this.dashboardTemplates } : {}), orderControls: this.orderControls }];
+      if (collection === 'workspaceConfig') snapshot[collection] = [{ id: 'workspace', requireStorePhotoAtCheckIn: this.requireStorePhotoAtCheckIn, alertRules: this.alertRules, ...(this.orderOptions ? { orderOptions: this.orderOptions } : {}), ...(Object.keys(this.brandPrefixes).length ? { brandPrefixes: this.brandPrefixes } : {}), ...(this.followUpPlan ? { followUpPlan: this.followUpPlan } : {}), ...(this.dashboardTemplates.length ? { dashboardTemplates: this.dashboardTemplates } : {}), orderControls: this.orderControls, workHours: this.workHours }];
       else snapshot[collection] = ((this as any)[collection] || []).map((row: any) => JSON.parse(JSON.stringify({ ...row, id: row.id || (collection === 'staffLiveLocations' ? row.officerId : undefined) })));
     }
     return snapshot;
@@ -277,6 +282,7 @@ export class DatabaseService {
         const config = snapshot.workspaceConfig?.find((row) => row.id === 'workspace');
         this.requireStorePhotoAtCheckIn = config?.requireStorePhotoAtCheckIn === true;
         this.orderControls = validateOrderControls(config?.orderControls);
+        this.workHours = validateWorkHours(config?.workHours);
         this.orderOptions = config?.orderOptions ? validateOrderOptions(config.orderOptions) : null;
         this.alertRules = config?.alertRules ? validateAlertRules(config.alertRules) : { ...DEFAULT_ALERT_RULES };
         this.brandPrefixes = config?.brandPrefixes && typeof config.brandPrefixes === 'object' ? { ...config.brandPrefixes } : {};
@@ -307,6 +313,7 @@ export class DatabaseService {
         const key = `${collection}:${id}`;
         const mutation: WorkspaceMutation = {
           collection, id, operation: after.has(id) ? 'upsert' : 'delete', ...(after.has(id) ? { data: after.get(id)! } : {}),
+          ...(!this.server && after.has(id) && before.has(id) ? { base: before.get(id)! } : {}),
           mutationId: `mutation_${globalThis.crypto.randomUUID()}`,
           expectedVersion: this.pending.get(key)?.expectedVersion ?? Math.max(this.versions[collection]?.[id] || 0, this.server ? 0 : syncManager.getRecordVersion(collection, id)),
         };
@@ -496,7 +503,7 @@ export class DatabaseService {
         if (parsed.comparisonMode) this.comparisonMode = parsed.comparisonMode;
         if (parsed.influencers) this.influencers = parsed.influencers;
         if (parsed.influencerContent) this.influencerContent = parsed.influencerContent;
-        for (const key of ['marketingSends', 'influencerNiches', 'marketingOptions', 'failureReasons', 'userPreferences', 'campaigns', 'customerCalls', 'banks'] as const) if (Array.isArray(parsed[key])) (this as any)[key] = parsed[key];
+        for (const key of ['marketingSends', 'influencerNiches', 'marketingOptions', 'failureReasons', 'userPreferences', 'campaigns', 'customerCalls', 'banks', 'staffLeaves'] as const) if (Array.isArray(parsed[key])) (this as any)[key] = parsed[key];
         if (parsed.brandPrefixes && typeof parsed.brandPrefixes === 'object') this.brandPrefixes = parsed.brandPrefixes;
         if (parsed.followUpPlan) { try { this.followUpPlan = validateFollowUpPlan(parsed.followUpPlan); } catch { /* keep default */ } }
         if (Array.isArray(parsed.dashboardTemplates)) { try { this.dashboardTemplates = cleanTemplates(parsed.dashboardTemplates); } catch { /* ignore an old copy */ } }
@@ -506,6 +513,7 @@ export class DatabaseService {
         if (parsed.storeCategories) this.storeCategories = parsed.storeCategories;
         if (parsed.requireStorePhotoAtCheckIn !== undefined) this.requireStorePhotoAtCheckIn = parsed.requireStorePhotoAtCheckIn;
         if (parsed.orderControls) this.orderControls = validateOrderControls(parsed.orderControls);
+        if (parsed.workHours) this.workHours = validateWorkHours(parsed.workHours);
         if (parsed.recurringSchedules) this.recurringSchedules = parsed.recurringSchedules;
       }
 
@@ -663,6 +671,7 @@ export class DatabaseService {
         userPreferences: this.userPreferences,
         campaigns: this.campaigns,
         customerCalls: this.customerCalls,
+        staffLeaves: this.staffLeaves,
         followUpPlan: this.followUpPlan,
         dashboardTemplates: this.dashboardTemplates,
         brandPrefixes: this.brandPrefixes,
@@ -672,6 +681,7 @@ export class DatabaseService {
         storeCategories: this.storeCategories,
         requireStorePhotoAtCheckIn: this.requireStorePhotoAtCheckIn,
         orderControls: this.orderControls,
+        workHours: this.workHours,
         recurringSchedules: this.recurringSchedules,
       };
       localStorage.setItem(this.cacheKey()!, JSON.stringify(state));
@@ -802,7 +812,73 @@ export class DatabaseService {
 
   public getOfficerDutyStatus(officerId: string): DutyStatus {
     const user = this.users.find((u) => u.id === officerId);
+    // Leave comes from the leave register: on leave today means on leave, whatever was last switched.
+    if (this.leaveOn(officerId)) return 'ON_LEAVE';
+    if (user?.dutyStatus === 'ON_LEAVE') return 'OFFLINE';
     return user?.dutyStatus || 'OFFLINE';
+  }
+
+  // Staff leave
+  public getStaffLeaves(): StaffLeave[] {
+    return [...this.staffLeaves].filter((l) => !l.cancelledAt).sort((a, b) => a.fromAd.localeCompare(b.fromAd) || a.officerName.localeCompare(b.officerName));
+  }
+
+  /** The leave covering this person on this day (today by default), if any. */
+  public leaveOn(officerId: string, dateAd: string = getTodayAd()): StaffLeave | undefined {
+    return this.staffLeaves.find((l) => !l.cancelledAt && l.officerId === officerId && l.fromAd <= dateAd && l.toAd >= dateAd);
+  }
+
+  /**
+   * Put someone on leave. Their stops and open jobs on those days go to the person covering (if chosen);
+   * their standing weekly stops are covered the same way while the leave lasts.
+   */
+  public addStaffLeave(input: { officerId: string; fromAd: string; toAd: string; reason: string; coveringOfficerId?: string; note?: string }): { leave: StaffLeave; movedStops: number; movedTasks: number } {
+    const officer = this.users.find((u) => u.id === input.officerId);
+    if (!officer) throw new Error('Choose who is going on leave.');
+    if (!input.fromAd || !input.toAd || input.toAd < input.fromAd) throw new Error('The last day of leave must be on or after the first day.');
+    if (input.coveringOfficerId === input.officerId) throw new Error('Someone else has to cover the leave.');
+    const overlap = this.staffLeaves.find((l) => !l.cancelledAt && l.officerId === input.officerId && l.fromAd <= input.toAd && l.toAd >= input.fromAd);
+    if (overlap) throw new Error(`${officer.fullName} is already on leave from ${overlap.fromAd} to ${overlap.toAd}. Change or cancel that leave instead.`);
+    const cover = input.coveringOfficerId ? this.users.find((u) => u.id === input.coveringOfficerId) : undefined;
+    const leave: StaffLeave = {
+      id: this.generateId('leave'), officerId: officer.id, officerName: officer.fullName, fromAd: input.fromAd, toAd: input.toAd, reason: input.reason || 'Leave',
+      ...(cover ? { coveringOfficerId: cover.id, coveringOfficerName: cover.fullName } : {}), ...(input.note?.trim() ? { note: input.note.trim().slice(0, 300) } : {}),
+      createdBy: this.currentUser.fullName, createdAt: new Date().toISOString(),
+    };
+    this.staffLeaves.push(leave);
+    let movedStops = 0;
+    let movedTasks = 0;
+    if (cover) {
+      for (const beat of this.beatItems) {
+        if (beat.officerId !== officer.id || beat.status !== 'PENDING' || beat.checkedInAt || beat.dateAd < leave.fromAd || beat.dateAd > leave.toAd) continue;
+        beat.officerId = cover.id;
+        beat.managerNotes = `${beat.managerNotes ? `${beat.managerNotes} · ` : ''}Covering for ${officer.fullName} (${leave.reason})`;
+        movedStops++;
+      }
+      for (const task of this.tasks) {
+        if (task.assignedTo !== officer.id || task.status === 'COMPLETED' || !task.dueDateAd || task.dueDateAd < leave.fromAd || task.dueDateAd > leave.toAd) continue;
+        task.assignedTo = cover.id; task.assignedToName = cover.fullName;
+        task.description = `${task.description ? `${task.description} ` : ''}[Covering for ${officer.fullName}: ${leave.reason}]`;
+        movedTasks++;
+      }
+      for (const dispatch of this.dispatches) {
+        if (dispatch.riderId !== officer.id || !['PACKED', 'DISPATCHED'].includes(dispatchStatus(dispatch))) continue;
+        dispatch.riderId = cover.id; dispatch.riderName = cover.fullName;
+      }
+    }
+    this.logActivity('STAFF_LEAVE_REASSIGNED', 'USER', officer.id, { fromAd: leave.fromAd, toAd: leave.toAd, covering: cover?.fullName, movedStops, movedTasks });
+    this.persistState();
+    return { leave, movedStops, movedTasks };
+  }
+
+  /** Call off a leave (or end it early): from tomorrow, or from its start if it has not begun. */
+  public cancelStaffLeave(id: string): void {
+    const leave = this.staffLeaves.find((l) => l.id === id);
+    if (!leave) return;
+    const today = getTodayAd();
+    if (leave.fromAd > today) leave.cancelledAt = new Date().toISOString();
+    else if (leave.toAd >= today) leave.toAd = today;
+    this.persistState();
   }
 
   // Users, Staff Onboarding & Roles
@@ -1837,6 +1913,22 @@ export class DatabaseService {
     this.persistState();
   }
 
+  /** Field working hours: location is shared automatically inside them. */
+  public getWorkHours(): WorkHours { return this.workHours; }
+  public setWorkHours(next: Partial<WorkHours>): WorkHours {
+    this.workHours = validateWorkHours({ ...this.workHours, ...next });
+    this.persistState();
+    return this.workHours;
+  }
+  /** Holiday dates (AD) from Settings → Holidays, every year. */
+  public getHolidayDates(): Set<string> { return new Set(this.holidays.map((h) => h.dateAd)); }
+  /** Should this person's location be shared now without them doing anything? */
+  public autoTrackingNow(userId: string, now: Date = new Date()): boolean {
+    const user = this.users.find((u) => u.id === userId) || (this.currentUser.id === userId ? this.currentUser : undefined);
+    if (!user || !isFieldOfficer(user) || this.leaveOn(userId, nepalClock(now).dateAd)) return false;
+    return inWorkHours(this.workHours, this.getHolidayDates(), now);
+  }
+
   /** Who may change margins and terms on store orders, and the payment reminder after delivery. */
   public getOrderControls(): OrderControls {
     return this.orderControls;
@@ -1908,7 +2000,11 @@ export class DatabaseService {
     if (!canPerform(this.currentUser, 'beat_plans', 'CREATE') && !isSuperAdmin(this.currentUser)) return [];
     const added: BeatItem[] = [];
     const dateBs = formatBsDateOnly(`${dateAd}T12:00:00`);
-    for (const entry of schedulesOn(this.recurringSchedules, dateAd)) {
+    for (let entry of schedulesOn(this.recurringSchedules, dateAd)) {
+      // Away that day: the person covering gets the stop, or nobody if no one covers.
+      const away = this.leaveOn(entry.officerId, dateAd);
+      if (away && !away.coveringOfficerId) continue;
+      if (away) entry = { ...entry, officerId: away.coveringOfficerId!, managerNote: `${entry.managerNote ? `${entry.managerNote} · ` : ''}Covering for ${away.officerName}` };
       if (officerIds && !officerIds.includes(entry.officerId)) continue;
       if (!mayPlanOthers && entry.officerId !== this.currentUser.id) continue;
       const id = weeklyBeatId(entry.id, dateAd);
@@ -1921,6 +2017,53 @@ export class DatabaseService {
     }
     if (added.length) this.persistState();
     return added;
+  }
+
+  /**
+   * Deliveries given to riders become stops on their route for the day (tagged as deliveries).
+   * Runs for whoever may plan those riders' routes; each rider's phone also runs it for themselves.
+   */
+  public ensureDeliveryStops(dateAd: string = getTodayAd(), officerIds?: string[]): number {
+    if (!canPerform(this.currentUser, 'beat_plans', 'CREATE') && !isSuperAdmin(this.currentUser)) return 0;
+    const mayPlanOthers = isSuperAdmin(this.currentUser) || getScope(this.currentUser, 'beat_plans') !== 'OWN';
+    const scope = this.visibleOwners(this.currentUser, 'beat_plans');
+    const mayDelete = isSuperAdmin(this.currentUser) || canPerform(this.currentUser, 'beat_plans', 'DELETE');
+    const riders = [...new Set(this.dispatches.map((d) => d.riderId).filter((id): id is string => !!id)),
+      ...new Set(this.beatItems.filter((b) => b.dateAd === dateAd && b.dispatchIds?.length).map((b) => b.officerId))]
+      .filter((id) => (!officerIds || officerIds.includes(id)) && (mayPlanOthers ? !scope || scope.has(id) : id === this.currentUser.id));
+    const dateBs = formatBsDateOnly(`${dateAd}T12:00:00`);
+    let changed = 0;
+    for (const officerId of new Set(riders)) {
+      const plan = deliveryStopChanges(this.beatItems, this.dispatches, officerId, dateAd);
+      for (const { beatId, dispatchIds } of plan.update) {
+        const beat = this.beatItems.find((b) => b.id === beatId);
+        if (beat) { beat.dispatchIds = dispatchIds; changed++; }
+      }
+      if (mayDelete && plan.remove.length) { this.beatItems = this.beatItems.filter((b) => !plan.remove.includes(b.id)); changed += plan.remove.length; }
+      for (const { storeId, dispatches } of plan.create) {
+        const store = this.getUnifiedStoreById(storeId);
+        const first = dispatches[0];
+        const id = deliveryStopId(officerId, storeId, dateAd);
+        if (this.beatItems.some((b) => b.id === id)) continue;
+        const sequence = this.beatItems.filter((b) => b.officerId === officerId && b.dateAd === dateAd).length + 1;
+        this.beatItems.push({
+          id, officerId, dateAd, dateBs, sequence,
+          entityType: store?.type === 'BRANCH' || first.entityType === 'BRANCH' ? 'BRANCH' : 'RETAILER',
+          entityId: storeId,
+          storeName: store?.name || first.storeName || first.branchName || first.distributorName,
+          storeType: store?.subType || 'Store',
+          address: store?.address || '',
+          ...(store?.coordinates ? { lat: store.coordinates.lat, lng: store.coordinates.lng } : {}),
+          contactName: store?.primaryContactName || '', contactPhone: store?.primaryContactPhone || '', contacts: store?.contacts || [],
+          lastVisitDaysAgo: 0, pendingTasks: [], status: 'PENDING', priority: 'HIGH',
+          visitType: 'DELIVERY', dispatchIds: dispatches.map((d) => d.id),
+          managerNotes: `Deliver ${dispatches.map((d) => d.dispatchNumber || d.orderNumber || 'order').join(', ')}`,
+        });
+        changed++;
+      }
+    }
+    if (changed) this.persistState();
+    return changed;
   }
 
   /** The rider's stops and other jobs for a day, in priority order. */
@@ -2026,49 +2169,9 @@ export class DatabaseService {
     leaveEndDateAd: string;
     reason?: string;
   }): { reassignedBeatsCount: number; reassignedTasksCount: number } {
-    const { fromOfficerId, toOfficerId, leaveStartDateAd, leaveEndDateAd, reason } = params;
-    const fromOfficer = this.users.find((u) => u.id === fromOfficerId);
-    const toOfficer = this.users.find((u) => u.id === toOfficerId);
-
-    // 1. Mark officer on leave
-    if (fromOfficer) {
-      fromOfficer.dutyStatus = 'ON_LEAVE';
-      if (!this.server && this.activeUserId) syncManager.enqueue('DUTY_STATUS', { officerId: fromOfficerId, status: 'ON_LEAVE' });
-    }
-
-    let reassignedBeatsCount = 0;
-    let reassignedTasksCount = 0;
-
-    // 2. Reassign pending beat items
-    this.beatItems.forEach((b) => {
-      if (b.officerId === fromOfficerId && b.status === 'PENDING') {
-        b.officerId = toOfficerId;
-        b.managerNotes = `${b.managerNotes ? b.managerNotes + ' • ' : ''}Covering for ${fromOfficer?.fullName || 'Relieved Staff'} (${reason || 'On Leave'})`;
-        reassignedBeatsCount++;
-      }
-    });
-
-    // 3. Reassign pending tasks
-    this.tasks.forEach((t) => {
-      if (t.assignedTo === fromOfficerId && t.status !== 'COMPLETED') {
-        t.assignedTo = toOfficerId;
-        t.assignedToName = toOfficer?.fullName || 'Covering Staff';
-        t.description = `${t.description ? t.description + ' ' : ''}[Covering for ${fromOfficer?.fullName || 'Staff'}: ${reason || 'Leave'}]`;
-        reassignedTasksCount++;
-      }
-    });
-
-    this.logActivity('STAFF_LEAVE_REASSIGNED', 'USER', fromOfficerId, {
-      fromOfficer: fromOfficer?.fullName,
-      toOfficer: toOfficer?.fullName,
-      leaveStartDateAd,
-      leaveEndDateAd,
-      reassignedBeatsCount,
-      reassignedTasksCount,
-    });
-
-    this.persistState();
-    return { reassignedBeatsCount, reassignedTasksCount };
+    // Leave is a record now, so everyone can see who is away and until when.
+    const { movedStops, movedTasks } = this.addStaffLeave({ officerId: params.fromOfficerId, fromAd: params.leaveStartDateAd, toAd: params.leaveEndDateAd, reason: params.reason || 'Leave', coveringOfficerId: params.toOfficerId || undefined });
+    return { reassignedBeatsCount: movedStops, reassignedTasksCount: movedTasks };
   }
 
   public setOfficerLeave(
@@ -2078,23 +2181,8 @@ export class DatabaseService {
     coveringOfficerId?: string,
     storeIdsToReassign: string[] = []
   ): void {
-    if (coveringOfficerId) {
-      this.reassignOfficerBeatsAndTasks({
-        fromOfficerId: officerId,
-        toOfficerId: coveringOfficerId,
-        leaveStartDateAd: startDateAd,
-        leaveEndDateAd: endDateAd,
-        reason: 'Officer Leave Coverage',
-      });
-      return;
-    }
-
-    const officer = this.users.find((u) => u.id === officerId);
-    if (officer) {
-      officer.dutyStatus = 'ON_LEAVE';
-      if (!this.server && this.activeUserId) syncManager.enqueue('DUTY_STATUS', { officerId, status: 'ON_LEAVE' });
-    }
-    this.persistState();
+    void storeIdsToReassign;
+    this.addStaffLeave({ officerId, fromAd: startDateAd, toAd: endDateAd, reason: 'Leave', coveringOfficerId });
   }
 
   // Beat Plan & GPS
@@ -2124,7 +2212,9 @@ export class DatabaseService {
   public getTodayBeat(officerId?: string): BeatItem[] {
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' });
     // In the priority the manager gave each stop, then the planned order.
-    return sortDay(this.getBeatItemsFor(officerId).filter((b) => !b.dateAd || b.dateAd === today));
+    // A delivery stop whose delivery went to someone else, not started, is not a stop any more.
+    const emptyDelivery = (b: BeatItem) => b.visitType === 'DELIVERY' && b.status === 'PENDING' && !b.checkedInAt && !b.dispatchIds?.length;
+    return sortDay(this.getBeatItemsFor(officerId).filter((b) => (!b.dateAd || b.dateAd === today) && !emptyDelivery(b)));
   }
 
   // Section 5: Silent GPS Check-In
@@ -2135,7 +2225,8 @@ export class DatabaseService {
     distanceMeters?: number,
     overrideFlag: boolean = false,
     overrideReason?: string,
-    checkInPhotoUrl?: string
+    checkInPhotoUrl?: string,
+    flags: string[] = []
   ): Visit {
     const beat = this.beatItems.find((b) => b.id === beatId);
     if (!beat) throw new Error('Beat item not found');
@@ -2144,6 +2235,7 @@ export class DatabaseService {
     beat.status = 'VISITED';
     beat.checkedInAt = now;
     beat.checkInPhotoUrl = checkInPhotoUrl;
+    if (flags.length) beat.suspiciousFlags = [...new Set([...(beat.suspiciousFlags || []), ...flags])];
 
     // Silent distance calculation from store coordinates
     let dist = distanceMeters;
@@ -2849,16 +2941,28 @@ export class DatabaseService {
     disp.riderId = rider?.id;
     disp.riderName = rider?.fullName;
     disp.statusHistory = [...(disp.statusHistory || []), { status: dispatchStatus(disp), at: new Date().toISOString(), byName: this.currentUser.fullName, note: rider ? `Delivery given to ${rider.fullName}` : 'Delivery rider removed' }];
+    // Put it on the rider's route today (and take it off anyone else's), when this person plans routes.
+    // Otherwise the rider's own beat plan adds it when they open it.
+    this.ensureDeliveryStops(getTodayAd());
     this.persistState();
     return disp;
   }
 
   /** The rider marks their delivery done from their day plan. A packed order is dispatched first. */
-  public completeDelivery(dispatchId: string, note?: string): Dispatch {
+  public completeDelivery(dispatchId: string, note?: string, documentUrl?: string): Dispatch {
     const disp = this.dispatches.find((d) => d.id === dispatchId);
     if (!disp) throw new Error('This delivery was not found. Refresh and try again.');
     if (dispatchStatus(disp) === 'ORDER_RECEIVED' || dispatchStatus(disp) === 'PACKED') this.setDispatchStatus(dispatchId, 'DISPATCHED', { note: 'Picked up for delivery' });
-    return this.setDispatchStatus(dispatchId, 'DELIVERED', { note: note || `Delivered by ${this.currentUser.fullName}` });
+    const done = this.setDispatchStatus(dispatchId, 'DELIVERED', { note: note || `Delivered by ${this.currentUser.fullName}`, ...(documentUrl ? { documentUrl } : {}) });
+    // Marked from the job list without checking in: a delivery-only stop with nothing left is done.
+    const today = getTodayAd();
+    for (const beat of this.beatItems) {
+      if (beat.dateAd !== today || beat.visitType !== 'DELIVERY' || beat.status !== 'PENDING' || beat.checkedInAt || !beat.dispatchIds?.includes(dispatchId)) continue;
+      const left = beat.dispatchIds.filter((id) => { const d = this.dispatches.find((x) => x.id === id); return d && dispatchStatus(d) !== 'DELIVERED' && dispatchStatus(d) !== 'CANCELLED'; });
+      if (!left.length) { beat.status = 'VISITED'; beat.checkedOutAt = new Date().toISOString(); }
+    }
+    this.persistState();
+    return done;
   }
 
   // Stock counts

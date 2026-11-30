@@ -22,6 +22,7 @@ import {
 import { db } from '@/lib/db/db-service';
 import DocumentTypesManager from '@/components/documents/DocumentTypesManager';
 import OrderControlsSettings from './OrderControlsSettings';
+import WorkHoursSettings from './WorkHoursSettings';
 import {
   StoreCategoryConfig,
   RecurringScheduleEntry,
@@ -99,15 +100,11 @@ export default function FieldSalesSettings() {
   // Submit Leave
   const handleSaveLeave = (e: React.FormEvent) => {
     e.preventDefault();
-    db.setOfficerLeave(
-      leaveOfficerId,
-      leaveStartDate,
-      leaveEndDate,
-      leaveCoveringId,
-      []
-    );
-    setShowLeaveModal(false);
-    toast.success('Officer leave registered. Routes successfully assigned to covering officer.');
+    try {
+      const result = db.addStaffLeave({ officerId: leaveOfficerId, fromAd: leaveStartDate, toAd: leaveEndDate, reason: 'Leave', coveringOfficerId: leaveCoveringId || undefined });
+      setShowLeaveModal(false);
+      toast.success(leaveCoveringId ? `Leave saved. ${result.movedStops} stops on those days moved to the person covering.` : 'Leave saved. Nobody is covering, so their weekly stops pause on those days.');
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'Leave not saved.'); }
   };
 
   return (
@@ -140,6 +137,8 @@ export default function FieldSalesSettings() {
           </label>
         </div>
       </div>
+
+      <WorkHoursSettings />
 
       <OrderControlsSettings />
 

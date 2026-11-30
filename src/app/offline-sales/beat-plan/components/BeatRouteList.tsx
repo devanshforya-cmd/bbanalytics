@@ -14,7 +14,8 @@ import {
 } from 'lucide-react';
 import { BeatItem } from '@/lib/types';
 import { JOB_LABEL, type DayJob } from '@/lib/weekly-beat';
-import { MapPinOff } from 'lucide-react';
+import { MapPinOff, Truck } from 'lucide-react';
+import { stopKind } from '@/lib/delivery-stops';
 import { priorityColor as getPriorityColor } from '@/lib/ui-utils';
 
 interface BeatRouteListProps {
@@ -27,8 +28,21 @@ interface BeatRouteListProps {
   isOptimizing?: boolean;
   /** Jobs to do at each stop (payment to collect, order to deliver, tasks there). */
   jobsByBeat?: Record<string, DayJob[]>;
-  /** Mark a delivery given to this rider as delivered. */
-  onDeliver?: (job: DayJob) => void;
+}
+
+const clock = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { timeZone: 'Asia/Kathmandu', hour: 'numeric', minute: '2-digit' });
+const minutesBetween = (from: string, to: string) => Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 60000));
+
+/** Visit, delivery, or both: shown on every stop so the rider knows what the stop is for. */
+function StopKindTag({ item }: { item: BeatItem }) {
+  const kind = stopKind(item);
+  const count = item.dispatchIds?.length || 0;
+  if (kind === 'VISIT') return <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-blue-50 text-blue-800 border border-blue-200">Sales visit</span>;
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-violet-100 text-violet-800 border border-violet-200">
+      <Truck className="h-3 w-3" />{kind === 'DELIVERY' ? 'Delivery' : 'Visit + delivery'}{count > 1 ? ` (${count} orders)` : ''}
+    </span>
+  );
 }
 
 export default function BeatRouteList({
@@ -40,7 +54,6 @@ export default function BeatRouteList({
   onOptimizeRoute,
   isOptimizing,
   jobsByBeat = {},
-  onDeliver,
 }: BeatRouteListProps) {
   const visitedCount = beatItems.filter((b) => b.status === 'VISITED').length;
   const totalCount = beatItems.length;
@@ -106,21 +119,18 @@ export default function BeatRouteList({
                       <span className="text-sm font-bold text-slate-900 line-through text-slate-600">
                         {item.storeName}
                       </span>
-                      <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
-                        Completed
+                      <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${item.checkedOutAt || !item.checkedInAt ? 'text-emerald-700 bg-emerald-100' : 'text-blue-800 bg-blue-100'}`}>
+                        {item.checkedOutAt || !item.checkedInAt ? 'Completed' : 'In store now: check out when done'}
                       </span>
                     </div>
                     {/* Collapsed summary badges */}
                     <div className="flex items-center gap-2 mt-1.5 flex-wrap text-[11px] font-medium text-slate-500">
-                      <span className="text-emerald-700 bg-white border border-emerald-200 px-2 py-0.5 rounded-md">
-                        Stock ✓
-                      </span>
-                      <span className="text-emerald-700 bg-white border border-emerald-200 px-2 py-0.5 rounded-md">
-                        Photos ✓
-                      </span>
-                      <span className="text-emerald-700 bg-white border border-emerald-200 px-2 py-0.5 rounded-md">
-                        Order ✓
-                      </span>
+                      <StopKindTag item={item} />
+                      {(item.checkedInAt || item.checkedOutAt) && (
+                        <span className="text-emerald-800 bg-white border border-emerald-200 px-2 py-0.5 rounded-md">
+                          {item.checkedInAt ? `In ${clock(item.checkedInAt)}` : 'No check-in'}{item.checkedOutAt ? ` · out ${clock(item.checkedOutAt)}` : ''}{item.checkedInAt && item.checkedOutAt ? ` · ${minutesBetween(item.checkedInAt, item.checkedOutAt)} min` : ''}
+                        </span>
+                      )}
                       <span className="text-slate-500">
                         {item.address || 'Kathmandu Route'}
                       </span>
@@ -136,7 +146,7 @@ export default function BeatRouteList({
                   }}
                   className="px-3.5 py-2 rounded-xl border border-emerald-300 bg-white hover:bg-emerald-50 text-emerald-800 font-bold text-xs transition self-end sm:self-center shadow-2xs"
                 >
-                  View / reopen stop
+                  {item.checkedInAt && !item.checkedOutAt ? 'Continue' : 'View / reopen stop'}
                 </button>
               </div>
             );
@@ -179,6 +189,7 @@ export default function BeatRouteList({
                         ? 'Medium'
                         : 'Routine'}
                     </span>
+                    <StopKindTag item={item} />
                     {item.scheduleId && (
                       <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">Weekly</span>
                     )}
@@ -217,9 +228,7 @@ export default function BeatRouteList({
                       {jobsByBeat[item.id].map((job) => (
                         <li key={job.id} className={`rounded-lg border px-2 py-1 text-[11px] font-semibold ${job.priority === 'HIGH' ? 'border-red-200 bg-red-50 text-red-800' : 'border-blue-200 bg-blue-50 text-blue-800'}`}>
                           {job.kind === 'TASK' ? job.label : `${JOB_LABEL[job.kind]}${job.amount ? ` · NPR ${Math.round(job.amount).toLocaleString()}` : ''}`}
-                          {job.dispatchId && onDeliver && (
-                            <button type="button" onClick={(event) => { event.stopPropagation(); onDeliver(job); }} className="ml-2 rounded bg-emerald-600 px-1.5 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-700">Mark delivered</button>
-                          )}
+
                         </li>
                       ))}
                     </ul>
@@ -243,12 +252,12 @@ export default function BeatRouteList({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onOpenCheckIn(item);
+                      if (item.checkedInAt) onResumeWorkspace(item); else onOpenCheckIn(item);
                     }}
-                    className="flex items-center gap-2 px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-xs transition min-h-[48px]"
+                    className={`flex items-center gap-2 px-5 py-3 rounded-xl text-white font-bold text-xs shadow-xs transition min-h-[48px] ${item.visitType === 'DELIVERY' ? 'bg-violet-600 hover:bg-violet-700' : 'bg-blue-600 hover:bg-blue-700'}`}
                   >
-                    <MapPin className="w-4 h-4" />
-                    <span>Check in</span>
+                    {item.visitType === 'DELIVERY' ? <Truck className="w-4 h-4" /> : <MapPin className="w-4 h-4" />}
+                    <span>{item.checkedInAt ? 'Continue' : item.visitType === 'DELIVERY' ? 'Check in to deliver' : 'Check in'}</span>
                   </button>
                 )}
               </div>

@@ -160,14 +160,14 @@ export default function SyncStatusDropdown() {
                       <span className="shrink-0 text-[11px] text-slate-600">{new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                     </div>
                     <p className={`mt-0.5 text-[11px] ${item.lastError ? 'text-rose-800' : 'text-slate-600'}`}>
-                      {conflict ? 'Someone else changed this record after you. Keep their version, or save yours over it.' : item.lastError || 'Waiting to send.'}
+                      {conflict ? `Someone else changed the same details${item.conflict?.fields?.length ? ` (${item.conflict.fields.slice(0, 3).join(', ')})` : ''}. Choose which to keep.` : item.lastError || 'Waiting to send.'}
                     </p>
                     {(item.lastError || conflict) && (
                       <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-semibold">
                         {conflict ? (
                           <>
                             <button type="button" onClick={() => void discard(item.id, true)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-slate-800 hover:bg-slate-50">Keep their version</button>
-                            {item.conflictVersion! >= 0 && <button type="button" onClick={() => { syncManager.retryConflict(item.id); void handleForceSync(); }} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-slate-800 hover:bg-slate-50">Save mine over it</button>}
+                            <button type="button" onClick={() => { syncManager.resolveConflict(item.id, 'mine'); void handleForceSync(); }} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-slate-800 hover:bg-slate-50">Keep mine</button>
                           </>
                         ) : (
                           <>

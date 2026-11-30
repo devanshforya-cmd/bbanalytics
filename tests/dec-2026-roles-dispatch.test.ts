@@ -135,7 +135,7 @@ test('a product counted at zero leaves the count list until it is billed again',
   assert.deepEqual(after.rows.map((r) => r.productId).sort(), ['a', 'b'], 'a new order brings it back');
 });
 
-test('the balance sheet tells stock billed through the system from stock that only showed up in counts', () => {
+test('the balance sheet tells opening stock, stock billed through the system, and stock that appeared later without an order', () => {
   const sheet = balanceSheet({
     storeId: 's1', secondaryOrders: [],
     dispatches: [{ id: 'd1', dispatchNumber: 'DP-1', storeId: 's1', status: 'DELIVERED', deliveredDateAd: '2026-11-10', dispatchDateAd: '2026-11-09', items: [{ productId: 'a', productName: 'A', brandCode: 'F', quantity: 10 }] } as any],
@@ -148,6 +148,8 @@ test('the balance sheet tells stock billed through the system from stock that on
   assert.equal(row('a').billedToDate, 10);
   assert.equal(row('a').notBilledToDate, 2, 'counted 12 after 10 were delivered');
   assert.equal(row('a').source, 'MIXED');
-  assert.equal(row('b').source, 'NOT_BILLED');
-  assert.equal(row('b').notBilledToDate, 6);
+  assert.equal(row('b').source, 'OPENING', 'a first count is opening stock, wherever it came from');
+  assert.equal(row('b').openingToDate, 6);
+  assert.equal(row('b').opening, 6);
+  assert.equal(row('b').notBilledToDate, 0);
 });

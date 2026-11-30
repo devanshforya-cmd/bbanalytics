@@ -5,6 +5,7 @@ import Portal from '@/components/common/Portal';
 import React, { useState, useRef, useEffect } from 'react';
 import { compressImage, uploadImage, UploadResult, type PhotoFeature } from '@/lib/file-upload';
 import { trackUpload } from '@/lib/photo-capture';
+import LiveCamera, { hasNativeCamera } from '@/components/common/LiveCamera';
 import {
   Camera,
   Upload,
@@ -31,6 +32,8 @@ export interface CameraCaptureProps {
   className?: string;
   /** Told when photos start and finish uploading, so the form can wait before saving. */
   onBusyChange?: (busy: boolean) => void;
+  /** Only a photo taken now: no choosing from the gallery or files. */
+  cameraOnly?: boolean;
 }
 
 interface CapturedItem {
@@ -55,7 +58,9 @@ export default function CameraCapture({
   disabled = false,
   className = '',
   onBusyChange,
+  cameraOnly = false,
 }: CameraCaptureProps) {
+  const [liveCamera, setLiveCamera] = useState(false);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -226,7 +231,7 @@ export default function CameraCapture({
           {/* Snap with native camera */}
           <button
             type="button"
-            onClick={() => cameraInputRef.current?.click()}
+            onClick={() => { if (hasNativeCamera()) cameraInputRef.current?.click(); else setLiveCamera(true); }}
             disabled={disabled || !canAddMore || isProcessing}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-2xs transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             aria-label="Open camera"
@@ -236,7 +241,7 @@ export default function CameraCapture({
           </button>
 
           {/* Browse file picker */}
-          <button
+          {!cameraOnly && <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={disabled || !canAddMore || isProcessing}
@@ -245,10 +250,11 @@ export default function CameraCapture({
           >
             <Upload className="w-3.5 h-3.5 text-slate-500" />
             <span>Browse</span>
-          </button>
+          </button>}
         </div>
       </div>
 
+      {liveCamera && <LiveCamera title={label} onClose={() => setLiveCamera(false)} onPhoto={(file) => { const list = new DataTransfer(); list.items.add(file); handleFilesSelected(list.files); }} />}
       {uploadError && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-xs text-rose-800">{uploadError}</p>}
       {savedNote && !isProcessing && <p role="status" className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-700"><CheckCircle2 className="h-3.5 w-3.5" />{savedNote}</p>}
 

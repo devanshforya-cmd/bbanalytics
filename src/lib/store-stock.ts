@@ -153,18 +153,24 @@ export interface BalanceRow {
   daysLeft: number | null;
   lastCountAd: string | null;
   status: 'OUT' | 'LOW' | 'OK' | 'NEGATIVE' | 'NO_SALES';
+  /** The first count at the store: its opening stock, wherever it came from. */
+  openingToDate: number;
   /** Up to the end of the period: units delivered through this system (our dispatches and store orders). */
   billedToDate: number;
-  /** Up to the end of the period: units that showed up only in counts (opening stock, stock from before go-live, or deliveries not entered). */
+  /** Up to the end of the period: units that later counts found above the records (stock that came in without an order here). */
   notBilledToDate: number;
   /** Where the store's stock of this product came from. */
   source: StockSource;
   movements: StockMovement[];
 }
 
-/** SYSTEM: all of it was billed through this system. NOT_BILLED: none of it was. MIXED: some of each. */
-export type StockSource = 'SYSTEM' | 'NOT_BILLED' | 'MIXED' | 'NONE';
-export const stockSource = (billed: number, notBilled: number): StockSource => billed > 0 && notBilled > 0 ? 'MIXED' : billed > 0 ? 'SYSTEM' : notBilled > 0 ? 'NOT_BILLED' : 'NONE';
+/**
+ * SYSTEM: everything after the opening stock was billed through this system. OPENING: only the opening
+ * stock so far. NOT_BILLED: stock appeared in counts with no order here. MIXED: billed here, and some appeared without an order.
+ */
+export type StockSource = 'SYSTEM' | 'OPENING' | 'NOT_BILLED' | 'MIXED' | 'NONE';
+export const stockSource = (billed: number, notBilled: number, opening = 0): StockSource =>
+  billed > 0 && notBilled > 0 ? 'MIXED' : notBilled > 0 ? 'NOT_BILLED' : billed > 0 ? 'SYSTEM' : opening > 0 ? 'OPENING' : 'NONE';
 
 export interface BalanceSheet {
   rows: BalanceRow[];
@@ -193,10 +199,12 @@ export function balanceSheet(input: StockInput, from: string, to: string, lowDay
     const own = moves.filter((move) => move.productId === productId);
     const before = own.filter((move) => move.dateAd < from);
     const inside = own.filter((move) => move.dateAd >= from && move.dateAd <= to);
-    const opening = before.length ? before[before.length - 1].balanceAfter : 0;
+    // The first count of a product at a store is its opening stock, wherever that stock came from.
+    const openingCount = inside.filter((move) => move.opening).reduce((sum, move) => sum + move.change, 0);
+    const opening = (before.length ? before[before.length - 1].balanceAfter : 0) + openingCount;
     const received = inside.filter((move) => move.kind === 'RECEIVED').reduce((sum, move) => sum + move.change, 0);
     const soldEntered = inside.filter((move) => move.kind === 'SOLD').reduce((sum, move) => sum - move.change, 0);
-    const counts = inside.filter((move) => move.kind === 'COUNT');
+    const counts = inside.filter((move) => move.kind === 'COUNT' && !move.opening);
     // A count below the records means those units sold (or went missing); above means they were found.
     const soldByCount = counts.reduce((sum, move) => sum + Math.max(0, -move.change), 0);
     const found = counts.reduce((sum, move) => sum + Math.max(0, move.change), 0);
@@ -209,12 +217,13 @@ export function balanceSheet(input: StockInput, from: string, to: string, lowDay
     const name = own[own.length - 1] || null;
     const toDate = own.filter((move) => move.dateAd <= to);
     const billedToDate = toDate.filter((move) => move.kind === 'RECEIVED').reduce((sum, move) => sum + move.change, 0);
-    const notBilledToDate = toDate.filter((move) => move.kind === 'COUNT').reduce((sum, move) => sum + Math.max(0, move.change), 0);
+    const openingToDate = toDate.filter((move) => move.opening).reduce((sum, move) => sum + Math.max(0, move.change), 0);
+    const notBilledToDate = toDate.filter((move) => move.kind === 'COUNT' && !move.opening).reduce((sum, move) => sum + Math.max(0, move.change), 0);
     const status: BalanceRow['status'] = closing < 0 ? 'NEGATIVE' : closing === 0 ? 'OUT' : daysLeft !== null && daysLeft <= lowDays ? 'LOW' : perDay === 0 ? 'NO_SALES' : 'OK';
     return {
       productId, productName: name?.productName || '', brandCode: name?.brandCode || '', opening, received, sold, soldEntered, soldByCount, found, countDifference, closing,
       onOrder: pending.get(productId) || 0, perDay, daysLeft, lastCountAd: lastCount?.dateAd || null, status,
-      billedToDate, notBilledToDate, source: stockSource(billedToDate, notBilledToDate), movements: inside,
+      openingToDate, billedToDate, notBilledToDate, source: stockSource(billedToDate, notBilledToDate, openingToDate), movements: inside,
     };
   });
   const totals = sumRows(rows);
@@ -247,8 +256,8 @@ export function mergeSheets(sheets: BalanceSheet[]): BalanceSheet {
       ...prev, opening: prev.opening + row.opening, received: prev.received + row.received, sold: prev.sold + row.sold,
       soldEntered: prev.soldEntered + row.soldEntered, soldByCount: prev.soldByCount + row.soldByCount, found: prev.found + row.found,
       countDifference: prev.countDifference + row.countDifference, closing, onOrder: prev.onOrder + row.onOrder, perDay, daysLeft,
-      billedToDate: prev.billedToDate + row.billedToDate, notBilledToDate: prev.notBilledToDate + row.notBilledToDate,
-      source: stockSource(prev.billedToDate + row.billedToDate, prev.notBilledToDate + row.notBilledToDate),
+      openingToDate: prev.openingToDate + row.openingToDate, billedToDate: prev.billedToDate + row.billedToDate, notBilledToDate: prev.notBilledToDate + row.notBilledToDate,
+      source: stockSource(prev.billedToDate + row.billedToDate, prev.notBilledToDate + row.notBilledToDate, prev.openingToDate + row.openingToDate),
       lastCountAd: [prev.lastCountAd, row.lastCountAd].filter(Boolean).sort().pop() || null,
       status: closing < 0 ? 'NEGATIVE' : closing === 0 ? 'OUT' : daysLeft !== null && daysLeft <= 7 ? 'LOW' : perDay === 0 ? 'NO_SALES' : 'OK',
       movements: [...prev.movements, ...row.movements].sort((a, b) => a.dateAd.localeCompare(b.dateAd)),

@@ -48,9 +48,12 @@ test('balance sheet: opening + received − sold + found = closing; a count belo
   assert.equal(row.lastCountAd, '2026-11-10');
 });
 
-test('an opening count is found stock, not a sale', () => {
+test('the first count at a store is its opening stock: not a sale, and not stock found without an order', () => {
   const sheet = balanceSheet(input, '2026-11-01', '2026-11-01');
-  assert.equal(sheet.rows[0].found, 10);
+  assert.equal(sheet.rows[0].opening, 10);
+  assert.equal(sheet.rows[0].found, 0);
+  assert.equal(sheet.rows[0].notBilledToDate, 0);
+  assert.equal(sheet.rows[0].source, 'OPENING');
   assert.equal(sheet.rows[0].sold, 0);
   assert.equal(sheet.rows[0].perDay, 0);
 });
