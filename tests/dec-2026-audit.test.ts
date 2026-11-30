@@ -46,3 +46,17 @@ test('leave is a record: who is away, until when, who covers; only stops on thos
   assert.throws(() => db.addStaffLeave({ officerId: 'p', fromAd: '2026-12-03', toAd: '2026-12-05', reason: 'x' }), /already on leave/);
   assert.equal(db.getBeatItems().find((b) => b.id === 'b2')!.officerId, 'p');
 });
+
+test('office dispatches while the rider delivers: no conflict, delivered wins, both history lines kept', () => {
+  const base = { id: 'd', status: 'PACKED', statusHistory: [{ status: 'PACKED', at: '2026-11-30T10:00:00Z', byName: 'Office' }], riderId: 'r' };
+  const office = { ...base, status: 'DISPATCHED', dispatchDateAd: '2026-11-30', statusHistory: [...base.statusHistory, { status: 'DISPATCHED', at: '2026-11-30T10:12:54Z', byName: 'Office' }] };
+  const rider = { ...base, status: 'DELIVERED', dispatchDateAd: '2026-11-30', deliveredDateAd: '2026-11-30', documentUrl: 'https://drive/x',
+    statusHistory: [...base.statusHistory, { status: 'DISPATCHED', at: '2026-11-30T10:13:30Z', byName: 'Parthak' }, { status: 'DELIVERED', at: '2026-11-30T10:13:31Z', byName: 'Parthak' }] };
+  const { merged, conflicts } = mergeRecord(base, rider, office);
+  assert.deepEqual(conflicts, []);
+  assert.equal(merged.status, 'DELIVERED');
+  assert.equal(merged.documentUrl, 'https://drive/x');
+  assert.deepEqual((merged.statusHistory as any[]).map((h) => `${h.status}:${h.byName}`), ['PACKED:Office', 'DISPATCHED:Office', 'DISPATCHED:Parthak', 'DELIVERED:Parthak']);
+  // Cancelled against delivered is a real decision.
+  assert.deepEqual(mergeRecord(base, rider, { ...office, status: 'CANCELLED' }).conflicts, ['status']);
+});

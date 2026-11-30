@@ -13,12 +13,14 @@ export interface QueuedSyncItem {
   lastError?: string;
   conflictVersion?: number;
   /** When someone else changed the same details: which ones, and the server's copy (if this person may see it). */
-  conflict?: { fields: string[]; theirs?: Record<string, unknown>; changedBy?: string };
+  conflict?: { fields: string[]; theirs?: Record<string, unknown>; changedBy?: string; retriedAfterUpdate?: number };
 }
 const LEGACY_QUEUE_KEY = 'bb_command_center_offline_queue';
 const QUEUE_PREFIX = 'bb_workspace_queue_v1:';
 const SIMULATED_OFFLINE_KEY = 'bb_simulated_offline_mode';
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+/** Raised when the merge rules change, so stopped changes are retried once under the new rules. */
+const MERGE_RULES = 2;
 const recordKey = (mutation: WorkspaceMutation) => `${mutation.collection}:${mutation.id}`;
 
 export class OfflineSyncManager {
@@ -82,6 +84,16 @@ export class OfflineSyncManager {
     this.refreshError = '';
     if (userId) {
       this.loadQueue();
+      // Changes stopped by a conflict get one fresh try after an update: the server's merge may now
+      // settle them on its own (for example the office dispatching while the rider delivers).
+      let retried = false;
+      for (const item of this.queue) {
+        if (item.conflictVersion === undefined || item.conflict?.retriedAfterUpdate === MERGE_RULES) continue;
+        delete item.conflictVersion; delete item.lastError; delete item.lastAttemptAt;
+        item.conflict = { fields: [], retriedAfterUpdate: MERGE_RULES };
+        retried = true;
+      }
+      if (retried) this.saveQueue();
       try { this.lastSyncTime = localStorage.getItem(`bb_last_sync_timestamp:${userId}`) || 'Never'; } catch {}
     }
     this.notify();
@@ -230,7 +242,7 @@ export class OfflineSyncManager {
         if (!response.ok || !result?.success) {
           if (response.status === 409) {
             current.conflictVersion = Number.isFinite(result?.currentVersion) ? result.currentVersion : -1;
-            current.conflict = { fields: Array.isArray(result?.conflicts) ? result.conflicts.filter((f: unknown) => typeof f === 'string') : [],
+            current.conflict = { retriedAfterUpdate: current.conflict?.retriedAfterUpdate, fields: Array.isArray(result?.conflicts) ? result.conflicts.filter((f: unknown) => typeof f === 'string') : [],
               ...(result?.current && typeof result.current === 'object' ? { theirs: result.current } : {}), ...(typeof result?.changedBy === 'string' ? { changedBy: result.changedBy } : {}) };
             if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('bb-sync-conflict'));
             throw new Error(`${mutation?.collection || 'Record'} ${mutation?.id || ''} changed on the server. Download your pending changes and review the conflict before retrying.`);
