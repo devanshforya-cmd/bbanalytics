@@ -705,6 +705,23 @@ export async function saveWorkspaceMutation(user: User, input: unknown, supplied
     mutation.data = { ...merged, id: mutation.id, _edit: { ...edit, overwrote: overwrote.name } };
     mutation.expectedVersion = prior.version;
   }
+  // Pinning a store's location from the field. Anyone who works stores on beat routes may set where
+  // a store they can see is (lat/lng only), even without edit rights to the store or chain itself;
+  // a stale copy on their phone does not matter, only the pin is taken.
+  let locationOnly = false;
+  if (prior && mutation.operation === 'upsert' && mutation.data && (STORE_COLLECTIONS as readonly string[]).includes(mutation.collection)
+    && (hasAccess(user, 'beat_plans') || hasAccess(user, 'stores')) && canReadWorkspaceRecord(user, prior, context.users, context.records)) {
+    const before = (mutation.base && typeof mutation.base === 'object' ? mutation.base : prior.data) as Record<string, unknown>;
+    const mine = mutation.data as Record<string, unknown>;
+    const changed = [...new Set([...Object.keys(before), ...Object.keys(mine)])].filter((key) => !['createdById', 'updatedAt'].includes(key) && JSON.stringify(before[key]) !== JSON.stringify(mine[key]));
+    if (changed.length && changed.every((key) => key === 'lat' || key === 'lng') && typeof mine.lat === 'number' && typeof mine.lng === 'number'
+      && Number.isFinite(mine.lat) && Number.isFinite(mine.lng) && Math.abs(mine.lat) <= 90 && Math.abs(mine.lng) <= 180) {
+      mutation.data = { ...prior.data, lat: mine.lat, lng: mine.lng, locationSetBy: user.fullName, locationSetAt: new Date().toISOString() } as typeof mutation.data;
+      mutation.expectedVersion = prior.version;
+      delete mutation.base;
+      locationOnly = true;
+    }
+  }
   let mergedWithOthers = false;
   // Changed elsewhere since this person loaded it: take each field from whoever changed it.
   // Only fields both changed to different values come back as a conflict for the person to decide.
@@ -753,8 +770,8 @@ export async function saveWorkspaceMutation(user: User, input: unknown, supplied
   const candidate: StoredWorkspaceRecord = { collection: mutation.collection, id: mutation.id, data: mutation.data || prior?.data || { id: mutation.id },
     created_by: prior?.created_by || user.id, version: prior?.version || 0 };
   const action = mutation.operation === 'delete' ? 'DELETE' : prior ? 'EDIT' : 'CREATE';
-  if (!canWriteWorkspaceRecord(user, candidate, action, context.users, context.records)
-    || (prior && !canWriteWorkspaceRecord(user, prior, action, context.users, context.records))) throw new WorkspaceError(403, 'This record is outside your permitted features, brands, or team.');
+  if (!locationOnly && (!canWriteWorkspaceRecord(user, candidate, action, context.users, context.records)
+    || (prior && !canWriteWorkspaceRecord(user, prior, action, context.users, context.records)))) throw new WorkspaceError(403, 'This record is outside your permitted features, brands, or team.');
   if (prior?.last_mutation_id === mutation.mutationId) return { version: prior.version };
   if (mutation.operation === 'delete' && !prior) return { version: 0 };
   if ((prior?.version || 0) !== mutation.expectedVersion) throw new WorkspaceError(409, 'This record changed on another device. Review both versions before retrying.', prior?.version || 0);

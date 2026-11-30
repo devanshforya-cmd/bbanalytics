@@ -430,10 +430,18 @@ export default function BeatPlanPage() {
       undefined, currentGpsCoords.capturedAt, currentGpsCoords.accuracy
     );
 
+    // A store with no pin gets one from a precise check-in, so the next visit has a distance check.
+    let pinned = false;
+    if (!targetPinned && accuracy !== undefined && accuracy <= 100) {
+      const store = db.getUnifiedStoreById(targetBeat.entityId);
+      const type = store?.type === 'BRANCH' ? 'BRANCH' : store?.type === 'DISTRIBUTOR' ? 'DISTRIBUTOR' : 'RETAILER';
+      try { db.setStoreLocation(type, targetBeat.entityId, { lat, lng }); pinned = true; } catch { /* the check-in still counts */ }
+    }
+
     setBeatItems(db.getTodayBeat());
     setShowCheckInModal(false);
     setShowStoreActionDashboard(true);
-    toast.success(`Checked in at ${targetBeat.storeName} (${timeStr}).`);
+    toast.success(`Checked in at ${targetBeat.storeName} (${timeStr}).`, pinned ? 'This spot is now saved as the store’s location.' : undefined);
   };
 
   const handleActionComplete = (actionKey: string) => {
