@@ -15,10 +15,31 @@ export function freshGpsFix(fix: GpsFix | null | undefined, now = Date.now()): f
   return Number.isFinite(age) && age >= -5000 && age <= 120000;
 }
 
+/** The device's platform, for instructions that name the right settings. */
+function platform(): 'mac' | 'windows' | 'android' | 'ios' | 'other' {
+  if (typeof navigator === 'undefined') return 'other';
+  const ua = navigator.userAgent;
+  if (/iPhone|iPad|iPod/.test(ua)) return 'ios';
+  if (/Android/.test(ua)) return 'android';
+  if (/Mac/.test(ua)) return 'mac';
+  if (/Windows/.test(ua)) return 'windows';
+  return 'other';
+}
+
+/**
+ * What to do when the browser cannot give a location. A site can be allowed in the browser and
+ * still be blocked by the computer or phone itself, so both are named, with the exact place to look.
+ */
 export function geolocationMessage(code: number): string {
-  if (code === 1) return 'Location is blocked. Allow location for this site in browser settings, enable device Location Services, then retry.';
-  if (code === 3) return 'GPS timed out. Move near a window or outdoors and retry. Keep this app open.';
-  return 'The device could not determine your location. Enable Location Services and retry.';
+  const device = platform();
+  const system = device === 'mac' ? 'On a Mac: System Settings → Privacy & Security → Location Services → turn it on, and turn it on for your browser (Edge, Chrome or Safari). Then reload this page.'
+    : device === 'windows' ? 'On Windows: Settings → Privacy & security → Location → turn on Location services and "Let desktop apps access your location". Then reload this page.'
+    : device === 'android' ? 'On Android: pull down the top bar and turn on Location; in Settings → Apps → your browser → Permissions, allow Location.'
+    : device === 'ios' ? 'On iPhone: Settings → Privacy & Security → Location Services → turn on, then Safari Websites (or your browser) → While Using.'
+    : 'Turn on Location Services on this device.';
+  if (code === 1) return `Location is blocked. If the site is already allowed in the browser, the device is blocking the browser. ${system}`;
+  if (code === 3) return 'Finding your location took too long. Move near a window or outdoors and try again. Keep this app open.';
+  return `This device could not find its location. ${system}`;
 }
 
 export function parseNativeFix(parameters: URLSearchParams, now = Date.now()): GpsFix & { batteryLevel?: number } {

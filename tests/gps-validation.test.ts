@@ -14,7 +14,7 @@ test('only fresh bounded device fixes qualify for check-in and browser retry', (
   assert.equal(validGpsCoordinates(0, 0), true);
   assert.equal(validGpsCoordinates(91, 85), false);
   assert.equal(validGpsCoordinates(27, NaN), false);
-  assert.match(geolocationMessage(1), /browser settings/);
+  assert.match(geolocationMessage(1), /device is blocking the browser/);
 });
 
 test('OsmAnd receiver handles seconds, milliseconds and ISO device timestamps', () => {

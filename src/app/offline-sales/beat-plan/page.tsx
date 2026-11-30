@@ -380,7 +380,7 @@ export default function BeatPlanPage() {
       (error) => {
         setCurrentGpsCoords((previous) => {
           if (!previous) setGpsError(error.code === 1
-            ? 'Location is blocked for this site. Tap the lock icon in the address bar → Location → Allow, then tap Try again. On a Mac, also turn on System Settings → Privacy & Security → Location Services for your browser.'
+            ? `Tap the lock icon in the address bar → Location → Allow, then tap Try again. ${geolocationMessage(1)}`
             : geolocationMessage(error.code));
           return previous;
         });
