@@ -3,7 +3,8 @@
 import NumberInput from '@/components/common/NumberInput';
 import Portal from '@/components/common/Portal';
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Plus, X } from 'lucide-react';
+import { AlertTriangle, Plus, Search, X } from 'lucide-react';
+import SearchSelect from '@/components/common/SearchSelect';
 import { db } from '@/lib/db/db-service';
 import { toast } from '@/components/common/Toast';
 import { formatDualDate } from '@/lib/nepali-calendar';
@@ -42,16 +43,17 @@ export default function ShelfCountSheet({ target, onClose, onSaved }: { target: 
   const [quantities, setQuantities] = useState<Record<string, number | null>>({});
   const [extraIds, setExtraIds] = useState<string[]>([]);
   const [adding, setAdding] = useState('');
+  const [query, setQuery] = useState('');
   const [confirmPartial, setConfirmPartial] = useState(false);
   const [mode, setMode] = useState<'COUNT' | 'SALES'>(target?.mode || 'COUNT');
   // Callers pass a new object each render: reset only when a different store (or form) is opened.
   const targetKey = target ? `${target.storeId}|${target.visitId || ''}|${target.dateAd || ''}|${target.mode || ''}` : '';
   const [openedFor, setOpenedFor] = useState('');
-  if (targetKey !== openedFor) { setOpenedFor(targetKey); setMode(target?.mode || 'COUNT'); setQuantities({}); setExtraIds([]); setConfirmPartial(false); }
+  if (targetKey !== openedFor) { setOpenedFor(targetKey); setMode(target?.mode || 'COUNT'); setQuantities({}); setExtraIds([]); setConfirmPartial(false); setQuery(''); }
   const today = target?.dateAd || todayAd();
 
   const { sheet, stock } = useMemo(() => {
-    if (!target) return { sheet: { rows: [], others: [] }, stock: new Map<string, number>() };
+    if (!target) return { sheet: { rows: [], others: [], hiddenAtZero: 0 }, stock: new Map<string, number>() };
     const orders = db.getSecondaryOrders({ allBrands: true });
     const stockNow = currentStock({ storeId: target.storeId, dispatches: db.getDispatches(), secondaryOrders: orders, stockCounts: db.getStockCounts() });
     const store = db.getUnifiedStoreById(target.storeId);
@@ -68,6 +70,8 @@ export default function ShelfCountSheet({ target, onClose, onSaved }: { target: 
       lastQty: null, lastDateAd: null, deliveredSince: 0, perDay: null, expected: null };
   });
   const rows = [...sheet.rows, ...extraRows];
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shownRows = words.length ? rows.filter((row) => words.every((w) => `${row.label} ${row.fullName} ${row.brandCode}`.toLowerCase().includes(w))) : rows;
   const counted = rows.filter((row) => typeof quantities[row.productId] === 'number').length;
   const missing = rows.length - counted;
   const set = (id: string, value: number | null) => { setConfirmPartial(false); setQuantities((q) => ({ ...q, [id]: value === null ? null : Math.max(0, value) })); };
@@ -126,14 +130,27 @@ export default function ShelfCountSheet({ target, onClose, onSaved }: { target: 
           <p className="mt-2 text-[11px] text-slate-500">{selling ? 'Each unit sold comes off the store’s current stock.' : 'The count becomes the store’s stock. Any gap from the records shows as a count difference.'}</p>
         </div>
 
+        {rows.length > 6 && (
+          <div className="border-b border-slate-100 px-5 py-2.5">
+            <label className="relative block">
+              <span className="sr-only">Search products</span>
+              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" aria-hidden="true" />
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${rows.length} products`} className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-8 text-sm outline-none focus:border-blue-500" />
+              {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')} className="absolute right-2 top-2 rounded p-0.5 text-slate-400 hover:text-slate-700"><X className="h-4 w-4" /></button>}
+            </label>
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto">
+          {rows.length > 0 && shownRows.length === 0 && (
+            <div className="px-5 py-6 text-center text-xs text-slate-600">No product matches “{query}”. <button type="button" onClick={() => setQuery('')} className="font-semibold text-blue-700 hover:underline">Show all</button></div>
+          )}
           {rows.length === 0 ? (
             <div className="px-5 py-8 text-center text-sm text-slate-600">
               No products listed for this store yet. Give the store its brands, or add a product below.
             </div>
           ) : (
             <ul className="divide-y divide-slate-100">
-              {rows.map((row) => {
+              {shownRows.map((row) => {
                 const qty = quantities[row.productId];
                 const check = typeof qty === 'number' && !selling ? checkCount(row, qty) : 'OK';
                 const inStock = stock.get(row.productId);
@@ -171,12 +188,13 @@ export default function ShelfCountSheet({ target, onClose, onSaved }: { target: 
             </ul>
           )}
 
+          {sheet.hiddenAtZero > 0 && !selling && (
+            <p className="border-t border-slate-100 px-5 pt-3 text-[11px] text-slate-500">{sheet.hiddenAtZero} {sheet.hiddenAtZero === 1 ? 'product was' : 'products were'} counted at 0 last time and not billed since, so {sheet.hiddenAtZero === 1 ? 'it is' : 'they are'} not listed. {sheet.hiddenAtZero === 1 ? 'It comes' : 'They come'} back after the next order. Add one below if it is on the shelf.</p>
+          )}
           {sheet.others.length > extraIds.length && (
-            <div className="flex items-center gap-2 border-t border-slate-100 px-5 py-3">
-              <select aria-label="Add another product" value={adding} onChange={(e) => setAdding(e.target.value)} className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs">
-                <option value="">Another product on the shelf…</option>
-                {sheet.others.filter((product) => !extraIds.includes(product.id)).map((product) => <option key={product.id} value={product.id}>{productLabel(product)}</option>)}
-              </select>
+            <div className="flex items-end gap-2 border-t border-slate-100 px-5 py-3">
+              <div className="min-w-0 flex-1"><SearchSelect id="count-add-product" options={sheet.others.filter((product) => !extraIds.includes(product.id)).map((product) => ({ value: product.id, label: productLabel(product), hint: product.sku || undefined }))}
+                value={adding} onChange={setAdding} placeholder="Another product on the shelf: type to search" /></div>
               <button type="button" disabled={!adding} onClick={() => { setExtraIds((ids) => [...ids, adding]); setAdding(''); }}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Plus className="h-3.5 w-3.5" /> Add</button>
             </div>

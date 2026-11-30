@@ -76,6 +76,8 @@ export const TASK_KIND_LABEL: Record<NonNullable<Task['kind']>, string> = {
 export interface DayJob {
   id: string; kind: JobKind; label: string; detail?: string; priority: StopPriority;
   storeId?: string; storeName?: string; href?: string; amount?: number; taskId?: string; done?: boolean;
+  /** A delivery the rider can mark done from the plan. */
+  dispatchId?: string;
 }
 
 export function taskPriority(priority: Priority): StopPriority {
@@ -126,8 +128,16 @@ export function dayPlan(input: DayPlanInput): DayPlan {
   }
   for (const dispatch of input.dispatches) {
     const storeId = dispatch.storeId || dispatch.branchId;
+    // A delivery given to a rider is theirs wherever their route goes, and no one else's.
+    const assigned = !!dispatch.riderId;
+    const mine = assigned && dispatch.riderId === officerId;
+    if (mine && (dispatch.status === 'PACKED' || dispatch.status === 'DISPATCHED')) {
+      jobs.push({ id: `dispatch:${dispatch.id}`, kind: 'DELIVER_ORDER', label: `Deliver ${dispatch.dispatchNumber || dispatch.orderNumber || 'dispatch'}`,
+        detail: [`${dispatch.items.length} product${dispatch.items.length === 1 ? '' : 's'}`, dispatch.status === 'PACKED' ? 'pick up from the warehouse' : ''].filter(Boolean).join(' · '),
+        priority: 'HIGH', storeId, storeName: dispatch.storeName || dispatch.branchName || dispatch.distributorName, amount: dispatch.totalAmount, dispatchId: dispatch.id });
+    }
     if (!storeId || !(onRoute.has(storeId) || input.ownStoreIds?.has(storeId))) continue;
-    if (dispatch.status === 'DISPATCHED' && dispatch.fulfilledBy !== 'DISTRIBUTOR') {
+    if (!assigned && dispatch.status === 'DISPATCHED' && dispatch.fulfilledBy !== 'DISTRIBUTOR') {
       jobs.push({ id: `dispatch:${dispatch.id}`, kind: 'DELIVER_ORDER', label: `Deliver ${dispatch.dispatchNumber || dispatch.orderNumber || 'dispatch'}`, detail: `${dispatch.items.length} product${dispatch.items.length === 1 ? '' : 's'}`,
         priority: 'HIGH', storeId, storeName: dispatch.storeName || dispatch.branchName || dispatch.distributorName, href: '/offline-sales/dispatch', amount: dispatch.totalAmount });
     }

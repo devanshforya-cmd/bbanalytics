@@ -1,5 +1,6 @@
 'use client';
 
+import { managerIdsOf } from '@/lib/team';
 import InfoTip from '@/components/common/InfoTip';
 import React, { useState, useEffect } from 'react';
 import { db } from '@/lib/db/db-service';
@@ -100,7 +101,7 @@ export default function LiveStaffTrackingPage() {
       while (pendingIds.length) {
         const managerId = pendingIds.pop()!;
         users.forEach((staff) => {
-          if ((staff.reportsToId || (staff as any).reports_to_id) === managerId && !allowedOfficerIds.has(staff.id)) {
+          if (managerIdsOf(staff).includes(managerId) && !allowedOfficerIds.has(staff.id)) {
             allowedOfficerIds.add(staff.id);
             pendingIds.push(staff.id);
           }

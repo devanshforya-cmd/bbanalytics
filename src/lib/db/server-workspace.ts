@@ -1,3 +1,4 @@
+import { isFieldOfficer } from '../staff-roles';
 import { normalizeSubBrands } from '../sub-brands';
 import { hidesAnything, redactRecord, restoreRedacted } from '../sensitive-data';
 import { isOtherReason, REASON_DETAIL_MAX } from '../failure-reason';
@@ -17,7 +18,8 @@ import type { Brand, User, SharedAccessLink } from '../types';
 import { WORKSPACE_COLLECTIONS, isWorkspaceCollection, isLookupCollection, type WorkspaceMutation, type WorkspaceSnapshot, type WorkspaceVersions, type WorkspaceRecord } from './workspace-types';
 import { RESERVED_PREFIXES, brandPrefix, isShortDocumentId, isPendingDocumentId, validateBrandPrefix } from '../document-ids';
 import { nextDocumentId, documentIdTaken } from './document-counter';
-import { canMoveTo, dispatchFromOrder, dispatchStatus, orderStatusFor, statusLabel, type StoreRef } from '../dispatch-flow';
+import { validateOrderControls } from '../order-controls';
+import { canMoveTo, dispatchFromOrder, dispatchStatus, linesChanged, orderFromDispatch, orderStatusFor, statusLabel, type StoreRef } from '../dispatch-flow';
 import { notifyEvent } from '../notify-server';
 import { editNeedsReason, historyEntries } from '../order-history';
 import { isFullPhone, phoneDigits } from '../customer-lookup';
@@ -28,14 +30,14 @@ export class WorkspaceError extends Error {
   constructor(public status: number, message: string, public currentVersion?: number) { super(message); }
 }
 
-const USER_COLUMNS = 'id,full_name,name,email,phone,role,is_super_admin,duty_status,is_active,assigned_brands,territory,assigned_territory,reports_to_id,permissions,custom_permissions,calendar_preference';
+const USER_COLUMNS = 'id,full_name,name,email,phone,role,is_super_admin,duty_status,is_active,assigned_brands,territory,assigned_territory,reports_to_id,reports_to_ids,job_title,permissions,custom_permissions,calendar_preference';
 
 export function mapStoredUser(row: Record<string, any>): User {
   return {
     id: row.id, fullName: row.full_name || row.name || 'Staff User', email: row.email || '', phone: row.phone || '',
     role: row.role, isSuperAdmin: row.is_super_admin === true || row.role === 'SUPER_ADMIN', active: row.is_active !== false,
     dutyStatus: row.duty_status || 'OFFLINE', assignedBrands: row.assigned_brands || [],
-    territory: row.territory || row.assigned_territory, reportsToId: row.reports_to_id,
+    territory: row.territory || row.assigned_territory, reportsToId: row.reports_to_id, reportsToIds: Array.isArray(row.reports_to_ids) ? row.reports_to_ids : row.reports_to_id ? [row.reports_to_id] : [], jobTitle: row.job_title || undefined,
     permissions: row.permissions || {}, customPermissions: row.custom_permissions || {}, calendarPreference: row.calendar_preference || 'BS',
   };
 }
@@ -161,10 +163,12 @@ export function visibleWorkspace(user: User, context: WorkspaceContext) {
   const rosterFeatures = ['settings', 'staff_scorecards', 'tasks', 'gps_tracking', 'beat_plans', 'orderflow'].filter((feature) => hasAccess(user, feature));
   const allRoster = isSuperAdmin(user) || rosterFeatures.some((feature) => getScope(user, feature) === 'ALL');
   const teamRoster = rosterFeatures.some((feature) => getScope(user, feature) === 'TEAM');
-  const users = context.users.filter((entry) => entry.id === user.id || allRoster || teamRoster && team.has(entry.id));
+  const usersWithFlags = context.users.map((entry) => ({ ...entry, fieldOfficer: isFieldOfficer(entry) }));
+  const users = usersWithFlags.filter((entry) => entry.id === user.id || allRoster || teamRoster && team.has(entry.id));
   const safeUsers = hasAccess(user, 'settings') ? users : users.map((entry) => entry.id === user.id ? entry : ({
     id: entry.id, fullName: entry.fullName, role: entry.role, active: entry.active, dutyStatus: entry.dutyStatus,
-    reportsToId: entry.reportsToId, email: '', phone: '', assignedBrands: [],
+    reportsToId: entry.reportsToId, reportsToIds: entry.reportsToIds, jobTitle: entry.jobTitle, customPermissions: { _role: entry.customPermissions?._role }, email: '', phone: '', assignedBrands: [],
+    fieldOfficer: isFieldOfficer(entry),
     orderflowAssignable: entry.active !== false && hasAccess(entry, 'orderflow'),
     orderflowBrands: getAssignedBrandCodes(entry).includes('ALL') ? getAssignedBrandCodes(user) : getAssignedBrandCodes(entry).filter(code => getAssignedBrandCodes(user).includes('ALL') || getAssignedBrandCodes(user).includes(code)),
   }));
@@ -448,6 +452,12 @@ export function prepareRecordData(user: User, mutation: WorkspaceMutation, prior
     if (data.brandPrefixes === undefined && prior.data.brandPrefixes !== undefined) data.brandPrefixes = prior.data.brandPrefixes;
     if (data.followUpPlan === undefined && prior.data.followUpPlan !== undefined) data.followUpPlan = prior.data.followUpPlan;
     if (data.dashboardTemplates === undefined && prior.data.dashboardTemplates !== undefined) data.dashboardTemplates = prior.data.dashboardTemplates;
+    if (data.orderControls === undefined && prior.data.orderControls !== undefined) data.orderControls = prior.data.orderControls;
+  }
+  if (mutation.collection === 'workspaceConfig' && data.orderControls !== undefined) {
+    data.orderControls = validateOrderControls(data.orderControls);
+    if (JSON.stringify(data.orderControls) !== JSON.stringify(validateOrderControls(prior?.data.orderControls)) && !isSuperAdmin(user) && !canPerform(user, 'p.settings_beats', 'EDIT'))
+      throw new WorkspaceError(403, 'Changing who may set margins, terms and payment reminders needs the Field sales settings.');
   }
   if (mutation.collection === 'orders' && typeof data.orderNumber === 'string') data.orderNumber = data.orderNumber.trim().toUpperCase();
   if (mutation.collection === 'orders' && !prior && !data.orderTime) {
@@ -847,19 +857,29 @@ async function linkOrderAndDispatch(user: User, mutation: WorkspaceMutation, pri
   }
   if (mutation.collection === 'dispatches') {
     const dispatch = mutation.data as any;
+    // Tell the rider when a delivery is given to them.
+    if (dispatch.riderId && dispatch.riderId !== prior?.data.riderId) {
+      await notifyEvent(user, 'dispatch_step', users, { dedupeKey: `rider_${mutation.mutationId}`, personIds: [dispatch.riderId],
+        title: `Delivery for you: ${dispatch.dispatchNumber || dispatch.orderNumber || 'order'}`, message: `${dispatch.storeName || dispatch.branchName || dispatch.distributorName || 'A store'}: ${(dispatch.items || []).length} product(s). It is on your beat plan.`,
+        link: '/offline-sales/beat-plan', entityType: 'dispatches', entityId: dispatch.id, priority: 'HIGH' });
+    }
     if (!dispatch.orderId) return;
     const status = dispatchStatus(dispatch);
-    if (prior && dispatchStatus(prior.data as { status?: Dispatch["status"] }) === status) return;
+    const reshaped = !!prior && linesChanged(prior.data as any, dispatch);
+    if (prior && dispatchStatus(prior.data as { status?: Dispatch["status"] }) === status && !reshaped) return;
     const linked = await supabaseAdmin.from('workspace_records').select('data,version').eq('collection', 'secondaryOrders').eq('id', dispatch.orderId).maybeSingle();
     const order = linked.data?.data as any;
     const target = orderStatusFor(status);
-    if (order && prior && status !== 'ORDER_RECEIVED') {
+    const moved = !prior || dispatchStatus(prior.data as { status?: Dispatch["status"] }) !== status;
+    if (order && prior && moved && status !== 'ORDER_RECEIVED') {
       await notifyEvent(user, 'dispatch_step', users, { dedupeKey: mutation.mutationId, personIds: [order.officerId],
         title: `${order.orderNumber || 'Store order'}: ${statusLabel(status).toLowerCase()}`, message: `${dispatch.storeName || order.storeName}: dispatch ${dispatch.dispatchNumber || ''} is now ${statusLabel(status).toLowerCase()}.`.replace('  ', ' '),
         link: `/offline-sales/stores/${encodeURIComponent(order.entityId)}`, entityType: 'secondaryOrders', entityId: order.id, priority: status === 'CANCELLED' ? 'HIGH' : 'MEDIUM' });
     }
-    if (!order || order.status === target) return;
-    await supabaseAdmin.from('workspace_records').update({ data: { ...order, status: target, dispatchId: dispatch.id, dispatchNumber: dispatch.dispatchNumber }, version: linked.data!.version + 1, last_mutation_id: `status_${mutation.mutationId}`.slice(0, 170), updated_at: stamp() })
+    if (!order || (order.status === target && !reshaped)) return;
+    // Quantities, rates or terms corrected at dispatch: the store order's lines and totals follow too.
+    const base = reshaped ? orderFromDispatch(order, dispatch) : order;
+    await supabaseAdmin.from('workspace_records').update({ data: { ...base, status: target, dispatchId: dispatch.id, dispatchNumber: dispatch.dispatchNumber }, version: linked.data!.version + 1, last_mutation_id: `status_${mutation.mutationId}`.slice(0, 170), updated_at: stamp() })
       .eq('collection', 'secondaryOrders').eq('id', dispatch.orderId).eq('version', linked.data!.version);
   }
 }

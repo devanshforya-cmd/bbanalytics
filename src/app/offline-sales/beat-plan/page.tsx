@@ -52,7 +52,9 @@ import ShelfCountSheet from '@/components/stock/ShelfCountSheet';
 import InlineOrderForm, { MultiProductOrderData } from './components/InlineOrderForm';
 import EndOfDayModal from './components/EndOfDayModal';
 import WeeklyRoutesBoard from './components/WeeklyRoutesBoard';
-import { AssignJobPanel, DayJobsList } from './components/DayJobs';
+import { AssignJobPanel, DayJobsList, DeliveriesToAssign } from './components/DayJobs';
+import type { DayJob } from '@/lib/weekly-beat';
+import { isFieldOfficer } from '@/lib/staff-roles';
 import { getTodayAd } from '@/lib/nepali-calendar';
 
 export default function BeatPlanPage() {
@@ -125,14 +127,19 @@ export default function BeatPlanPage() {
   const [isOptimizing, setIsOptimizing] = useState(false);
 
   // Admin Beat Route Planning & Leave Coverage
+  // Planners: anyone whose role lets them create beat plans for their team or everyone (not only "Admin" titles).
   const isAdmin = isSuperAdmin(currentUser)
-    || (currentUser.role === 'ADMIN' && canPerform(currentUser, 'beat_plans', 'CREATE') && getScope(currentUser, 'beat_plans') !== 'OWN');
+    || (canPerform(currentUser, 'beat_plans', 'CREATE') && getScope(currentUser, 'beat_plans') !== 'OWN');
   const [selectedStaffFilter, setSelectedStaffFilter] = useState<string>('ALL');
   const [pageView, setPageView] = useState<'today' | 'weekly'>('today');
   const [showAssignJob, setShowAssignJob] = useState(false);
 
   // One-Time Beat Override State (Section 7)
   const [showOverrideModal, setShowOverrideModal] = useState(false);
+  // Field staff this person plans for: field officers in their beat plan scope.
+  const plannerScope = db.visibleOwners(currentUser, 'beat_plans');
+  const fieldStaff = db.getUsers().filter((u) => isFieldOfficer(u) && (!plannerScope || plannerScope.has(u.id))).sort((a, b) => a.fullName.localeCompare(b.fullName));
+  const firstStaff = () => (fieldStaff.some((u) => u.id === currentUser.id) ? currentUser.id : fieldStaff[0]?.id) || currentUser.id;
   const [overrideOfficerId, setOverrideOfficerId] = useState(currentUser.id);
   const [overrideStoreId, setOverrideStoreId] = useState('');
   const [overridePriority, setOverridePriority] = useState<'HIGH' | 'MEDIUM' | 'ROUTINE'>('HIGH');
@@ -156,7 +163,34 @@ export default function BeatPlanPage() {
   const [leaveReason, setLeaveReason] = useState('Sick Leave');
   const [leaveToOfficerId, setLeaveToOfficerId] = useState('');
 
-  const allStores = useMemo(() => db.getStoresUnified(), []);
+  // Chains and distributors, standalone shops, and every outlet of a chain, so
+  // a route can go to a single branch rather than only the chain head.
+  // Recomputed when stores arrive or change (the page can open before the workspace has loaded).
+  const storeKey = `${db.getRetailers().length}|${db.getBranches().length}|${db.getDistributors().length}`;
+  const allStores = useMemo(() => {
+    const heads = db.getStoresUnified();
+    const outlets = db.getBranches().map((b) => ({
+      id: b.id,
+      name: b.name,
+      storeType: 'BRANCH' as const,
+      category: `Outlet of ${b.distributorName}`,
+      city: b.city || '',
+      area: b.area || b.city,
+      address: b.address || [b.area, b.city].filter(Boolean).join(', '),
+      chainName: b.distributorName,
+    }));
+    const rows = [...heads.map((h) => ({ ...h, chainName: h.hasBranches ? h.name : undefined })), ...outlets];
+    // Keep each chain's outlets right after its head.
+    return rows.sort((a, b) => {
+      const ka = (a.chainName || a.name).toLowerCase();
+      const kb = (b.chainName || b.name).toLowerCase();
+      if (ka !== kb) return ka.localeCompare(kb);
+      if (a.storeType === 'BRANCH' && b.storeType !== 'BRANCH') return 1;
+      if (b.storeType === 'BRANCH' && a.storeType !== 'BRANCH') return -1;
+      return a.name.localeCompare(b.name);
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeKey]);
   const availableAreas = useMemo(() => {
     const areas = new Set<string>();
     allStores.forEach((s) => {
@@ -172,7 +206,8 @@ export default function BeatPlanPage() {
       const matchSearch =
         !q ||
         s.name.toLowerCase().includes(q) ||
-        s.address.toLowerCase().includes(q) ||
+        (s.chainName || '').toLowerCase().includes(q) ||
+        (s.address || '').toLowerCase().includes(q) ||
         (s.area && s.area.toLowerCase().includes(q));
       const matchArea = storeAreaFilter === 'ALL' || s.area === storeAreaFilter || s.city === storeAreaFilter;
       return matchSearch && matchArea;
@@ -546,6 +581,14 @@ export default function BeatPlanPage() {
   const planOfficerId = isAdmin && selectedStaffFilter !== 'ALL' ? selectedStaffFilter : currentUser.id;
   const plan = db.getDayPlan(planOfficerId);
   const jobsByBeat = Object.fromEntries(plan.stops.map((stop) => [stop.beat.id, stop.jobs]));
+  const handleDeliver = (job: DayJob) => {
+    if (!job.dispatchId) return;
+    try {
+      db.completeDelivery(job.dispatchId);
+      toast.success(`${job.label.replace(/^Deliver /, '')} marked delivered${job.storeName ? ` at ${job.storeName}` : ''}.`);
+      reloadBeatData();
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'Not saved.'); }
+  };
   const today = getTodayAd();
   const laterTasks = db.getTasks().filter((t) => t.assignedTo === planOfficerId && t.status !== 'COMPLETED' && t.dueDateAd > today).length;
   const pendingTasksCount = plan.errands.length;
@@ -575,12 +618,12 @@ export default function BeatPlanPage() {
           <div className="flex flex-wrap items-center gap-2">
             {isAdmin && (
               <>
-                <button type="button" onClick={() => setShowLeaveModal(true)} className="btn btn-secondary">
+                <button type="button" onClick={() => { if (!fieldStaff.some((u) => u.id === leaveFromOfficerId)) setLeaveFromOfficerId(firstStaff()); setShowLeaveModal(true); }} className="btn btn-secondary">
                   <UserCheck />Staff leave
                 </button>
                 <button type="button" onClick={() => {
-                    const stores = db.getStoresUnified();
-                    if (stores[0]) setOverrideStoreId(stores[0].id);
+                    if (allStores[0]) setOverrideStoreId(allStores[0].id);
+                    if (!fieldStaff.some((u) => u.id === overrideOfficerId)) setOverrideOfficerId(firstStaff());
                     setShowOverrideModal(true);
                   }} className="btn btn-secondary">
                   <MapPin />Add one-time stop
@@ -588,7 +631,7 @@ export default function BeatPlanPage() {
                 <button type="button" onClick={() => setShowAssignJob(true)} className="btn btn-secondary">
                   <CheckSquare />Give a job
                 </button>
-                <button type="button" onClick={() => setShowAssignRouteModal(true)} className="btn btn-primary">
+                <button type="button" onClick={() => { if (!fieldStaff.some((u) => u.id === routeOfficerId)) setRouteOfficerId(firstStaff()); setShowAssignRouteModal(true); }} className="btn btn-primary">
                   <Navigation />Assign beat route
                 </button>
               </>
@@ -631,9 +674,9 @@ export default function BeatPlanPage() {
                 className="h-9 rounded-lg border border-black/[0.08] bg-white px-3 text-slate-800"
               >
                 <option value="ALL">All field staff</option>
-                {db.getUsers().map((u) => (
+                {fieldStaff.map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.fullName} ({u.territory || u.role})
+                    {u.fullName}{u.territory ? ` (${u.territory})` : ''}
                   </option>
                 ))}
               </select>
@@ -653,13 +696,16 @@ export default function BeatPlanPage() {
             </div>
             <p className="mt-0.5 text-[13px] text-slate-500">{isAdmin ? <>For <strong className="font-medium text-slate-700">{db.getUsers().find((u) => u.id === planOfficerId)?.fullName || 'you'}</strong>{selectedStaffFilter === 'ALL' ? ' (choose a rider above to see theirs)' : ''}. </> : null}Jobs that are not at one of today&apos;s stops, highest priority first. Jobs at a store on the route show on that stop.</p>
           </div>
-          <DayJobsList jobs={plan.errands} laterCount={laterTasks} onToggleTask={(taskId) => { const task = db.getTasks().find((t) => t.id === taskId); if (task) handleToggleTask(task); }} />
+          <DayJobsList jobs={plan.errands} laterCount={laterTasks} onDeliver={handleDeliver} onToggleTask={(taskId) => { const task = db.getTasks().find((t) => t.id === taskId); if (task) handleToggleTask(task); }} />
         </div>
+
+        {isAdmin && canPerform(currentUser, 'dispatches', 'EDIT') && <DeliveriesToAssign onChange={() => reloadBeatData()} />}
 
         {/* 58a. Modular Beat Route List */}
         <BeatRouteList
           beatItems={beatItems}
           jobsByBeat={jobsByBeat}
+          onDeliver={handleDeliver}
           activeBeatId={activeBeatId}
           onSelectBeat={(item) => setActiveBeatId(item.id)}
           onOpenCheckIn={handleOpenCheckIn}
@@ -1010,9 +1056,9 @@ export default function BeatPlanPage() {
                     onChange={(e) => setOverrideOfficerId(e.target.value)}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium"
                   >
-                    {db.getUsers().map((u) => (
+                    {fieldStaff.map((u) => (
                       <option key={u.id} value={u.id}>
-                        {u.fullName} ({u.territory || 'Field Team'})
+                        {u.fullName}{u.territory ? ` (${u.territory})` : ''}
                       </option>
                     ))}
                   </select>
@@ -1025,9 +1071,9 @@ export default function BeatPlanPage() {
                     onChange={(e) => setOverrideStoreId(e.target.value)}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium"
                   >
-                    {db.getStoresUnified().map((s) => (
+                    {allStores.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.name} ({s.address})
+                        {s.storeType === 'BRANCH' ? `   ↳ ${s.name} — outlet of ${s.chainName}` : s.name}{s.address ? ` (${s.address})` : ''}
                       </option>
                     ))}
                   </select>
@@ -1109,9 +1155,9 @@ export default function BeatPlanPage() {
                       onChange={(e) => setRouteOfficerId(e.target.value)}
                       className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium focus:ring-2 focus:ring-blue-500"
                     >
-                      {db.getUsers().map((u) => (
+                      {fieldStaff.map((u) => (
                         <option key={u.id} value={u.id}>
-                          {u.fullName} ({u.territory || u.role})
+                          {u.fullName}{u.territory ? ` (${u.territory})` : ''}
                         </option>
                       ))}
                     </select>
@@ -1246,7 +1292,7 @@ export default function BeatPlanPage() {
                               </p>
                             </div>
                             <span className="text-[11px] font-semibold text-slate-500 px-1.5 py-0.5 bg-slate-100 rounded-md">
-                              {store.storeType || store.category || 'STORE'}
+                              {store.storeType === 'BRANCH' ? `Outlet · ${store.chainName}` : (store.storeType || 'STORE')}
                             </span>
                           </label>
                         );
@@ -1312,9 +1358,9 @@ export default function BeatPlanPage() {
                     onChange={(e) => setLeaveFromOfficerId(e.target.value)}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium focus:ring-2 focus:ring-blue-500"
                   >
-                    {db.getUsers().map((u) => (
+                    {fieldStaff.map((u) => (
                       <option key={u.id} value={u.id}>
-                        {u.fullName} ({u.territory || u.role})
+                        {u.fullName}{u.territory ? ` (${u.territory})` : ''}
                       </option>
                     ))}
                   </select>
@@ -1369,8 +1415,7 @@ export default function BeatPlanPage() {
                     required
                   >
                     <option value="">-- Choose covering staff member --</option>
-                    {db
-                      .getUsers()
+                    {fieldStaff
                       .filter((u) => u.id !== leaveFromOfficerId)
                       .map((u) => (
                         <option key={u.id} value={u.id}>

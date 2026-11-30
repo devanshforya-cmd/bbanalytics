@@ -27,6 +27,9 @@ import { targetOptions, toTarget } from '@/lib/store-target';
 import { channelLabel, channelOfDistributor, channelOfRetailer } from '@/lib/store-channels';
 import { DISPATCH_STATUSES, canCorrect, destinationName, dispatchStatus, dispatchUnits, dispatchValue, nextSteps, statusLabel } from '@/lib/dispatch-flow';
 import { downloadDispatchWorkbook } from '@/lib/export/record-downloads';
+import { deliveryRiders } from '@/lib/staff-roles';
+import PagedList from '@/components/common/PagedList';
+import { Bike, ScrollText } from 'lucide-react';
 
 const TONE: Record<string, string> = {
   blue: 'bg-blue-100 text-blue-800', amber: 'bg-amber-100 text-amber-900', violet: 'bg-violet-100 text-violet-800', green: 'bg-emerald-100 text-emerald-800', slate: 'bg-slate-200 text-slate-700',
@@ -159,12 +162,16 @@ export default function DispatchPage() {
   const [moveDate, setMoveDate] = useState(getTodayAd());
   const [moveNote, setMoveNote] = useState('');
   const [movePhoto, setMovePhoto] = useState('');
-  const startMove = (dispatch: Dispatch, to: DispatchStatus) => { setMoving({ dispatch, to }); setMoveDate(getTodayAd()); setMoveNote(''); setMovePhoto(''); };
+  const [moveRider, setMoveRider] = useState('');
+  const riders = deliveryRiders(db.getUsers());
+  const riderOptions: SearchOption[] = riders.map((u) => ({ value: u.id, label: u.fullName, hint: u.territory || u.jobTitle || undefined }));
+  const startMove = (dispatch: Dispatch, to: DispatchStatus) => { setMoving({ dispatch, to }); setMoveDate(getTodayAd()); setMoveNote(''); setMovePhoto(''); setMoveRider(dispatch.riderId || ''); };
   const confirmMove = () => guardedSubmit(async () => {
     if (!moving) return;
     if (moving.to === 'CANCELLED' && !moveNote.trim()) { toast.error('Say why the order is cancelled. It goes in the history.'); return; }
     try {
-      db.setDispatchStatus(moving.dispatch.id, moving.to, { dateAd: moveDate, note: moveNote.trim() || undefined, documentUrl: movePhoto || undefined });
+      if ((moving.to === 'PACKED' || moving.to === 'DISPATCHED') && (moveRider || '') !== (moving.dispatch.riderId || '')) db.assignDispatchRider(moving.dispatch.id, moveRider);
+      db.setDispatchStatus(moving.dispatch.id, moving.to, { dateAd: moveDate, note: moveNote.trim() || undefined, documentUrl: moving.to === 'DELIVERED' ? movePhoto || undefined : undefined });
       toast.success(`${moving.dispatch.dispatchNumber || 'Order'}: ${statusLabel(moving.to)}.`);
       setMoving(null); bump();
     } catch (error) { toast.error(error instanceof Error ? error.message : 'Not saved.'); }
@@ -204,6 +211,40 @@ export default function DispatchPage() {
 
   const [lightbox, setLightbox] = useState<string | null>(null);
 
+  // Giving a delivery to a rider from the card
+  const [riderFor, setRiderFor] = useState<string | null>(null);
+  const saveRider = (disp: Dispatch, riderId: string) => {
+    try { db.assignDispatchRider(disp.id, riderId); setRiderFor(null); bump(); toast.success(riderId ? `Delivery given to ${riders.find((u) => u.id === riderId)?.fullName || 'the rider'}. It is on their beat plan.` : 'Rider removed.'); }
+    catch (error) { toast.error(error instanceof Error ? error.message : 'Not saved.'); }
+  };
+
+  // The office corrects rates and payment terms
+  const [pricing, setPricing] = useState<{ id: string; rates: Record<string, number>; terms: string; reason: string } | null>(null);
+  const startPricing = (disp: Dispatch) => setPricing({ id: disp.id, rates: Object.fromEntries(disp.items.map((i) => [i.productId, i.unitPrice || 0])), terms: disp.paymentTerms || '', reason: '' });
+  const savePricing = (disp: Dispatch) => {
+    if (!pricing) return;
+    const rates = Object.fromEntries(Object.entries(pricing.rates).filter(([id, rate]) => (disp.items.find((i) => i.productId === id)?.unitPrice || 0) !== rate));
+    const termsChanged = pricing.terms.trim() !== (disp.paymentTerms || '');
+    if (!Object.keys(rates).length && !termsChanged) { setPricing(null); return; }
+    try {
+      db.editDispatchPricing(disp.id, { rates, ...(termsChanged ? { paymentTerms: pricing.terms } : {}) }, pricing.reason);
+      setPricing(null); bump(); toast.success('Rates and terms saved. The store order follows.');
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'Not saved.'); }
+  };
+
+  // Every change to every order, newest first
+  const [showLog, setShowLog] = useState(false);
+  const historyOf = (disp: Dispatch) => [
+    ...(disp.statusHistory || []).map((h) => ({ at: h.at, by: h.byName, what: statusLabel(h.status), note: h.note || '' })),
+    ...(disp.edits || []).map((e) => ({ at: e.createdAt, by: e.changedBy, what: `${e.productName}: ${e.oldQty} → ${e.newQty} units`, note: e.reason })),
+    ...(disp.priceEdits || []).map((e) => ({ at: e.createdAt, by: e.changedBy, what: e.field === 'RATE' ? `${e.productName} rate: ${e.from} → ${e.to}` : `Payment terms: ${e.from} → ${e.to}`, note: e.reason })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  const changeLog = dispatches.flatMap((disp) => historyOf(disp)
+    .filter((row) => row.note && !/^From store order/.test(row.note))
+    .map((row, i) => ({ ...row, id: `${disp.id}_${i}`, disp })))
+    .sort((a, b) => b.at.localeCompare(a.at));
+  const when = (at: string) => new Date(at).toLocaleString('en-GB', { timeZone: 'Asia/Kathmandu', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+
   const tabs: { key: typeof tab; label: string; count: number }[] = [
     { key: 'OPEN', label: 'To do', count: openCount },
     ...DISPATCH_STATUSES.map((s) => ({ key: s.status, label: s.label, count: counts[s.status] })),
@@ -222,6 +263,9 @@ export default function DispatchPage() {
             <p className="mt-0.5 text-xs text-slate-500">Orders to MT outlets, SAMT and retail stores, and stock sent to distributors.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => setShowLog(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+              <ScrollText className="h-4 w-4" /> Change notes ({changeLog.length})
+            </button>
             <DownloadButton datasets={['dispatch_orders', 'dispatch_lines']} records={{ dispatches: shown }} fileLabel="Orders-and-dispatch" />
             {canCreate && (
               <button type="button" onClick={() => { resetForm(); setShowForm(true); }} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow hover:bg-blue-700">
@@ -256,7 +300,7 @@ export default function DispatchPage() {
         <div className="space-y-4">
           {shown.length === 0 ? (
             <EmptyState type="generic" icon={Truck} title={dispatches.length ? 'Nothing here' : 'No dispatch orders yet'} description={dispatches.length ? 'Try another status or search.' : 'Store orders taken on visits appear here automatically. You can also create one with “New dispatch order”.'} />
-          ) : shown.map((disp) => {
+          ) : <PagedList items={shown} label="orders" pageSize={25} render={(page) => page.map((disp) => {
             const status = dispatchStatus(disp);
             const editing = correcting === disp.id;
             const value = dispatchValue(disp) || disp.totalAmount || 0;
@@ -281,6 +325,7 @@ export default function DispatchPage() {
                         disp.dispatchDateAd && `Sent ${disp.dispatchDateBs || disp.dispatchDateAd}`,
                         disp.deliveredDateAd && `Delivered ${disp.deliveredDateAd}`,
                         disp.fulfilledBy === 'DISTRIBUTOR' ? `Delivered by ${disp.fulfillerName || 'the store’s distributor'}` : 'From our warehouse',
+                        disp.riderName && `Rider: ${disp.riderName}`,
                         disp.paymentTerms && `Terms: ${disp.paymentTerms}`,
                         disp.paymentDueDateAd && `Payment due ${disp.paymentDueDateBs || disp.paymentDueDateAd}`,
                       ].filter(Boolean).join(' · ')}
@@ -313,7 +358,9 @@ export default function DispatchPage() {
                               <td className="py-2 font-medium text-slate-800">{productName(item.productId, item.productName)}</td>
                               <td className="py-2 text-right tabular-nums text-slate-600">{item.orderedQty ?? item.quantity}</td>
                               <td className={`py-2 text-right font-bold tabular-nums ${editing && diff ? 'text-slate-400 line-through' : item.orderedQty !== undefined && item.orderedQty !== item.quantity ? 'text-amber-800' : 'text-slate-900'}`}>{item.quantity}</td>
-                              {seesMoney && <td className="py-2 text-right tabular-nums text-slate-600">{item.unitPrice ? item.unitPrice.toLocaleString() : '—'}</td>}
+                              {seesMoney && <td className="py-2 text-right tabular-nums text-slate-600">{pricing?.id === disp.id ? (
+                                <NumberInput aria-label={`Rate for ${item.productName}`} type="number" min={0} step="0.01" value={pricing.rates[item.productId] ?? 0} onChange={(e) => setPricing((p) => p && ({ ...p, rates: { ...p.rates, [item.productId]: Math.max(0, parseFloat(e.target.value) || 0) } }))} className="w-24 rounded-lg border border-slate-300 px-2 py-1 text-right font-semibold" />
+                              ) : item.unitPrice ? item.unitPrice.toLocaleString() : '—'}</td>}
                               {editing && (
                                 <td className="py-1.5 pl-4">
                                   {removed.includes(item.productId) ? (
@@ -384,13 +431,38 @@ export default function DispatchPage() {
                   )}
                 </div>
 
-                {(disp.statusHistory?.length || disp.edits?.length) ? (
+                {pricing?.id === disp.id && (
+                  <div className="space-y-2 rounded-xl bg-violet-50/40 p-3 ring-2 ring-violet-200">
+                    <p className="text-xs font-bold text-slate-800">Change rates and payment terms</p>
+                    <p className="text-[11px] text-slate-600">Type the new rate per unit in the table above. The order total, what the store owes and the store order all follow.</p>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-[180px_minmax(0,1fr)_auto] sm:items-end">
+                      <label className="block text-xs"><span className="mb-1 block font-semibold text-slate-700">Payment terms</span>
+                        <input value={pricing.terms} onChange={(e) => setPricing((p) => p && ({ ...p, terms: e.target.value }))} placeholder="e.g. 30 days credit, Cash" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2" /></label>
+                      <label className="block text-xs"><span className="mb-1 block font-semibold text-slate-700">Why is it changing?</span>
+                        <input value={pricing.reason} onChange={(e) => setPricing((p) => p && ({ ...p, reason: e.target.value }))} placeholder="e.g. Rate agreed with the store owner" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2" /></label>
+                      <div className="flex gap-2">
+                        <button type="button" onClick={() => setPricing(null)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">Cancel</button>
+                        <button type="button" onClick={() => savePricing(disp)} disabled={!pricing.reason.trim()} className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50">Save rates and terms</button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {riderFor === disp.id && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+                    <p className="mb-1 font-semibold text-slate-700">Who delivers this? It goes on their beat plan.</p>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <div className="flex-1"><SearchSelect id={`rider-${disp.id}`} options={riderOptions} value={disp.riderId || ''} onChange={(v) => saveRider(disp, v)} allowClear clearLabel="No rider" placeholder="Search staff" /></div>
+                      <button type="button" onClick={() => setRiderFor(null)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-semibold text-slate-600 hover:bg-slate-50">Done</button>
+                    </div>
+                  </div>
+                )}
+
+                {historyOf(disp).length > 1 || disp.edits?.length || disp.priceEdits?.length ? (
                   <details className="rounded-lg border border-slate-200 px-3 py-2 text-xs">
-                    <summary className="flex cursor-pointer select-none items-center gap-1.5 text-[11px] font-semibold text-slate-700"><History className="h-3.5 w-3.5" /> History</summary>
+                    <summary className="flex cursor-pointer select-none items-center gap-1.5 text-[11px] font-semibold text-slate-700"><History className="h-3.5 w-3.5" /> History and change notes ({historyOf(disp).length})</summary>
                     <ul className="mt-2 space-y-1 text-[11px] text-slate-700">
-                      {[...(disp.statusHistory || []).map((h) => ({ at: h.at, text: <>{statusLabel(h.status)} by {h.byName}{h.note ? <span className="text-slate-500">: “{h.note}”</span> : null}</> })),
-                        ...(disp.edits || []).map((e) => ({ at: e.createdAt, text: <><strong>{e.productName}</strong> {e.oldQty} → {e.newQty} by {e.changedBy}: <span className="text-slate-500">“{e.reason}”</span></> }))]
-                        .sort((a, b) => a.at.localeCompare(b.at)).map((row, i) => <li key={i}><span className="text-slate-500">{new Date(row.at).toLocaleString('en-GB', { timeZone: 'Asia/Kathmandu', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span> · {row.text}</li>)}
+                      {historyOf(disp).map((row, i) => <li key={i}><span className="text-slate-500">{when(row.at)}</span> · <strong className="font-semibold">{row.what}</strong> by {row.by}{row.note ? <span className="text-slate-600">: “{row.note}”</span> : null}</li>)}
                     </ul>
                   </details>
                 ) : null}
@@ -400,6 +472,8 @@ export default function DispatchPage() {
                     <Link href={`/offline-sales/dispatch/challan/${encodeURIComponent(disp.id)}`} target="_blank" className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"><Printer className="h-3.5 w-3.5" /> Order challan</Link>
                     {allowDownload && <button type="button" onClick={() => downloadDispatchWorkbook(disp, db.getProducts(), brands, seesMoney)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"><Download className="h-3.5 w-3.5" /> Excel</button>}
                     {disp.documentUrl && <button type="button" onClick={() => setLightbox(disp.documentUrl || null)} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50 px-3 py-1.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"><FileCheck className="h-3.5 w-3.5" /> Signed challan</button>}
+                    {canEdit && canCorrect(status) && disp.fulfilledBy !== 'DISTRIBUTOR' && <button type="button" onClick={() => setRiderFor(riderFor === disp.id ? null : disp.id)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"><Bike className="h-3.5 w-3.5" /> {disp.riderName ? `Rider: ${disp.riderName}` : 'Give to a rider'}</button>}
+                    {canEdit && seesMoney && status !== 'CANCELLED' && disp.paymentStatus !== 'COLLECTED' && pricing?.id !== disp.id && <button type="button" onClick={() => startPricing(disp)} disabled={!!pricing} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"><Edit2 className="h-3 w-3" /> Rates &amp; terms</button>}
                     {canEdit && canCorrect(status) && !editing && <button type="button" onClick={() => startCorrecting(disp)} disabled={!!correcting} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"><Edit2 className="h-3 w-3" /> Edit products</button>}
                   </div>
                   {canEdit && (
@@ -414,7 +488,7 @@ export default function DispatchPage() {
                 </footer>
               </article>
             );
-          })}
+          })} />}
         </div>
 
         {/* New dispatch order */}
@@ -527,8 +601,12 @@ export default function DispatchPage() {
                 </label>
               )}
               {moving.to === 'DISPATCHED' && moving.dispatch.paymentTerms && !/cash|cod/i.test(moving.dispatch.paymentTerms) && <p className="rounded-lg bg-slate-50 p-2 text-slate-600">Payment is due {moving.dispatch.paymentTerms.toLowerCase()} after this date.</p>}
-              {(moving.to === 'DISPATCHED' || moving.to === 'DELIVERED') && (
-                <CameraCapture folder="dispatches" label={moving.to === 'DELIVERED' ? 'Photo of the challan signed by the store' : 'Photo of the challan'} sublabel="Optional." maxFiles={1} existingUrls={movePhoto ? [movePhoto] : []} onRemoveExisting={() => setMovePhoto('')} onUpload={(results) => setMovePhoto(results[0]?.url || '')} />
+              {(moving.to === 'PACKED' || moving.to === 'DISPATCHED') && moving.dispatch.fulfilledBy !== 'DISTRIBUTOR' && (
+                <div><p className="mb-1 font-semibold text-slate-700">Delivery rider <span className="font-normal text-slate-500">(optional: it goes on their beat plan)</span></p>
+                  <SearchSelect id="move-rider" options={riderOptions} value={moveRider} onChange={setMoveRider} allowClear clearLabel="No rider" placeholder="Search staff" /></div>
+              )}
+              {moving.to === 'DELIVERED' && (
+                <CameraCapture folder="dispatches" label="Photo of the challan signed by the store" sublabel="Optional." maxFiles={1} existingUrls={movePhoto ? [movePhoto] : []} onRemoveExisting={() => setMovePhoto('')} onUpload={(results) => setMovePhoto(results[0]?.url || '')} />
               )}
               <label className="block"><span className="mb-1 block font-semibold text-slate-700">{moving.to === 'CANCELLED' ? 'Why is it cancelled? *' : 'Note'}</span>
                 <input value={moveNote} onChange={(e) => setMoveNote(e.target.value)} placeholder={moving.to === 'CANCELLED' ? 'e.g. Store changed its mind' : moving.to === 'DISPATCHED' ? 'e.g. Van BA 2 KHA 1234, driver Ram' : 'Optional'} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
@@ -536,6 +614,36 @@ export default function DispatchPage() {
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setMoving(null)} className="rounded-lg border border-slate-200 px-4 py-2 font-semibold text-slate-600 hover:bg-slate-50">Back</button>
                 <button type="button" onClick={confirmMove} disabled={isSubmitting} className={`rounded-lg px-4 py-2 font-bold disabled:opacity-50 ${STEP_ACTION[moving.to].style}`}>{STEP_ACTION[moving.to].label}</button>
+              </div>
+            </div>
+          </div></Portal>
+        )}
+
+        {showLog && (
+          <Portal><div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4" role="dialog" aria-modal="true" aria-labelledby="log-title" onClick={() => setShowLog(false)}>
+            <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-start justify-between border-b border-slate-100 p-5">
+                <div>
+                  <h3 id="log-title" className="text-base font-bold text-slate-900">Change notes</h3>
+                  <p className="mt-0.5 text-xs text-slate-500">Every note written when an order was changed, moved or cancelled, newest first.</p>
+                </div>
+                <button type="button" onClick={() => setShowLog(false)} aria-label="Close" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5" /></button>
+              </div>
+              <div className="overflow-y-auto p-5 text-xs">
+                {changeLog.length === 0 ? <p className="py-8 text-center text-slate-500">No change notes yet. When someone edits products, rates or terms, or moves an order with a note, it shows here.</p> : (
+                  <ul className="divide-y divide-slate-100">
+                    <PagedList items={changeLog} asItem label="notes" render={(page) => page.map((row) => (
+                      <li key={row.id} className="py-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button type="button" onClick={() => { setQuery(row.disp.dispatchNumber || row.disp.orderNumber || destinationName(row.disp)); setTab('ALL'); setShowLog(false); }} className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white hover:bg-slate-700">{row.disp.dispatchNumber || 'Order'}</button>
+                          <span className="font-semibold text-slate-800">{destinationName(row.disp)}</span>
+                          <span className="text-slate-500">{when(row.at)} · {row.by}</span>
+                        </div>
+                        <p className="mt-1 text-slate-700"><strong className="font-semibold">{row.what}</strong>: “{row.note}”</p>
+                      </li>
+                    ))} />
+                  </ul>
+                )}
               </div>
             </div>
           </div></Portal>

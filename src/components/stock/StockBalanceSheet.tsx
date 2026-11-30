@@ -27,12 +27,19 @@ const STATUS: Record<BalanceRow['status'], { label: string; tone: string }> = {
 
 const signed = (n: number) => (n > 0 ? `+${n.toLocaleString()}` : n < 0 ? `−${Math.abs(n).toLocaleString()}` : '0');
 
+const SOURCE: Record<BalanceRow['source'], { label: string; tone: string }> = {
+  SYSTEM: { label: 'Billed here', tone: 'bg-emerald-100 text-emerald-800' },
+  NOT_BILLED: { label: 'Not billed here', tone: 'bg-amber-100 text-amber-900' },
+  MIXED: { label: 'Partly billed here', tone: 'bg-slate-100 text-slate-700' },
+  NONE: { label: '–', tone: 'text-slate-400' },
+};
+
 function describe(move: StockMovement) {
-  if (move.kind === 'RECEIVED') return { what: 'Delivered', detail: move.ref };
+  if (move.kind === 'RECEIVED') return { what: 'Delivered', detail: `${move.ref} · billed through this system` };
   if (move.kind === 'SOLD') return { what: 'Sold', detail: move.by ? `entered by ${move.by}` : 'sales entry' };
   const by = move.by ? ` by ${move.by}` : '';
-  if (move.opening) return { what: 'Opening stock', detail: `counted ${move.counted}${by}` };
-  const gap = move.change < 0 ? `: ${-move.change} sold since last record` : move.change > 0 ? `: ${move.change} more than recorded` : ': matches the records';
+  if (move.opening) return { what: 'Opening stock', detail: `counted ${move.counted}${by} · not billed through this system` };
+  const gap = move.change < 0 ? `: ${-move.change} sold since last record` : move.change > 0 ? `: ${move.change} more than recorded, not billed through this system` : ': matches the records';
   return { what: 'Shelf count', detail: `counted ${move.counted}${by}${gap}` };
 }
 
@@ -55,6 +62,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
   const [brand, setBrand] = useState('ALL');
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState<string | null>(null);
+  const [onlyNotBilled, setOnlyNotBilled] = useState(false);
   const user = db.getCurrentUser();
 
   const range = useMemo(() => {
@@ -84,7 +92,11 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
   const name = (row: BalanceRow) => { const product = products.find((p) => p.id === row.productId); return product ? productLabel(product) : row.productName; };
   const brandName = (code: string) => brands.find((b) => b.code === code)?.name || code;
   const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = sheet.rows.filter((row) => (brand === 'ALL' || row.brandCode === brand) && words.every((w) => `${name(row)} ${row.productName}`.toLowerCase().includes(w)));
+  const rows = sheet.rows.filter((row) => (brand === 'ALL' || row.brandCode === brand) && (!onlyNotBilled || row.notBilledToDate > 0) && words.every((w) => `${name(row)} ${row.productName}`.toLowerCase().includes(w)));
+  // Stock that never came through our billing: from before go-live, or a delivery nobody entered.
+  const notBilledRows = sheet.rows.filter((row) => row.notBilledToDate > 0);
+  const notBilledUnits = notBilledRows.reduce((sum, row) => sum + row.notBilledToDate, 0);
+  const neverBilled = notBilledRows.filter((row) => row.source === 'NOT_BILLED').length;
   const totals = rows.reduce((sum, row) => ({ opening: sum.opening + row.opening, received: sum.received + row.received, sold: sum.sold + row.sold, entered: sum.entered + row.soldEntered, byCount: sum.byCount + row.soldByCount, found: sum.found + row.found, closing: sum.closing + row.closing, onOrder: sum.onOrder + row.onOrder }), { opening: 0, received: 0, sold: 0, entered: 0, byCount: 0, found: 0, closing: 0, onOrder: 0 });
   const valueNow = rows.reduce((sum, row) => sum + Math.max(0, row.closing) * (products.find((p) => p.id === row.productId)?.mrp || 0), 0);
   const out = rows.filter((row) => row.status === 'OUT').length;
@@ -101,6 +113,8 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
       { key: 'closing', label: `Closing ${range.to}` }, { key: 'onOrder', label: 'On order' },
       { key: 'perDay', label: 'Goes per day' }, { key: 'daysLeft', label: 'Days left' }, { key: 'lastCountAd', label: 'Last counted' },
       { key: 'status', label: 'Status', formatter: (v) => STATUS[v as BalanceRow['status']].label },
+      { key: 'billedToDate', label: 'Billed through system (to date)' }, { key: 'notBilledToDate', label: 'Not billed through system (to date)' },
+      { key: 'source', label: 'Source', formatter: (v) => SOURCE[v as BalanceRow['source']].label },
     ], rows);
     downloadCSV(csv, `${fileLabel}-stock-${range.from}-to-${range.to}`);
   };
@@ -157,6 +171,13 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
           </p>
         )}
 
+        {notBilledRows.length > 0 && (
+          <div className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+            <p><strong>{notBilledRows.length} {notBilledRows.length === 1 ? 'product has' : 'products have'} {notBilledUnits.toLocaleString()} units not billed through this system</strong>{neverBilled ? ` (${neverBilled} never billed here at all)` : ''}: opening stock, stock from before the system, or a delivery nobody entered. If new stock keeps appearing in counts without an order, check the counts with the field officer.</p>
+            <button type="button" aria-pressed={onlyNotBilled} onClick={() => setOnlyNotBilled((v) => !v)} className={`shrink-0 rounded-lg px-3 py-1.5 font-bold ${onlyNotBilled ? 'bg-amber-700 text-white' : 'border border-amber-300 bg-white text-amber-900 hover:bg-amber-100'}`}>{onlyNotBilled ? 'Show all products' : 'Show only these'}</button>
+          </div>
+        )}
+
         <div className="flex flex-wrap gap-2">
           {brandCodes.length > 1 && (
             <select aria-label="Brand" value={brand} onChange={(e) => setBrand(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs">
@@ -175,12 +196,12 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
           <p className="py-6 text-center text-xs text-slate-500">No products match.</p>
         ) : (
           <div className="overflow-x-auto rounded-xl border border-slate-200" tabIndex={0}>
-            <table className="w-full min-w-[760px] text-xs">
+            <table className="w-full min-w-[860px] text-xs">
               <thead className="bg-slate-50 text-[11px] text-slate-500">
                 <tr>
                   <th className="sticky left-0 z-10 bg-slate-50 px-3 py-2 text-left font-semibold">Product</th>
                   <th className="px-3 py-2 text-right font-semibold">Opening</th>
-                  <th className="px-3 py-2 text-right font-semibold">Received</th>
+                  <th className="px-3 py-2 text-right font-semibold" title="Delivered through this system: our dispatches and store orders">Received</th>
                   <th className="px-3 py-2 text-right font-semibold" title="Entered as sold, plus units gone as found by shelf counts">Sold</th>
                   <th className="px-3 py-2 text-right font-semibold" title="Units a count found above the records: opening stock, an unrecorded delivery, or a miscount">Found</th>
                   <th className="bg-blue-50/70 px-3 py-2 text-right font-bold text-blue-900">Closing</th>
@@ -188,6 +209,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
                   <th className="px-3 py-2 text-right font-semibold">Goes / day</th>
                   <th className="px-3 py-2 text-right font-semibold">Days left</th>
                   <th className="px-3 py-2 text-left font-semibold">Status</th>
+                  <th className="px-3 py-2 text-left font-semibold" title="Was the store's stock billed through this system, up to the end of the period?">Billed here?</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -211,10 +233,11 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
                         <td className={`${num} text-slate-600`}>{row.perDay === null ? '–' : row.perDay}</td>
                         <td className={`${num} ${row.daysLeft !== null && row.daysLeft <= 7 ? 'font-semibold text-amber-700' : 'text-slate-600'}`}>{row.daysLeft === null ? '–' : row.daysLeft}</td>
                         <td className="px-3 py-2.5"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ${STATUS[row.status].tone}`}>{STATUS[row.status].label}</span></td>
+                        <td className="px-3 py-2.5" title={`${row.billedToDate} billed through this system, ${row.notBilledToDate} not`}><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ${SOURCE[row.source].tone}`}>{row.source === 'MIXED' ? `${row.notBilledToDate} not billed here` : SOURCE[row.source].label}</span></td>
                       </tr>
                       {expanded && (
                         <tr>
-                          <td colSpan={10} className="bg-slate-50/70 px-3 pb-3 pt-0">
+                          <td colSpan={11} className="bg-slate-50/70 px-3 pb-3 pt-0">
                             {row.movements.length === 0 ? (
                               <p className="rounded-lg bg-white p-3 text-[11px] text-slate-500">No movements in this period. Opening and closing are both {row.closing}.</p>
                             ) : (
@@ -253,7 +276,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
                   <td className={num}>{totals.found ? `+${totals.found.toLocaleString()}` : '–'}</td>
                   <td className={`${num} bg-blue-50/70 text-sm text-blue-900`}>{totals.closing.toLocaleString()}</td>
                   <td className={`${num} text-violet-700`}>{totals.onOrder || '–'}</td>
-                  <td colSpan={3} />
+                  <td colSpan={4} />
                 </tr>
               </tfoot>
             </table>

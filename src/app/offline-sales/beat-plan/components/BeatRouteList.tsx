@@ -27,6 +27,8 @@ interface BeatRouteListProps {
   isOptimizing?: boolean;
   /** Jobs to do at each stop (payment to collect, order to deliver, tasks there). */
   jobsByBeat?: Record<string, DayJob[]>;
+  /** Mark a delivery given to this rider as delivered. */
+  onDeliver?: (job: DayJob) => void;
 }
 
 export default function BeatRouteList({
@@ -38,6 +40,7 @@ export default function BeatRouteList({
   onOptimizeRoute,
   isOptimizing,
   jobsByBeat = {},
+  onDeliver,
 }: BeatRouteListProps) {
   const visitedCount = beatItems.filter((b) => b.status === 'VISITED').length;
   const totalCount = beatItems.length;
@@ -214,6 +217,9 @@ export default function BeatRouteList({
                       {jobsByBeat[item.id].map((job) => (
                         <li key={job.id} className={`rounded-lg border px-2 py-1 text-[11px] font-semibold ${job.priority === 'HIGH' ? 'border-red-200 bg-red-50 text-red-800' : 'border-blue-200 bg-blue-50 text-blue-800'}`}>
                           {job.kind === 'TASK' ? job.label : `${JOB_LABEL[job.kind]}${job.amount ? ` · NPR ${Math.round(job.amount).toLocaleString()}` : ''}`}
+                          {job.dispatchId && onDeliver && (
+                            <button type="button" onClick={(event) => { event.stopPropagation(); onDeliver(job); }} className="ml-2 rounded bg-emerald-600 px-1.5 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-700">Mark delivered</button>
+                          )}
                         </li>
                       ))}
                     </ul>

@@ -54,6 +54,12 @@ export interface User {
   calendar_preference?: 'BS' | 'AD' | 'BOTH';
   reportsToId?: string;
   reports_to_id?: string | null;
+  /** Every manager this person reports to (reportsToId is the first). */
+  reportsToIds?: string[];
+  /** Their own job title, shown instead of the role name ("Area sales manager"). */
+  jobTitle?: string;
+  /** Sent by the server: does this person work stores on beat routes? */
+  fieldOfficer?: boolean;
 }
 
 export type BrandCategory =
@@ -530,6 +536,11 @@ export interface Dispatch {
   createdBy: string;
   createdAt: string;
   edits?: DispatchEdit[];
+  /** The person delivering it. Their day plan shows the delivery wherever their route goes. */
+  riderId?: string;
+  riderName?: string;
+  /** Office changes to rates and terms, with the reason, for the history. */
+  priceEdits?: DispatchPriceEdit[];
   paymentTerms?: string;
   paymentDueDateAd?: string;
   paymentDueDateBs?: string;
@@ -540,6 +551,19 @@ export interface Dispatch {
   collectionMethod?: 'Bank Transfer' | 'Cash' | 'Cheque' | 'Other';
   collectedBy?: string;
   paymentDelayDays?: number;
+}
+
+export interface DispatchPriceEdit {
+  id: string;
+  /** A product's rate, or the order's payment terms. */
+  field: 'RATE' | 'TERMS';
+  productId?: string;
+  productName?: string;
+  from: string;
+  to: string;
+  changedBy: string;
+  reason: string;
+  createdAt: string;
 }
 
 export interface DispatchEdit {

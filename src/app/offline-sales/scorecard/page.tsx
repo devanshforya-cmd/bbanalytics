@@ -110,7 +110,10 @@ function ScorecardContent() {
   }, []);
 
   // Raw base scorecards
-  const baseScorecards = useMemo(() => db.getScorecards(), []);
+  // Rebuilt when the team's data arrives or changes (it is not there yet when the page first opens).
+  const [dataVersion, setDataVersion] = useState(0);
+  React.useEffect(() => { const refresh = () => setDataVersion((n) => n + 1); window.addEventListener('bb-db-updated', refresh); return () => window.removeEventListener('bb-db-updated', refresh); }, []);
+  const baseScorecards = useMemo(() => { void dataVersion; return db.getScorecards(); }, [dataVersion]);
 
   // Handle officer query parameter (Cross-module navigation)
   React.useEffect(() => {

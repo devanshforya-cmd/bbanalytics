@@ -10,6 +10,7 @@ import { supabaseAdmin } from '@/lib/db/supabase-server';
 import { isSuperAdmin } from '@/lib/permissions';
 import { thresholdAlerts } from '@/lib/alert-rules';
 import { sendIsOverdue } from '@/lib/marketing';
+import { paymentReminders } from '@/lib/order-controls';
 import { hasAccess } from '@/lib/permissions';
 import { getTodayAd, getTodayBs } from '@/lib/nepali-calendar';
 
@@ -73,7 +74,7 @@ export async function GET(request: Request) {
     const actor = administrators[0];
     // Who gets the daily alerts follows Settings → Alerts & notifications.
     const routing = await readRouting(true);
-    const route = (key: 'daily_alerts' | 'content_overdue', personIds?: string[]) => eventRecipients(key, db.getUsers(), routing, { personIds, isSuperAdmin: (user) => isSuperAdmin(user), canOpen: (user, feature) => hasAccess(user, feature) });
+    const route = (key: 'daily_alerts' | 'content_overdue' | 'payment_reminder', personIds?: string[]) => eventRecipients(key, db.getUsers(), routing, { personIds, isSuperAdmin: (user) => isSuperAdmin(user), canOpen: (user, feature) => hasAccess(user, feature) });
     const notifications = route('daily_alerts').flatMap(user => [...redAlerts.map(message => ({ message, priority: 'URGENT' })), ...amberAlerts.map(message => ({ message, priority: 'MEDIUM' }))].map(alert => {
       const id = `daily_alert_${createHash('sha256').update(`${now.toISOString().slice(0, 10)}:${user.id}:${alert.message}`).digest('hex')}`;
       return { collection: 'notifications', id, created_by: actor.id, version: 1, last_mutation_id: id, data: { id, userId: user.id, title: 'Daily operations alert', ...alert, read: false, entityType: 'systemAlerts', kind: 'EVENT', event: 'daily_alerts', link: '/dashboard', createdAt: now.toISOString() } };
@@ -110,6 +111,20 @@ export async function GET(request: Request) {
       overdueRaised++;
     }
     if (overdueSends.length) amberAlerts.push(`${overdueSends.length} marketing send(s) are past their expected content date.`);
+
+    // Delivered store orders still unpaid N days after delivery: remind the chosen people once per order.
+    const controls = db.getOrderControls();
+    const reminders = paymentReminders(db.getDispatches(), controls, today);
+    const reminded = controls.reminderUserIds.filter((id) => db.getUsers().some((user) => user.id === id && user.active !== false));
+    const reminderPeople = route('payment_reminder', reminded.length ? reminded : administrators.map((admin) => admin.id));
+    const reminderRows = reminders.flatMap(({ dispatch, daysSince }) => reminderPeople.map((user) => {
+      const id = `pay_remind_${createHash('sha256').update(`${dispatch.id}:${user.id}:${controls.reminderDays}`).digest('hex')}`;
+      const amount = dispatch.amountDue ?? dispatch.totalAmount;
+      return { collection: 'notifications', id, created_by: actor.id, version: 1, last_mutation_id: id, data: { id, userId: user.id, title: `Collect payment: ${dispatch.dispatchNumber || dispatch.orderNumber || 'store order'}`,
+        message: `${dispatch.storeName || dispatch.branchName || dispatch.distributorName} was delivered ${daysSince} days ago (${dispatch.deliveredDateAd})${amount ? `, NPR ${Math.round(amount).toLocaleString('en-IN')}` : ''}. Terms: ${dispatch.paymentTerms || 'none on file'}. Follow up the payment.`,
+        priority: 'HIGH', read: false, entityType: 'systemAlerts', entityId: dispatch.id, kind: 'EVENT', event: 'payment_reminder', link: `/offline-sales/dispatch?q=${encodeURIComponent(dispatch.dispatchNumber || dispatch.id)}`, createdAt: now.toISOString() } };
+    }));
+    if (reminderRows.length) await supabaseAdmin.from('workspace_records').upsert(reminderRows, { onConflict: 'collection,id', ignoreDuplicates: true });
     after(async () => {
       for (const user of db.getUsers().filter(user => user.active !== false)) await flushUserPush(user);
       await supabaseAdmin.from('push_deliveries').delete().lt('updated_at', new Date(Date.now() - 7 * 86400000).toISOString());
@@ -134,6 +149,7 @@ export async function GET(request: Request) {
         amberAlerts,
       },
       marketingSendsOverdueRaised: overdueRaised,
+      paymentReminders: reminders.length,
       weeklyReport: weeklyReportStatus,
       backup: {
         status: 'Not saved (backup storage is not implemented)',

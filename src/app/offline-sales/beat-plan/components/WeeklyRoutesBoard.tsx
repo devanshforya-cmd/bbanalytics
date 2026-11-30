@@ -1,5 +1,6 @@
 'use client';
 
+import { isFieldOfficer } from '@/lib/staff-roles';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, X, MapPinOff, Search } from 'lucide-react';
 import { db } from '@/lib/db/db-service';
@@ -19,7 +20,14 @@ interface StoreRow { id: string; name: string; kind: 'Retailer' | 'MT outlet'; a
  * and today's route picks up changes straight away. Other jobs keep the priority they were given.
  */
 export default function WeeklyRoutesBoard({ initialOfficerId }: { initialOfficerId?: string }) {
-  const staff = useMemo(() => db.getUsers().filter((user) => user.active !== false && (hasAccess(user, 'beat_plans') || user.role === 'SALES_OFFICER')).sort((a, b) => a.fullName.localeCompare(b.fullName)), []);
+  const [usersVersion, setUsersVersion] = useState(0);
+  useEffect(() => { const refresh = () => setUsersVersion((n) => n + 1); window.addEventListener('bb-db-updated', refresh); return () => window.removeEventListener('bb-db-updated', refresh); }, []);
+  // Field officers this planner may plan for: everyone, or their own team.
+  const staff = useMemo(() => {
+    void usersVersion;
+    const visible = db.visibleOwners(db.getCurrentUser(), 'beat_plans');
+    return db.getUsers().filter((user) => isFieldOfficer(user) && (!visible || visible.has(user.id))).sort((a, b) => a.fullName.localeCompare(b.fullName));
+  }, [usersVersion]);
   // Start on the chosen rider, else the rider with the most standing stops, else the first field officer.
   const [officerId, setOfficerId] = useState(() => {
     if (initialOfficerId && staff.some((user) => user.id === initialOfficerId)) return initialOfficerId;
@@ -36,10 +44,11 @@ export default function WeeklyRoutesBoard({ initialOfficerId }: { initialOfficer
     return () => window.removeEventListener('bb-db-updated', refresh);
   }, []);
 
+  const storeKey = `${db.getRetailers().length}|${db.getBranches().length}|${schedules.length}`;
   const stores: StoreRow[] = useMemo(() => [
     ...db.getRetailers().map((r) => ({ id: r.id, name: r.name, kind: 'Retailer' as const, area: [r.area, r.city].filter(Boolean).join(', '), pinned: pinnedLocation(r.lat, r.lng), officerId: r.assignedOfficerId })),
     ...db.getBranches().map((b) => ({ id: b.id, name: b.name, kind: 'MT outlet' as const, area: [b.area, b.city, b.distributorName].filter(Boolean).join(', '), pinned: pinnedLocation(b.lat, b.lng), officerId: b.assignedOfficerId })),
-  ].sort((a, b) => a.name.localeCompare(b.name)), []);
+  ].sort((a, b) => a.name.localeCompare(b.name)), [storeKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const storeById = useMemo(() => new Map(stores.map((store) => [store.id, store])), [stores]);
   const mine = schedules.filter((entry) => entry.officerId === officerId && entry.active !== false);
   const today = weekdayOf(getTodayAd());

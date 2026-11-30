@@ -1,3 +1,4 @@
+import { teamIdsOf } from '../team';
 import { canPerform, getAssignedBrandCodes, getScope, hasAccess, isSuperAdmin, type FeatureKey } from '../permissions';
 import type { User } from '../types';
 import type { PageKey } from '../access-catalog';
@@ -62,17 +63,7 @@ export function collectionFeatures(collection: WorkspaceCollection, read = false
 }
 
 export function teamMemberIds(user: User, users: User[]): Set<string> {
-  const result = new Set([user.id]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const member of users) {
-      if (member.reportsToId && result.has(member.reportsToId) && !result.has(member.id)) {
-        result.add(member.id); changed = true;
-      }
-    }
-  }
-  return result;
+  return teamIdsOf(user.id, users);
 }
 
 export function recordOwner(row: StoredWorkspaceRecord): string {
@@ -116,6 +107,8 @@ export function canReadWorkspaceRecord(user: User, row: StoredWorkspaceRecord, u
     const relatedFeatures = FEATURES[row.data.entityType as WorkspaceCollection];
     return !relatedFeatures?.length || relatedFeatures.some((feature) => hasAccess(user, feature));
   }
+  // A rider sees the deliveries given to them, even without the dispatch page.
+  if (row.collection === 'dispatches' && row.data.riderId === user.id) return true;
   const features = collectionFeatures(row.collection, true).filter((feature) => hasAccess(user, feature));
   if (!features.length) return false;
   const assigned = getAssignedBrandCodes(user);
@@ -143,6 +136,8 @@ export function canWriteWorkspaceRecord(user: User, row: StoredWorkspaceRecord, 
   if (['products', 'combos', 'retailers', 'branches', 'distributors'].includes(row.collection) && action === 'DELETE') return false;
   if (row.collection === 'sharedAccessLinks' || row.collection === 'importHistory') return false;
   if (row.collection === 'notifications') return action !== 'CREATE' && row.data.userId === user.id;
+  // ...and can move their own delivery along. Both the old and new record must still name them.
+  if (row.collection === 'dispatches' && action === 'EDIT' && row.data.riderId === user.id) return true;
   const writeFeatures = collectionFeatures(row.collection).filter((feature) => canPerform(user, feature, action)
     // The Order Desk works existing orders. The only order it creates is a replacement for an exchange; it never deletes one.
     && !(feature === 'order_desk' && row.collection === 'orders' && (action === 'DELETE' || (action === 'CREATE' && !row.data.exchangeReturnId))));
