@@ -69,3 +69,49 @@ export function shelfForecast(
   const rank = { OUT: 0, CRITICAL: 1, LOW: 2, UNKNOWN: 3, OK: 4 } as const;
   return rows.sort((a, b) => rank[a.status] - rank[b.status] || (a.daysLeft ?? 999) - (b.daysLeft ?? 999));
 }
+
+/** A dispatch belongs to a store when it was sent to it: by store id, else by the store's name for older ones. */
+export function dispatchBelongsToStore(dispatch: { storeId?: string; branchId?: string; distributorId?: string; entityType?: string; storeName?: string; branchName?: string; distributorName?: string }, store: { id: string; name: string }): boolean {
+  const id = dispatch.storeId || dispatch.branchId || (dispatch.entityType === 'DISTRIBUTOR' || !dispatch.entityType ? dispatch.distributorId : undefined);
+  if (id) return id === store.id;
+  const name = (dispatch.storeName || dispatch.branchName || dispatch.distributorName || '').trim().toLowerCase();
+  return !!name && name === store.name.trim().toLowerCase();
+}
+
+type DispatchLike = {
+  id: string; dispatchNumber?: string; status?: string; orderId?: string; storeId?: string; storeName?: string; entityType?: string;
+  distributorId: string; distributorName: string; branchId?: string; branchName?: string; orderDateAd?: string; dispatchDateAd: string; dispatchDateBs: string;
+  totalAmount?: number; paymentTerms?: string; notes?: string; documentUrl?: string; createdBy: string; createdAt: string;
+  items: { productId: string; productName: string; brandCode: string; quantity: number; quantityPcs?: number; unitPrice?: number; unitsPerCarton?: number }[];
+};
+
+/**
+ * Orders made straight in Orders & dispatch have no store order behind them. Shown as one on the
+ * store page so the store's order history, counts and stock forecast include them.
+ */
+export function dispatchAsStoreOrder<T extends DispatchLike>(d: T) {
+  const items = (d.items || []).map((it) => {
+    const units = it.quantityPcs ?? it.quantity ?? 0;
+    const per = it.unitsPerCarton || 0;
+    const price = it.unitPrice || 0;
+    return { productId: it.productId, productName: it.productName, brandCode: it.brandCode, cases: per ? Math.round((units / per) * 10) / 10 : 0, unitsPerCase: per, totalUnits: units, unitPrice: price, totalAmount: Math.round(units * price) };
+  });
+  const status = d.status === 'CANCELLED' ? 'CANCELLED' : d.status === 'DELIVERED' ? 'DELIVERED' : d.status === 'DISPATCHED' || !d.status ? 'DISPATCHED' : 'PENDING_DISPATCH';
+  return {
+    id: `dispatch:${d.id}`, orderNumber: d.dispatchNumber || 'Awaiting ID', officerId: d.createdBy, officerName: d.createdBy,
+    entityType: (d.entityType || 'DISTRIBUTOR') as 'BRANCH' | 'RETAILER', entityId: d.storeId || d.branchId || d.distributorId,
+    storeName: d.storeName || d.branchName || d.distributorName, contactName: '', contactPhone: '',
+    orderDateAd: d.orderDateAd || d.dispatchDateAd || d.createdAt.slice(0, 10), orderDateBs: d.dispatchDateBs || '',
+    items, totalAmount: d.totalAmount ?? items.reduce((s, it) => s + it.totalAmount, 0), totalUnits: items.reduce((s, it) => s + it.totalUnits, 0),
+    status: status as 'PENDING_DISPATCH' | 'DISPATCHED' | 'DELIVERED' | 'CANCELLED', distributorId: d.distributorId, distributorName: d.distributorName,
+    paymentTerms: d.paymentTerms, notes: d.notes, dispatchId: d.id, dispatchNumber: d.dispatchNumber, createdAt: d.createdAt,
+  };
+}
+
+/** A store's orders: its store orders plus dispatches made for it without one, newest first. */
+export function storeOrdersWithDispatches<O extends { id: string; dispatchId?: string; orderDateAd: string; createdAt: string }, D extends DispatchLike>(orders: O[], dispatches: D[], belongs: (d: D) => boolean): (O | ReturnType<typeof dispatchAsStoreOrder<D>>)[] {
+  const orderIds = new Set(orders.map((o) => o.id));
+  const linked = new Set(orders.map((o) => o.dispatchId).filter(Boolean));
+  const direct = dispatches.filter((d) => belongs(d) && !(d.orderId && orderIds.has(d.orderId)) && !linked.has(d.id)).map(dispatchAsStoreOrder);
+  return [...orders, ...direct].sort((a, b) => (b.orderDateAd || b.createdAt).localeCompare(a.orderDateAd || a.createdAt) || b.createdAt.localeCompare(a.createdAt));
+}

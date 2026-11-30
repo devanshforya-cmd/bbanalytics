@@ -60,7 +60,7 @@ import {
   Printer,
 } from 'lucide-react';
 import PageGuard from '@/components/common/PageGuard';
-import { belongsToStore, orderCadenceDays, shelfForecast } from '@/lib/store-records';
+import { belongsToStore, dispatchBelongsToStore, orderCadenceDays, shelfForecast, storeOrdersWithDispatches } from '@/lib/store-records';
 import ShelfCountSheet from '@/components/stock/ShelfCountSheet';
 import DownloadButton from '@/components/common/DownloadButton';
 import { canPerform, getScope, hasAccess } from '@/lib/permissions';
@@ -152,9 +152,12 @@ export default function StoreDetailPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, scopeKey]);
 
+  // Orders made straight in Orders & dispatch count as this store's orders too.
   const secondaryOrders: SecondaryOrder[] = useMemo(() => {
     if (!store) return [];
-    return db.getSecondaryOrders().filter(inScope);
+    const allOrderIds = new Set(db.getSecondaryOrders({ allBrands: true }).map((o) => o.id));
+    const direct = db.getDispatches().filter((d) => !d.orderId || !allOrderIds.has(d.orderId));
+    return storeOrdersWithDispatches(db.getSecondaryOrders().filter(inScope), direct, (d) => scope.some((s) => dispatchBelongsToStore(d, s))) as SecondaryOrder[];
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, scopeKey]);
 
@@ -605,7 +608,8 @@ export default function StoreDetailPage() {
               <thead className="bg-slate-50 text-slate-600"><tr><th className="px-3 py-2">Outlet</th><th className="px-3 py-2 text-right">Orders</th>{!isOfficer && <th className="px-3 py-2 text-right">Order value</th>}<th className="px-3 py-2 text-right">Units</th><th className="px-3 py-2">Last visit</th><th className="px-3 py-2">Last count</th></tr></thead>
               <tbody>
                 {[{ id: store.id, name: 'Head office' }, ...chainOutlets].map((outlet) => {
-                  const orders = db.getSecondaryOrders().filter((o) => o.status !== 'CANCELLED' && belongsToStore(o, outlet.id === store.id ? store : outlet));
+                  const target = outlet.id === store.id ? store : outlet;
+                  const orders = storeOrdersWithDispatches(db.getSecondaryOrders().filter((o) => belongsToStore(o, target)), db.getDispatches().filter((d) => !d.orderId || !db.getSecondaryOrders({ allBrands: true }).some((o) => o.id === d.orderId)), (d) => dispatchBelongsToStore(d, target)).filter((o) => o.status !== 'CANCELLED');
                   const lastVisit = db.getBeatItems().filter((b) => belongsToStore(b, outlet.id === store.id ? store : outlet) && b.status === 'VISITED').map((b) => b.dateAd).sort().at(-1);
                   const lastCount = db.getStockCounts().filter((c) => belongsToStore(c, outlet.id === store.id ? store : outlet)).map((c) => c.dateAd || c.createdAt.slice(0, 10)).sort().at(-1);
                   if (outlet.id === store.id && !orders.length && !lastVisit && !lastCount) return null;
@@ -1164,7 +1168,7 @@ export default function StoreDetailPage() {
 
           {secondaryOrders.length === 0 ? (
             <div className="p-8 text-center text-slate-500 text-xs border border-dashed rounded-xl">
-              No secondary orders booked for this store yet.
+              No orders for this store yet.
             </div>
           ) : (
             <div className="space-y-3">
@@ -1175,14 +1179,14 @@ export default function StoreDetailPage() {
                       <span className="font-bold text-slate-900">{/^PENDING-/i.test(ord.orderNumber) ? 'Awaiting ID' : ord.orderNumber}</span>
                       <span className="text-slate-500 text-[11px]">{ord.orderDateBs}{isChain && ord.entityId !== store.id ? ` · ${ord.storeName}` : ''}</span>
                       {(() => {
-                        const dispatch = db.getDispatches().find((d) => d.orderId === ord.id);
+                        const dispatch = db.getDispatches().find((d) => d.id === ord.dispatchId || d.orderId === ord.id);
                         const label = dispatch ? statusLabel(dispatchStatus(dispatch)) : ord.status === 'CANCELLED' ? 'Cancelled' : ord.status === 'DELIVERED' ? 'Delivered' : ord.status === 'DISPATCHED' ? 'Dispatched' : 'Order received';
-                        return <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">{label}{dispatch?.dispatchNumber ? ` · ${dispatch.dispatchNumber}` : ''}</span>;
+                        return <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">{label}{dispatch?.dispatchNumber && dispatch.dispatchNumber !== ord.orderNumber ? ` · ${dispatch.dispatchNumber}` : ''}</span>;
                       })()}
                     </div>
                     <div className="flex items-center gap-2">
                       {canDownload(currentUser) && <button type="button" onClick={() => downloadStoreOrderWorkbook(ord, db.getProducts('ALL'), db.getBrands('ALL'), canSeeMoney())} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50" aria-label={`Download order ${ord.orderNumber}`}><Download className="h-3 w-3" /> Excel</button>}
-                      {(() => { const dispatch = db.getDispatches().find((d) => d.orderId === ord.id); return dispatch && hasAccess(currentUser, 'dispatches') ? <Link href={`/offline-sales/dispatch/challan/${encodeURIComponent(dispatch.id)}`} target="_blank" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"><Printer className="h-3 w-3" /> Challan</Link> : null; })()}
+                      {(() => { const dispatch = db.getDispatches().find((d) => d.id === ord.dispatchId || d.orderId === ord.id); return dispatch && hasAccess(currentUser, 'dispatches') ? <Link href={`/offline-sales/dispatch/challan/${encodeURIComponent(dispatch.id)}`} target="_blank" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"><Printer className="h-3 w-3" /> Challan</Link> : null; })()}
                       <span className="font-black text-slate-900 text-sm"><Money>{ord.totalAmount.toLocaleString()}</Money></span>
                     </div>
                   </div>
@@ -1198,12 +1202,12 @@ export default function StoreDetailPage() {
                           {it.productName} ↗
                         </Link>
                         <span className="text-slate-600">
-                          {it.totalUnits} units ({it.cases} cases) = <strong><Money>{it.totalAmount.toLocaleString()}</Money></strong>
+                          {it.totalUnits} units{it.cases ? ` (${it.cases} cases)` : ''} = <strong><Money>{it.totalAmount.toLocaleString()}</Money></strong>
                         </span>
                       </div>
                     ))}
                   </div>
-                  <OrderPhotos order={ord} />
+                  <OrderPhotos order={ord} dispatch={db.getDispatches().find((d) => d.id === ord.dispatchId || d.orderId === ord.id)} />
                 </div>
               ))} />}
             </div>
