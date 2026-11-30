@@ -22,6 +22,8 @@ import {
 import { StaffLiveLocation, BeatItem } from '@/lib/types';
 
 interface InteractiveMapProps {
+  /** Today's kilometres per person, from the stored GPS trail. */
+  kmByOfficer?: Record<string, number>;
   reps: StaffLiveLocation[];
   beatItems?: BeatItem[];
   selectedRepId?: string;
@@ -52,6 +54,7 @@ export default function InteractiveMap({
   selectedRepId,
   onSelectRep,
   className = 'h-[500px]',
+  kmByOfficer,
 }: InteractiveMapProps) {
   // Center on Kathmandu by default
   const [centerLat, setCenterLat] = useState(27.700769);
@@ -663,14 +666,15 @@ export default function InteractiveMap({
       {/* Interactive Popup Card */}
       {activePopup && (
         <div
-          style={{
-            left: `${Math.min(
-              Math.max(activePopup.x, 140),
-              dimensions.width - 140
-            )}px`,
-            top: `${Math.max(activePopup.y - 120, 20)}px`,
-            transform: 'translate(-50%, -100%)',
-          }}
+          style={(() => {
+            // Open above the marker when there is room, otherwise below it, and always inside the map.
+            const room = activePopup.y > 250;
+            return {
+              left: `${Math.min(Math.max(activePopup.x, 140), dimensions.width - 140)}px`,
+              top: room ? `${activePopup.y - 28}px` : `${Math.min(activePopup.y + 28, Math.max(dimensions.height - 230, 8))}px`,
+              transform: room ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
+            };
+          })()}
           className="absolute z-40 bg-white rounded-2xl shadow-2xl border border-slate-200 p-3.5 w-64 text-slate-800 animate-in fade-in zoom-in-95 duration-150"
           onClick={(e) => e.stopPropagation()}
         >
@@ -694,7 +698,7 @@ export default function InteractiveMap({
 
               <div className="space-y-1.5 text-xs text-slate-600">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-slate-500">Telemetry status:</span>
+                  <span className="text-[11px] text-slate-500">Now:</span>
                   <span
                     className={`font-semibold px-1.5 py-0.5 rounded text-[11px] ${
                       activePopup.rep.status === 'AT_STORE'
@@ -702,7 +706,7 @@ export default function InteractiveMap({
                         : 'bg-blue-100 text-blue-800'
                     } enum-label`}
                   >
-                    {activePopup.rep.status.replace('_', ' ')}
+                    {activePopup.rep.status === 'AT_STORE' ? 'At a store' : activePopup.rep.status === 'IDLE' ? 'On a break' : activePopup.rep.status === 'DAY_ENDED' ? 'Day ended' : 'On the move'}
                   </span>
                 </div>
 
@@ -717,7 +721,7 @@ export default function InteractiveMap({
 
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] text-slate-500 flex items-center gap-1">
-                    <Clock className="w-3 h-3 text-slate-400" /> Dwell Time:
+                    <Clock className="w-3 h-3 text-slate-400" /> Time at this store:
                   </span>
                   <span className="font-semibold text-slate-700">
                     {activePopup.rep.timeAtCurrentStoreMinutes || 0} mins
@@ -729,14 +733,14 @@ export default function InteractiveMap({
                     <Battery className="w-3 h-3 text-emerald-500" /> Battery:
                   </span>
                   <span className="font-semibold text-slate-700 font-mono">
-                    {activePopup.rep.batteryLevel}%
+                    {activePopup.rep.batteryLevel ? `${activePopup.rep.batteryLevel}%` : 'Not reported'}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] text-slate-500">Distance today:</span>
                   <span className="font-semibold text-slate-700 font-mono">
-                    {activePopup.rep.todayDistanceKm || 0} km
+                    {kmByOfficer?.[activePopup.rep.officerId] ?? activePopup.rep.todayDistanceKm ?? 0} km
                   </span>
                 </div>
               </div>
@@ -745,7 +749,9 @@ export default function InteractiveMap({
                 <span className="text-slate-500 font-mono">
                   {activePopup.rep.currentLat.toFixed(4)}, {activePopup.rep.currentLng.toFixed(4)}
                 </span>
-                <span className="font-semibold text-emerald-600">GPS ping active</span>
+                {Date.now() - Date.parse(activePopup.rep.lastPingTimestamp || '') < 180000
+                  ? <span className="font-semibold text-emerald-600">Live now</span>
+                  : <span className="font-semibold text-amber-700">Last seen {activePopup.rep.lastPingTimestamp ? new Date(activePopup.rep.lastPingTimestamp).toLocaleTimeString('en-GB', { timeZone: 'Asia/Kathmandu', hour: 'numeric', minute: '2-digit' }) : '–'}</span>}
               </div>
             </div>
           )}

@@ -497,9 +497,9 @@ export default function LiveStaffTrackingPage() {
 
       {/* Detailed Live View & Route Breadcrumbs */}
       {selectedStaff && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 xl:grid-cols-4 gap-6">
           {/* Current confirmed field positions */}
-          <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+          <div className="xl:col-span-3 bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
             <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
               <div className="flex items-center gap-2">
                 <MapPin className="w-4 h-4 text-blue-600" />
@@ -529,7 +529,8 @@ export default function LiveStaffTrackingPage() {
               beatItems={beatItems}
               selectedRepId={selectedStaff?.officerId}
               onSelectRep={setSelectedStaffId}
-              className="h-[440px] rounded-none border-x-0 border-t-0"
+              kmByOfficer={kmToday}
+              className="h-[72vh] min-h-[520px] rounded-none border-x-0 border-t-0"
             />
 
             {/* Live Telemetry Bar */}
