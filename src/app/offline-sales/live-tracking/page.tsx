@@ -7,6 +7,7 @@ import { db } from '@/lib/db/db-service';
 import { fetchLatestPingsFromSupabase, recordGpsPing } from '@/lib/db/gps-service';
 import { getSessionUser } from '@/lib/auth';
 import { geolocationMessage } from '@/lib/gps-validation';
+import { getTodayAd } from '@/lib/nepali-calendar';
 import { canPerform, getScope, hasAccess } from '@/lib/permissions';
 import LeaveBoard from '@/components/field/LeaveBoard';
 import { StaffLiveLocation, StaffLiveStatus, BeatItem, DutyStatus } from '@/lib/types';
@@ -55,7 +56,7 @@ const DUTY_BADGES: Record<
     icon: Coffee,
   },
   OFFLINE: {
-    label: 'Offline (day ended)',
+    label: 'Off duty',
     color: 'text-slate-600',
     bg: 'bg-slate-100',
     border: 'border-slate-300',
@@ -80,6 +81,16 @@ export default function LiveStaffTrackingPage() {
   const [filterDuty, setFilterDuty] = useState<'ALL' | 'ACTIVE' | 'OFFLINE'>('ALL');
   const currentUser = getSessionUser() || db.getCurrentUser();
   const canEditGps = canPerform(currentUser, 'gps_tracking', 'EDIT');
+
+  // Today's kilometres per person, from the stored GPS trail.
+  const [kmToday, setKmToday] = useState<Record<string, number>>({});
+  const loadKm = () => {
+    const today = getTodayAd();
+    fetch(`/api/gps/activity?from=${today}&to=${today}`, { cache: 'no-store', credentials: 'same-origin' })
+      .then((r) => r.json()).then((body) => { if (body?.success && Array.isArray(body.data)) setKmToday(Object.fromEntries(body.data.map((d: { officerId: string; km: number }) => [d.officerId, d.km]))); })
+      .catch(() => { /* distance stays as it was */ });
+  };
+  useEffect(() => { loadKm(); const timer = window.setInterval(loadKm, 120000); return () => window.clearInterval(timer); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const reloadLocations = async () => {
     setIsRefreshing(true);
@@ -116,9 +127,12 @@ export default function LiveStaffTrackingPage() {
       const reportedDuty = db.getOfficerDutyStatus(l.officerId) || l.dutyStatus || 'ONLINE';
       const pingAgeMs = Date.now() - Date.parse(l.lastPingTimestamp);
       const pingIsFresh = Number.isFinite(pingAgeMs) && pingAgeMs <= 120_000;
-      const dutyStatus: DutyStatus = reportedDuty === 'ON_LEAVE' ? 'ON_LEAVE' : pingIsFresh ? reportedDuty : 'OFFLINE';
+      // In working hours a field officer is on duty by itself; a quiet phone is "no signal", not "day ended".
+      const expected = reportedDuty !== 'ON_LEAVE' && (db.autoTrackingNow(l.officerId) || ['ONLINE', 'IN_FIELD', 'ON_BREAK'].includes(reportedDuty));
+      const dutyStatus: DutyStatus = reportedDuty === 'ON_LEAVE' ? 'ON_LEAVE' : pingIsFresh ? (reportedDuty === 'OFFLINE' ? 'IN_FIELD' : reportedDuty) : expected ? 'IN_FIELD' : 'OFFLINE';
       return {
         ...l,
+        noSignal: !pingIsFresh && expected,
         dutyStatus,
         isOnline: pingIsFresh && reportedDuty !== 'OFFLINE' && reportedDuty !== 'ON_LEAVE',
       };
@@ -378,10 +392,15 @@ export default function LiveStaffTrackingPage() {
 
               {/* Dwell / Current Position Info */}
               <div className="mt-4 pt-3 border-t border-slate-100 space-y-1.5 text-xs">
-                {isOffline ? (
+                {(loc as StaffLiveLocation & { noSignal?: boolean }).noSignal ? (
+                  <div className="p-2 rounded-lg bg-amber-50 text-amber-900 text-[11px] font-medium flex items-start gap-2">
+                    <PowerOff className="mt-0.5 w-3.5 h-3.5 shrink-0 text-amber-700" />
+                    <span>No location since {loc.lastPingTimestamp ? new Date(loc.lastPingTimestamp).toLocaleTimeString('en-GB', { timeZone: 'Asia/Kathmandu', hour: 'numeric', minute: '2-digit' }) : 'today started'}. Their phone has stopped sending: the app may be closed or location is off on their phone.</span>
+                  </div>
+                ) : isOffline ? (
                   <div className="p-2 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-medium flex items-center gap-2">
                     <PowerOff className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Officer duty ended. Field GPS broadcasts suspended.</span>
+                    <span>{currentDuty === 'ON_LEAVE' ? 'On leave today.' : 'Off duty. Location is not shared outside working hours.'}</span>
                   </div>
                 ) : loc.status === 'AT_STORE' ? (
                   <div className="flex items-center justify-between text-slate-700 font-medium">
@@ -404,7 +423,7 @@ export default function LiveStaffTrackingPage() {
                 )}
 
                 <div className="flex items-center justify-between text-slate-500 pt-1">
-                  <span>Distance: <strong className="text-slate-800">{loc.todayDistanceKm} km</strong></span>
+                  <span>Today: <strong className="text-slate-800">{kmToday[loc.officerId] ?? loc.todayDistanceKm ?? 0} km</strong></span>
                   <span>Stops: <strong className="text-blue-600">{loc.todayRoute.length} done</strong></span>
                 </div>
               </div>
