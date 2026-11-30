@@ -84,3 +84,23 @@ test('server: a rider\'s "delivered" from a phone on an older version still land
   assert.equal(saved.status, 'DELIVERED');
   assert.deepEqual(saved.statusHistory.map((h: any) => h.status), ['ORDER_RECEIVED', 'DISPATCHED', 'DELIVERED'], 'the office line is kept');
 });
+
+test('server: field staff can pin a store or chain they can only view; nothing else about it changes', async () => {
+  const { FakeDatabase } = await import('./fake-supabase.ts');
+  const { setTestDatabaseClient } = await import('../src/lib/db/supabase-server.ts');
+  const { saveWorkspaceMutation } = await import('../src/lib/db/server-workspace.ts');
+  const db = new FakeDatabase();
+  const perms = { _v: 2, beat_plans: { scope: 'OWN', access: 'FULL', actions: ['VIEW', 'CREATE', 'EDIT'] }, distributors: { scope: 'ALL', access: 'VIEW_ONLY', actions: ['VIEW'] } };
+  db.tables.users = [{ id: 'rider', full_name: 'Parthak', role: 'STAFF', is_super_admin: false, is_active: true, assigned_brands: ['ALL'], custom_permissions: perms, permissions: {} }];
+  db.tables.brands = [{ id: 'b', code: 'BB_FOR', name: 'Forya', is_active: true }];
+  const chain = { id: 'dist1', name: 'B.K Marketing', type: 'Distributor', contacts: [], lat: 0, lng: 0, creditTerms: '90-day credit' };
+  (db as any).tables.workspace_records.push({ collection: 'distributors', id: 'dist1', data: chain, created_by: 'office', version: 5, last_mutation_id: 'x' });
+  setTestDatabaseClient(db as any);
+  const rider: any = { id: 'rider', fullName: 'Parthak', role: 'STAFF', active: true, assignedBrands: ['ALL'], customPermissions: perms };
+  // Pin only, from an older copy (version 3): accepted.
+  await saveWorkspaceMutation(rider, { collection: 'distributors', id: 'dist1', operation: 'upsert', data: { ...chain, lat: 27.7, lng: 85.33 }, expectedVersion: 3, mutationId: 'mutation_pin_1' } as any);
+  const saved = (db as any).tables.workspace_records.find((r: any) => r.id === 'dist1').data;
+  assert.deepEqual([saved.lat, saved.lng, saved.creditTerms, saved.locationSetBy], [27.7, 85.33, '90-day credit', 'Parthak']);
+  // Anything beyond the pin still needs edit rights.
+  await assert.rejects(saveWorkspaceMutation(rider, { collection: 'distributors', id: 'dist1', operation: 'upsert', data: { ...saved, creditTerms: 'Cash' }, expectedVersion: 6, mutationId: 'mutation_terms_1' } as any), /outside your permitted/);
+});

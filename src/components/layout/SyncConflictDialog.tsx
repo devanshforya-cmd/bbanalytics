@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import Portal from '@/components/common/Portal';
 import { syncManager } from '@/lib/offline-sync';
+import { toast } from '@/components/common/Toast';
 import { fieldLabel } from '@/lib/record-merge';
 import type { WorkspaceMutation } from '@/lib/db/workspace-types';
 
@@ -24,6 +25,15 @@ const show = (value: unknown) => {
  */
 export default function SyncConflictDialog() {
   const [, setTick] = useState(0);
+  // A change the server refused (no permission, invalid) is shown at once, in plain words.
+  useEffect(() => {
+    const refused = (event: Event) => {
+      const detail = (event as CustomEvent<{ collection?: string; message?: string }>).detail || {};
+      toast.error(`Not saved: your change to this ${RECORD[detail.collection || ''] || 'record'} was refused.`, detail.message ? `${detail.message} Ask your manager if you need this access.` : undefined);
+    };
+    window.addEventListener('bb-sync-refused', refused);
+    return () => window.removeEventListener('bb-sync-refused', refused);
+  }, []);
   useEffect(() => {
     const bump = () => setTick((t) => t + 1);
     window.addEventListener('bb-sync-conflict', bump);

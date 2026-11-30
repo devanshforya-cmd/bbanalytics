@@ -247,6 +247,10 @@ export class OfflineSyncManager {
             if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('bb-sync-conflict'));
             throw new Error(`${mutation?.collection || 'Record'} ${mutation?.id || ''} changed on the server. Download your pending changes and review the conflict before retrying.`);
           }
+          // Refused for good (no permission, invalid): say so on screen, not only in the sync menu.
+          if (response.status >= 400 && response.status < 500 && typeof window !== 'undefined' && !current.attempts) {
+            window.dispatchEvent(new CustomEvent('bb-sync-refused', { detail: { collection: mutation?.collection, message: result?.error || 'This change was not saved.' } }));
+          }
           throw new Error(result?.error || `Save failed (${response.status}). Check your connection and access, then retry.`);
         }
         // Remove only the acknowledged item; changes enqueued while awaiting stay queued.
