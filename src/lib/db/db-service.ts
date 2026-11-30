@@ -5,8 +5,11 @@ import { normalizePhoneNumber } from '../auth-utils';
 import { installWorkspaceFetch } from '../workspace-reset-client';
 import { pinnedLocation, validGpsCoordinates } from '../gps-validation';
 import { cleanBrandList } from '../store-brands';
+import { managerIdsOf, teamIdsOf } from '../team';
+import { isFieldOfficer } from '../staff-roles';
 import {
   getScope,
+  hasAccess,
   isSuperAdmin,
   canPerform,
   canWorkOrders,
@@ -38,6 +41,7 @@ import {
   Distributor,
   DispatchStatus,
   DispatchItem,
+  DispatchPriceEdit,
   Branch,
   Retailer,
   BeatItem,
@@ -105,7 +109,8 @@ import type { RecurringScheduleEntry } from '../types';
 import { syncManager } from '../offline-sync';
 import { applyKarmaEvent, KARMA_RULES } from '../karma-calculator';
 import { adToBs, formatBsDateOnly, getTodayAd, getTodayBs } from '../nepali-calendar';
-import { canMoveTo, dispatchFromOrder, dispatchStatus, dispatchValue, paymentDueDate, statusLabel, type StoreRef } from '../dispatch-flow';
+import { DEFAULT_ORDER_CONTROLS, validateOrderControls, type OrderControls } from '../order-controls';
+import { canMoveTo, dispatchFromOrder, dispatchStatus, dispatchValue, paymentDueDate, repriceDispatch, statusLabel, type StoreRef } from '../dispatch-flow';
 
 export interface OrderRealtimeEvent {
   eventType: 'INSERT' | 'UPDATE' | 'DELETE';
@@ -178,6 +183,7 @@ export class DatabaseService {
   private storeCategories: StoreCategoryConfig[] = [];
 
   private requireStorePhotoAtCheckIn: boolean = false;
+  private orderControls: OrderControls = { ...DEFAULT_ORDER_CONTROLS };
   private alertRules: AlertRules = { ...DEFAULT_ALERT_RULES };
   private orderOptions: OrderOptions | null = null;
   private recurringSchedules: RecurringScheduleEntry[] = [];
@@ -259,7 +265,7 @@ export class DatabaseService {
   public exportSnapshot(): WorkspaceSnapshot {
     const snapshot: WorkspaceSnapshot = {};
     for (const collection of WORKSPACE_COLLECTIONS) {
-      if (collection === 'workspaceConfig') snapshot[collection] = [{ id: 'workspace', requireStorePhotoAtCheckIn: this.requireStorePhotoAtCheckIn, alertRules: this.alertRules, ...(this.orderOptions ? { orderOptions: this.orderOptions } : {}), ...(Object.keys(this.brandPrefixes).length ? { brandPrefixes: this.brandPrefixes } : {}), ...(this.followUpPlan ? { followUpPlan: this.followUpPlan } : {}), ...(this.dashboardTemplates.length ? { dashboardTemplates: this.dashboardTemplates } : {}) }];
+      if (collection === 'workspaceConfig') snapshot[collection] = [{ id: 'workspace', requireStorePhotoAtCheckIn: this.requireStorePhotoAtCheckIn, alertRules: this.alertRules, ...(this.orderOptions ? { orderOptions: this.orderOptions } : {}), ...(Object.keys(this.brandPrefixes).length ? { brandPrefixes: this.brandPrefixes } : {}), ...(this.followUpPlan ? { followUpPlan: this.followUpPlan } : {}), ...(this.dashboardTemplates.length ? { dashboardTemplates: this.dashboardTemplates } : {}), orderControls: this.orderControls }];
       else snapshot[collection] = ((this as any)[collection] || []).map((row: any) => JSON.parse(JSON.stringify({ ...row, id: row.id || (collection === 'staffLiveLocations' ? row.officerId : undefined) })));
     }
     return snapshot;
@@ -270,6 +276,7 @@ export class DatabaseService {
       if (collection === 'workspaceConfig') {
         const config = snapshot.workspaceConfig?.find((row) => row.id === 'workspace');
         this.requireStorePhotoAtCheckIn = config?.requireStorePhotoAtCheckIn === true;
+        this.orderControls = validateOrderControls(config?.orderControls);
         this.orderOptions = config?.orderOptions ? validateOrderOptions(config.orderOptions) : null;
         this.alertRules = config?.alertRules ? validateAlertRules(config.alertRules) : { ...DEFAULT_ALERT_RULES };
         this.brandPrefixes = config?.brandPrefixes && typeof config.brandPrefixes === 'object' ? { ...config.brandPrefixes } : {};
@@ -498,6 +505,7 @@ export class DatabaseService {
         if (parsed.documentTypes) this.documentTypes = parsed.documentTypes;
         if (parsed.storeCategories) this.storeCategories = parsed.storeCategories;
         if (parsed.requireStorePhotoAtCheckIn !== undefined) this.requireStorePhotoAtCheckIn = parsed.requireStorePhotoAtCheckIn;
+        if (parsed.orderControls) this.orderControls = validateOrderControls(parsed.orderControls);
         if (parsed.recurringSchedules) this.recurringSchedules = parsed.recurringSchedules;
       }
 
@@ -663,6 +671,7 @@ export class DatabaseService {
         documentTypes: this.documentTypes,
         storeCategories: this.storeCategories,
         requireStorePhotoAtCheckIn: this.requireStorePhotoAtCheckIn,
+        orderControls: this.orderControls,
         recurringSchedules: this.recurringSchedules,
       };
       localStorage.setItem(this.cacheKey()!, JSON.stringify(state));
@@ -1828,6 +1837,17 @@ export class DatabaseService {
     this.persistState();
   }
 
+  /** Who may change margins and terms on store orders, and the payment reminder after delivery. */
+  public getOrderControls(): OrderControls {
+    return this.orderControls;
+  }
+
+  public setOrderControls(next: Partial<OrderControls>): OrderControls {
+    this.orderControls = validateOrderControls({ ...this.orderControls, ...next });
+    this.persistState();
+    return this.orderControls;
+  }
+
   // Section 7: Recurring Beat Management & Leave Coverage
   public getRecurringSchedules(officerId?: string): RecurringScheduleEntry[] {
     if (officerId) {
@@ -2084,11 +2104,20 @@ export class DatabaseService {
 
   /** Every planned stop (any date) the current user may see, optionally for one officer. */
   public getBeatItemsFor(officerId?: string): BeatItem[] {
-    const targetOfficer = officerId || this.currentUser.id;
-    if (this.currentUser.is_super_admin || this.currentUser.isSuperAdmin || this.currentUser.permissions?.beat_plans?.scope === 'ALL' || this.currentUser.role === 'ADMIN' || this.currentUser.role === 'SUPER_ADMIN') {
-      return this.beatItems.filter((b) => !officerId || b.officerId === officerId);
-    }
-    return this.beatItems.filter((b) => b.officerId === targetOfficer);
+    const visible = this.visibleOwners(this.currentUser, 'beat_plans');
+    // Whose stops: the chosen officer if this person may see them, else their own.
+    const target = officerId && (!visible || visible.has(officerId)) ? officerId : officerId ? this.currentUser.id : undefined;
+    return this.beatItems.filter((b) => (target ? b.officerId === target : !visible || visible.has(b.officerId)));
+  }
+
+  /**
+   * Whose records this person may see for a feature: null = everyone; otherwise their own, plus
+   * their team (everyone reporting to them, through any of their managers) for team scope.
+   */
+  public visibleOwners(user: User, feature: string): Set<string> | null {
+    const scope = getScope(user, feature);
+    if (scope === 'ALL') return null;
+    return scope === 'TEAM' ? teamIdsOf(user.id, this.users) : new Set([user.id]);
   }
 
   /** Today's planned stops (Nepal date). Past days stay in the history, not on today's list. */
@@ -2277,15 +2306,11 @@ export class DatabaseService {
   // Real-Time Staff Tracking (PRD v2.2)
   public getStaffLiveLocations(): StaffLiveLocation[] {
     // Only genuine field sales officers should be tracked on the field force GPS radar
-    const fieldStaffUsers = this.users.filter(
-      (u) => u.active !== false && u.role === 'SALES_OFFICER'
-    );
+    const fieldStaffUsers = this.users.filter((u) => isFieldOfficer(u));
     const validOfficerIds = new Set(fieldStaffUsers.map((u) => u.id));
-    // Purge any non-sales-officer entries from memory
-    this.staffLiveLocations = (this.staffLiveLocations || []).filter((s) => validOfficerIds.has(s.officerId));
-
-    // Return only active field officers who have recorded live locations
-    return this.staffLiveLocations.map((loc) => {
+    // Show only field officers. Filter, never delete: the staff list may still be loading, and
+    // deleting here would lose everyone's position until the next sync.
+    return (this.staffLiveLocations || []).filter((s) => validOfficerIds.has(s.officerId)).map((loc) => {
       const u = fieldStaffUsers.find((user) => user.id === loc.officerId);
       return {
         ...loc,
@@ -2736,6 +2761,7 @@ export class DatabaseService {
       reason,
       createdAt: new Date().toISOString(),
     });
+    Object.assign(disp, repriceDispatch(disp));
 
     this.persistState();
   }
@@ -2749,6 +2775,7 @@ export class DatabaseService {
     if (disp.items.length === 1) throw new Error('This is the last product on the order. Cancel the order instead, or add another product first.');
     disp.items = disp.items.filter((i) => i.productId !== productId);
     disp.edits = [...(disp.edits || []), { id: this.generateId('de'), dispatchId, productId, productName: item.productName, oldQty: item.quantity, newQty: 0, changedBy: this.currentUser.fullName, reason: `Removed: ${reason}`, createdAt: new Date().toISOString() }];
+    Object.assign(disp, repriceDispatch(disp));
     this.persistState();
   }
 
@@ -2758,9 +2785,80 @@ export class DatabaseService {
     if (!disp) throw new Error('This dispatch order was not found. Refresh and try again.');
     if (disp.items.some((i) => i.productId === item.productId)) throw new Error(`${item.productName} is already on this order. Change its quantity instead.`);
     if (!(item.quantity > 0)) throw new Error(`Enter how many ${item.productName} to send.`);
-    disp.items = [...disp.items, { ...item, orderedQty: 0 }];
+    const unitPrice = item.unitPrice ?? this.storeUnitPrice(disp.storeId || disp.branchId || disp.distributorId, item.productId);
+    disp.items = [...disp.items, { ...item, orderedQty: 0, ...(unitPrice ? { unitPrice } : {}) }];
     disp.edits = [...(disp.edits || []), { id: this.generateId('de'), dispatchId, productId: item.productId, productName: item.productName, oldQty: 0, newQty: item.quantity, changedBy: this.currentUser.fullName, reason: `Added: ${reason}`, createdAt: new Date().toISOString() }];
+    Object.assign(disp, repriceDispatch(disp));
     this.persistState();
+  }
+
+  /** What a store pays for one unit: the product's MRP less the store's (or its chain's) margin for that brand. */
+  public storeUnitPrice(storeId: string | undefined, productId: string): number {
+    const product = this.products.find((p) => p.id === productId);
+    if (!product?.mrp || !storeId) return 0;
+    const branch = this.branches.find((b) => b.id === storeId);
+    const chain = branch ? this.distributors.find((d) => d.id === branch.distributorId) : undefined;
+    const margins = (branch?.defaultMargins || chain?.defaultMargins || this.retailers.find((r) => r.id === storeId)?.defaultMargins || this.distributors.find((d) => d.id === storeId)?.defaultMargins) as Record<string, { pct: number; type: string; perUnitPrices?: Record<string, number> }> | undefined;
+    const margin = margins?.[product.brandCode];
+    if (!margin) return 0;
+    const fixed = margin.perUnitPrices?.[product.id];
+    if (fixed) return fixed;
+    return margin.type === 'MARKUP' ? Math.round((product.mrp / (1 + margin.pct / 100)) * 100) / 100 : Math.round(product.mrp * (1 - margin.pct / 100) * 100) / 100;
+  }
+
+  /**
+   * The office corrects what the store is charged: a product's rate, or the order's payment terms.
+   * Every change is kept with its reason; the store order follows on the server.
+   */
+  public editDispatchPricing(dispatchId: string, changes: { rates?: Record<string, number>; paymentTerms?: string }, reason: string): Dispatch {
+    const disp = this.dispatches.find((d) => d.id === dispatchId);
+    if (!disp) throw new Error('This dispatch order was not found. Refresh and try again.');
+    if (!reason.trim()) throw new Error('Say why the rate or terms are changing. It goes in the history.');
+    const at = new Date().toISOString();
+    const log: DispatchPriceEdit[] = [];
+    for (const [productId, rate] of Object.entries(changes.rates || {})) {
+      const item = disp.items.find((i) => i.productId === productId);
+      if (!item || !(rate >= 0) || (item.unitPrice || 0) === rate) continue;
+      log.push({ id: this.generateId('dpe'), field: 'RATE', productId, productName: item.productName, from: String(item.unitPrice || 0), to: String(rate), changedBy: this.currentUser.fullName, reason: reason.trim(), createdAt: at });
+      item.unitPrice = rate;
+    }
+    const terms = changes.paymentTerms?.trim();
+    if (terms !== undefined && terms !== (disp.paymentTerms || '')) {
+      log.push({ id: this.generateId('dpe'), field: 'TERMS', from: disp.paymentTerms || 'None', to: terms || 'None', changedBy: this.currentUser.fullName, reason: reason.trim(), createdAt: at });
+      disp.paymentTerms = terms || undefined;
+      if (disp.dispatchDateAd) {
+        const due = paymentDueDate(disp.dispatchDateAd, disp.paymentTerms);
+        disp.paymentDueDateAd = due || undefined;
+        disp.paymentDueDateBs = due ? adToBs(`${due}T12:00:00`).formatted : undefined;
+      }
+    }
+    if (!log.length) return disp;
+    disp.priceEdits = [...(disp.priceEdits || []), ...log];
+    Object.assign(disp, repriceDispatch(disp));
+    this.persistState();
+    return disp;
+  }
+
+  /** Give a delivery to a rider, or take it back (riderId empty). Their day plan shows it. */
+  public assignDispatchRider(dispatchId: string, riderId: string): Dispatch {
+    const disp = this.dispatches.find((d) => d.id === dispatchId);
+    if (!disp) throw new Error('This dispatch order was not found. Refresh and try again.');
+    const rider = riderId ? this.users.find((u) => u.id === riderId && u.active !== false) : undefined;
+    if (riderId && !rider) throw new Error('Choose an active staff member to deliver this.');
+    if ((disp.riderId || '') === (riderId || '')) return disp;
+    disp.riderId = rider?.id;
+    disp.riderName = rider?.fullName;
+    disp.statusHistory = [...(disp.statusHistory || []), { status: dispatchStatus(disp), at: new Date().toISOString(), byName: this.currentUser.fullName, note: rider ? `Delivery given to ${rider.fullName}` : 'Delivery rider removed' }];
+    this.persistState();
+    return disp;
+  }
+
+  /** The rider marks their delivery done from their day plan. A packed order is dispatched first. */
+  public completeDelivery(dispatchId: string, note?: string): Dispatch {
+    const disp = this.dispatches.find((d) => d.id === dispatchId);
+    if (!disp) throw new Error('This delivery was not found. Refresh and try again.');
+    if (dispatchStatus(disp) === 'ORDER_RECEIVED' || dispatchStatus(disp) === 'PACKED') this.setDispatchStatus(dispatchId, 'DISPATCHED', { note: 'Picked up for delivery' });
+    return this.setDispatchStatus(dispatchId, 'DELIVERED', { note: note || `Delivered by ${this.currentUser.fullName}` });
   }
 
   // Stock counts
@@ -4083,10 +4181,9 @@ export class DatabaseService {
       return this.scorecards;
     }
 
-    const officers = this.users.filter(
-      (u) => u.active !== false && (u.role === 'SALES_OFFICER' || (u.permissions && (u.permissions as any).beat_plans))
-    );
-    const targetOfficers = officers;
+    // Field officers by what they can do (role-based accounts are saved as "Staff"), limited to the team the viewer may see.
+    const visible = this.visibleOwners(this.currentUser, 'staff_scorecards');
+    const targetOfficers = this.users.filter((u) => isFieldOfficer(u) && (!visible || visible.has(u.id)));
 
     return targetOfficers.map((u) => {
       const officerVisits = this.visits.filter((v) => v.officerId === u.id);
@@ -4390,7 +4487,9 @@ export class DatabaseService {
     this.persistState();
 
     // Notify Admins
-    const admins = this.users.filter((u) => u.is_super_admin || u.isSuperAdmin || u.role === 'ADMIN' || u.role === 'SUPER_ADMIN' || u.permissions?.staff_scorecards?.access === 'FULL');
+    // The officer's managers, and admins.
+    const managers = new Set(managerIdsOf(officer));
+    const admins = this.users.filter((u) => u.isSuperAdmin || u.is_super_admin || managers.has(u.id));
     admins.forEach((admin) => {
       this.addNotification({
         userId: admin.id,
@@ -4797,7 +4896,7 @@ export class DatabaseService {
   // Morning Brief Data (Fix 31)
   public getMorningBriefData(user?: User) {
     const activeUser = user || this.currentUser;
-    const isOfficer = activeUser.permissions?.beat_plans?.scope === 'OWN' || (!activeUser.is_super_admin && !activeUser.isSuperAdmin && activeUser.role === 'SALES_OFFICER');
+    const isOfficer = getScope(activeUser, 'beat_plans') === 'OWN' && hasAccess(activeUser, 'beat_plans');
     const isBrandMgr = Boolean(!activeUser.is_super_admin && !activeUser.isSuperAdmin && activeUser.assignedBrands?.length && !activeUser.assignedBrands.includes('ALL'));
 
     // Filtered collections
@@ -4937,17 +5036,15 @@ export class DatabaseService {
 
   public getFilteredBeatItems(user?: User): BeatItem[] {
     const activeUser = user || this.currentUser;
-    if (!activeUser.is_super_admin && !activeUser.isSuperAdmin && (activeUser.permissions?.beat_plans?.scope === 'OWN' || activeUser.role === 'SALES_OFFICER')) {
-      return this.beatItems.filter((b) => b.officerId === activeUser.id);
-    }
+    const visible = this.visibleOwners(activeUser, 'beat_plans');
+    if (visible) return this.beatItems.filter((b) => visible.has(b.officerId));
     return this.beatItems;
   }
 
   public getFilteredCheques(user?: User): Cheque[] {
     const activeUser = user || this.currentUser;
-    if (!activeUser.is_super_admin && !activeUser.isSuperAdmin && (activeUser.permissions?.cheque_tracker?.scope === 'OWN' || activeUser.role === 'SALES_OFFICER')) {
-      return this.cheques.filter((c) => c.officerId === activeUser.id);
-    }
+    const visible = this.visibleOwners(activeUser, 'cheque_tracker');
+    if (visible) return this.cheques.filter((c) => visible.has(c.officerId));
     return this.cheques;
   }
 
@@ -4957,9 +5054,8 @@ export class DatabaseService {
     const retailers: StoreEntity[] = this.retailers.map((r) => ({ entityType: 'RETAILER', ...r }));
     let combined = [...branches, ...retailers];
 
-    if (!activeUser.is_super_admin && !activeUser.isSuperAdmin && (activeUser.permissions?.stores?.scope === 'OWN' || activeUser.role === 'SALES_OFFICER')) {
-      combined = combined.filter((s) => s.assignedOfficerId === activeUser.id);
-    }
+    const visible = this.visibleOwners(activeUser, 'stores');
+    if (visible) combined = combined.filter((s) => !!s.assignedOfficerId && visible.has(s.assignedOfficerId));
     return combined;
   }
 
@@ -4990,33 +5086,29 @@ export class DatabaseService {
 
   public getFilteredShelfPhotos(user?: User): ShelfPhoto[] {
     const activeUser = user || this.currentUser;
-    if (!activeUser.is_super_admin && !activeUser.isSuperAdmin && (activeUser.permissions?.shelf_photos?.scope === 'OWN' || activeUser.role === 'SALES_OFFICER')) {
-      return this.shelfPhotos.filter((p) => p.officerId === activeUser.id);
-    }
+    const visible = this.visibleOwners(activeUser, 'shelf_photos');
+    if (visible) return this.shelfPhotos.filter((p) => visible.has(p.officerId));
     return this.shelfPhotos;
   }
 
   public getFilteredCallLogs(user?: User): CallLog[] {
     const activeUser = user || this.currentUser;
-    if (!activeUser.is_super_admin && !activeUser.isSuperAdmin && (activeUser.permissions?.call_tracker?.scope === 'OWN' || activeUser.role === 'SALES_OFFICER')) {
-      return this.callLogs.filter((c) => c.officerId === activeUser.id);
-    }
+    const visible = this.visibleOwners(activeUser, 'call_tracker');
+    if (visible) return this.callLogs.filter((c) => visible.has(c.officerId));
     return this.callLogs;
   }
 
   public getFilteredDocuments(user?: User): HandoverDocument[] {
     const activeUser = user || this.currentUser;
-    if (!activeUser.is_super_admin && !activeUser.isSuperAdmin && (activeUser.permissions?.document_handover?.scope === 'OWN' || activeUser.role === 'SALES_OFFICER')) {
-      return this.documents.filter((d) => d.officerId === activeUser.id);
-    }
+    const visible = this.visibleOwners(activeUser, 'document_handover');
+    if (visible) return this.documents.filter((d) => visible.has(d.officerId));
     return this.documents;
   }
 
   public getFilteredScorecards(user?: User): OfficerScorecard[] {
     const activeUser = user || this.currentUser;
-    if (!activeUser.is_super_admin && !activeUser.isSuperAdmin && (activeUser.permissions?.staff_scorecards?.scope === 'OWN' || activeUser.role === 'SALES_OFFICER')) {
-      return this.scorecards.filter((s) => s.officerId === activeUser.id);
-    }
+    const visible = this.visibleOwners(activeUser, 'staff_scorecards');
+    if (visible) return this.scorecards.filter((s) => visible.has(s.officerId));
     return this.scorecards;
   }
 

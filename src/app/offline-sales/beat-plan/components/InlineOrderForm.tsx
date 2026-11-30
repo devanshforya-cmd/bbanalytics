@@ -17,6 +17,7 @@ import {
   ArrowLeft,
 } from 'lucide-react';
 import { BeatItem, SecondaryOrderItem, StoreMarginType } from '@/lib/types';
+import { canSetMargins, canSetTerms } from '@/lib/order-controls';
 import { db } from '@/lib/db/db-service';
 import { useSubmitGuard } from '@/hooks/useSubmitGuard';
 import SearchSelect from '@/components/common/SearchSelect';
@@ -77,6 +78,12 @@ export default function InlineOrderForm({
   const [brandMargins, setBrandMargins] = useState<
     Record<string, { pct: number; type: StoreMarginType }>
   >({});
+
+  // Settings → Field sales decides who may change margins and terms while booking.
+  const controls = db.getOrderControls();
+  const meId = db.getCurrentUser().id;
+  const marginsLocked = !canSetMargins(controls, meId);
+  const termsLocked = !canSetTerms(controls, meId);
 
   const [paymentTerms, setPaymentTerms] = useState<string>('COD');
   const [termsKey, setTermsKey] = useState(0);
@@ -414,7 +421,7 @@ export default function InlineOrderForm({
                   </h4>
                 </div>
                 <p className="text-[11px] text-slate-600">
-                  Store margins auto-calculate the retailer billing price per piece and total order payout.
+                  {marginsLocked ? 'These are the store’s margins. Only the office can change them; tell them if the store asks for a different rate.' : 'Store margins auto-calculate the retailer billing price per piece and total order payout.'}
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -435,6 +442,9 @@ export default function InlineOrderForm({
                           </span>
                         </div>
 
+                        {marginsLocked ? (
+                          <p className="text-[11px] text-slate-600">{margin.type === 'MARKUP' ? 'Markup' : 'Markdown'} on MRP, set by the office.</p>
+                        ) : (
                         <div className="flex items-center gap-2">
                           <div className="flex-1">
                             <label className="text-[11px] text-slate-500 font-semibold">
@@ -496,6 +506,7 @@ export default function InlineOrderForm({
                             </div>
                           </div>
                         </div>
+                        )}
                       </div>
                     );
                   })}
@@ -505,8 +516,14 @@ export default function InlineOrderForm({
               {/* 3. Payment Terms & Photo Upload */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
+                  {termsLocked ? (
+                    <div><p className="mb-1.5 font-bold text-slate-800">Payment terms</p>
+                      <p className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs font-semibold text-slate-800">{paymentTerms || 'None on file'}</p>
+                      <p className="mt-1 text-[11px] text-slate-500">The store&apos;s terms. Only the office can change them.</p></div>
+                  ) : (<>
                   <PaymentTermsField key={termsKey} idPrefix="order-terms" terms={paymentTerms} onTermsChange={setPaymentTerms} />
                   <p className="mt-1 text-[11px] text-slate-500">Starts at the store&apos;s terms. Change it for this order only.</p>
+                  </>)}
                 </div>
 
                 <div>

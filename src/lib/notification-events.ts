@@ -8,7 +8,7 @@ import type { FeatureKey } from './permissions';
 export type NotificationEventKey =
   | 'store_order_new' | 'dispatch_step' | 'online_order_new' | 'return_new' | 'complaint_new'
   | 'cheque_new' | 'cheque_problem' | 'document_new' | 'task_assigned' | 'visit_assigned'
-  | 'marketing_send_assigned' | 'content_overdue' | 'daily_alerts' | 'order_overwrite';
+  | 'marketing_send_assigned' | 'content_overdue' | 'daily_alerts' | 'order_overwrite' | 'payment_reminder';
 
 export type Audience =
   /** Everyone who can open the related page, plus Super Admins. */
@@ -45,6 +45,7 @@ export const NOTIFICATION_EVENTS: NotificationEvent[] = [
   { key: 'visit_assigned', label: 'Store visit planned', when: 'Someone else puts a store visit on your beat', group: 'Work', audience: 'PERSON', defaultWho: 'The officer whose beat it is', feature: 'beat_plans', enabledByDefault: true },
   { key: 'marketing_send_assigned', label: 'Marketing send assigned', when: 'You are made responsible for an influencer send', group: 'Work', audience: 'PERSON', defaultWho: 'The responsible person', feature: 'marketing', enabledByDefault: true },
   { key: 'content_overdue', label: 'Influencer content overdue', when: 'Every morning, for sends past their expected content date', group: 'Daily', audience: 'PERSON', defaultWho: 'The responsible person (Super Admins if none)', feature: 'marketing', enabledByDefault: true },
+  { key: 'payment_reminder', label: 'Collect payment after delivery', when: 'Every morning, for delivered store orders still unpaid the set number of days after delivery (Settings → Field sales)', group: 'Daily', audience: 'PERSON', defaultWho: 'The people chosen in Field sales settings (Super Admins if none)', enabledByDefault: true },
   { key: 'daily_alerts', label: 'Daily operations alerts', when: 'Every morning at about 8:00: bounced cheques, urgent complaints, stores not visited and other thresholds', group: 'Daily', audience: 'SUPER_ADMINS', defaultWho: 'Super Admins', enabledByDefault: true },
   { key: 'order_overwrite', label: 'Your order edit was overwritten', when: 'Someone saves an online order after you edited it', group: 'Work', audience: 'PERSON', defaultWho: 'The person whose edit was replaced', feature: 'order_desk', enabledByDefault: true },
 ];

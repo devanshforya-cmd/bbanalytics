@@ -53,6 +53,49 @@ export function destinationName(dispatch: Pick<Dispatch, 'storeName' | 'branchNa
 export const dispatchUnits = (dispatch: Pick<Dispatch, 'items'>) => dispatch.items.reduce((sum, item) => sum + (item.quantity || 0), 0);
 export const dispatchValue = (dispatch: Pick<Dispatch, 'items'>) => dispatch.items.reduce((sum, item) => sum + (item.quantity || 0) * (item.unitPrice || 0), 0);
 
+/**
+ * Bring a dispatch order's money in line with its lines after quantities or rates change:
+ * the total, and what the store still owes when nothing has been collected yet.
+ */
+export function repriceDispatch<T extends Pick<Dispatch, 'items' | 'totalAmount' | 'amountDue' | 'paymentStatus'>>(dispatch: T): T {
+  const value = Math.round(dispatchValue(dispatch) * 100) / 100;
+  if (!value) return dispatch;
+  const untouched = !dispatch.paymentStatus || dispatch.paymentStatus === 'PENDING' || dispatch.paymentStatus === 'OVERDUE';
+  return { ...dispatch, totalAmount: value, ...(dispatch.amountDue !== undefined && untouched ? { amountDue: value } : {}) };
+}
+
+/**
+ * The store order after its dispatch order was corrected: each line's units, rate and amount
+ * follow what is being sent, removed lines go, added lines appear, and the totals and terms follow.
+ */
+export function orderFromDispatch(order: SecondaryOrder, dispatch: Pick<Dispatch, 'items' | 'paymentTerms'>): SecondaryOrder {
+  const items = dispatch.items.map((line) => {
+    const before = order.items.find((item) => item.productId === line.productId);
+    const free = Math.min(before?.freeUnits || 0, line.quantity || 0);
+    const paid = Math.max(0, (line.quantity || 0) - free);
+    const amount = Math.round((line.quantity || 0) * (line.unitPrice || 0) * 100) / 100;
+    const unitPrice = paid ? Math.round((amount / paid) * 100) / 100 : before?.unitPrice || line.unitPrice || 0;
+    const perCase = before?.unitsPerCase || line.unitsPerCarton || 0;
+    return {
+      ...(before || { productId: line.productId, productName: line.productName, brandCode: line.brandCode, subBrandId: line.subBrandId }),
+      cases: perCase ? Math.floor(paid / perCase) : 0, unitsPerCase: perCase, totalUnits: paid, unitPrice, totalAmount: amount,
+      ...(free ? { freeUnits: free } : {}),
+    } as SecondaryOrder['items'][number];
+  });
+  return {
+    ...order, items,
+    totalUnits: items.reduce((sum, item) => sum + item.totalUnits + (item.freeUnits || 0), 0),
+    totalAmount: Math.round(items.reduce((sum, item) => sum + item.totalAmount, 0) * 100) / 100,
+    ...(dispatch.paymentTerms !== undefined ? { paymentTerms: dispatch.paymentTerms } : {}),
+  };
+}
+
+/** True when the lines or terms differ, so the store order should be brought in line. */
+export function linesChanged(a: Pick<Dispatch, 'items' | 'paymentTerms'>, b: Pick<Dispatch, 'items' | 'paymentTerms'>): boolean {
+  const key = (d: Pick<Dispatch, 'items' | 'paymentTerms'>) => JSON.stringify([d.paymentTerms || '', (d.items || []).map((i) => [i.productId, i.quantity, i.unitPrice || 0]).sort()]);
+  return key(a) !== key(b);
+}
+
 /** Payment due date: dispatch day plus the days in the payment terms ("15 days credit" → +15). Cash terms have none. */
 export function paymentDueDate(dispatchedOn: string, terms?: string): string {
   if (!dispatchedOn || !terms || /cash|cod/i.test(terms)) return '';

@@ -20,7 +20,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     const properties = metadata.data.appProperties;
     let teamIds: string[] = [];
     if (properties && isDriveFeature(properties.feature) && DRIVE_FEATURE_ACCESS[properties.feature].some((key) => getScope(auth.user, key) === 'TEAM')) {
-      const { data, error } = await supabaseAdmin.from('users').select('id,reports_to_id');
+      const { data, error } = await supabaseAdmin.from('users').select('id,reports_to_id,reports_to_ids');
       if (error) throw new Error('Team authorization is unavailable.');
       teamIds = await getTeamMemberIds(auth.user.id, data || []);
     }

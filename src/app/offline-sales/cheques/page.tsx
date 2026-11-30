@@ -7,6 +7,7 @@ import { targetLabel, type StoreTarget } from '@/lib/store-target';
 import NumberInput from '@/components/common/NumberInput';
 import StoredPhoto from '@/components/common/StoredPhoto';
 import PagedList from '@/components/common/PagedList';
+import { COLLECTED_RANGES, collectedIn, urgentCheques, type CollectedRange } from '@/lib/cheque-dates';
 import Portal from '@/components/common/Portal';
 import Money, { nprText } from '@/components/common/Money';
 import DownloadButton from '@/components/common/DownloadButton';
@@ -99,6 +100,8 @@ function ChequesContent() {
   const [newAmount, setNewAmount] = useState('');
   const [newBank, setNewBank] = useState('');
   const [newCashDate, setNewCashDate] = useState(getTodayAd());
+  const [newReceivedDate, setNewReceivedDate] = useState(getTodayAd());
+  const [collectedRange, setCollectedRange] = useState<CollectedRange>('THIS_MONTH');
   const [newChequePhoto, setNewChequePhoto] = useState('');
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
@@ -179,8 +182,8 @@ function ChequesContent() {
         chequeNumber: newChequeNumber.trim(),
         amount: parseFloat(newAmount),
         bankName: newBank,
-        receivedDateAd: getTodayAd(),
-        receivedDateBs: getTodayBs(),
+        receivedDateAd: newReceivedDate || getTodayAd(),
+        receivedDateBs: newReceivedDate ? formatBsDateOnly(newReceivedDate) : getTodayBs(),
         cashDateAd: newCashDate,
         cashDateBs: newCashDate ? formatBsDateOnly(newCashDate) : getTodayBs(),
         photoUrl: newChequePhoto || '',
@@ -192,6 +195,7 @@ function ChequesContent() {
       setNewChequeNumber('');
       setNewAmount('');
       setNewChequePhoto('');
+      setNewReceivedDate(getTodayAd());
       setFormErrors({});
       refreshCheques();
       toast.success('Cheque logged');
@@ -200,6 +204,10 @@ function ChequesContent() {
 
   const isSalesOfficer = getScope(currentUser, 'cheque_tracker') === 'OWN';
 
+  const today = getTodayAd();
+  const mine = (c: Cheque) => !isSalesOfficer || c.officerId === currentUser.id || c.officerName === currentUser.fullName;
+  // Needs action now, whatever the date filter: past, at or within two days of its bank date.
+  const urgent = urgentCheques(cheques.filter(mine), today);
   const filteredCheques = cheques.filter((c) => {
     if (isSalesOfficer && c.officerId !== currentUser.id && c.officerName !== currentUser.fullName) {
       return false;
@@ -209,8 +217,10 @@ function ChequesContent() {
       c.chequeNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
       c.bankName.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesStatus = statusFilter === 'ALL' || c.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
+    // A search or a link to one cheque looks across all dates.
+    const matchesDate = !!searchTerm.trim() || collectedIn(c, collectedRange, today);
+    return matchesSearch && matchesStatus && matchesDate;
+  }).sort((a, b) => (b.receivedDateAd || b.createdAt || '').localeCompare(a.receivedDateAd || a.createdAt || ''));
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
@@ -365,6 +375,31 @@ function ChequesContent() {
         </div>
       )}
 
+      {urgent.length > 0 && (
+        <section aria-labelledby="urgent-title" className="space-y-2">
+          <div className="flex items-baseline justify-between">
+            <h2 id="urgent-title" className="text-sm font-bold text-slate-900">Needs action today <span className="font-medium text-slate-500">({urgent.length})</span></h2>
+            <p className="text-[11px] text-slate-500">Cheques past, at or within two days of their bank date</p>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {urgent.slice(0, 8).map(({ cheque, urgency, date }) => (
+              <button key={cheque.id} type="button" onClick={() => setSelectedCheque(cheque)}
+                className={`rounded-xl border p-3 text-left text-xs shadow-sm transition hover:shadow-md ${urgency === 'OVERDUE' ? 'border-rose-300 bg-rose-50' : urgency === 'TODAY' ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white'}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${urgency === 'OVERDUE' ? 'bg-rose-600 text-white' : urgency === 'TODAY' ? 'bg-amber-500 text-white' : 'bg-slate-200 text-slate-700'}`}>
+                    {urgency === 'OVERDUE' ? `Overdue since ${formatBsDateOnly(date)}` : urgency === 'TODAY' ? 'Bank today' : `Bank on ${formatBsDateOnly(date)}`}
+                  </span>
+                  <strong className="text-slate-900"><Money>{cheque.amount.toLocaleString()}</Money></strong>
+                </div>
+                <p className="mt-1.5 truncate font-bold text-slate-900">{cheque.storeName}</p>
+                <p className="truncate text-[11px] text-slate-600">#{cheque.chequeNumber} · {cheque.bankName} · {cheque.status === 'COLLECTED_IN_FIELD' ? `with ${cheque.officerName}` : cheque.status === 'DELAYED' ? 'delayed' : 'at the office'}</p>
+              </button>
+            ))}
+          </div>
+          {urgent.length > 8 && <button type="button" onClick={() => { setCollectedRange('ALL'); setStatusFilter('ALL'); }} className="text-[11px] font-semibold text-blue-700 hover:underline">{urgent.length - 8} more: show all cheques</button>}
+        </section>
+      )}
+
       {/* Filters & Search */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
         <div className="relative w-full sm:w-80">
@@ -379,7 +414,11 @@ function ChequesContent() {
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto overflow-x-auto">
-          <span className="text-xs text-slate-500 whitespace-nowrap">Filter status:</span>
+          <label htmlFor="cheques-collected-range" className="text-xs text-slate-500 whitespace-nowrap">Collected:</label>
+          <select id="cheques-collected-range" value={collectedRange} onChange={(e) => setCollectedRange(e.target.value as CollectedRange)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs bg-white outline-none">
+            {COLLECTED_RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+          </select>
+          <span className="text-xs text-slate-500 whitespace-nowrap">Status:</span>
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
@@ -479,6 +518,10 @@ function ChequesContent() {
                   <strong className="font-bold text-slate-900 text-sm">
                     <Money>{chq.amount.toLocaleString()}</Money>
                   </strong>
+                </div>
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-slate-500">Collected on:</span>
+                  <span className="font-medium text-slate-700">{chq.receivedDateBs || chq.receivedDateAd || '—'}</span>
                 </div>
                 <div className="flex justify-between text-[11px]">
                   <span className="text-slate-500">Agreed cash date:</span>
@@ -792,6 +835,13 @@ function ChequesContent() {
             <div className="grid grid-cols-2 gap-3">
               <div className="col-span-2">
                 <BankSelect id="cheques-bank-name" label="Bank name *" value={newBank} onChange={setNewBank} />
+              </div>
+              <div>
+                <label htmlFor="cheques-received-date" className="block font-bold text-slate-700 mb-1">Collected on *</label>
+                <input id="cheques-received-date" type="date" value={newReceivedDate} max={getTodayAd()}
+                  onChange={(e) => setNewReceivedDate(e.target.value || getTodayAd())}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 outline-none transition focus:border-blue-500" />
+                <p className="mt-1 text-[11px] text-slate-500">Today unless it was collected earlier.</p>
               </div>
               <div>
                 <label htmlFor="cheques-cash-date" className="block font-bold text-slate-700 mb-1">Cash date *</label>

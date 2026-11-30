@@ -1,3 +1,4 @@
+import { makesLoop } from '@/lib/team';
 import { isSameOriginRequest } from '@/lib/request-origin';
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
@@ -57,15 +58,9 @@ async function save(request: Request, creating: boolean) {
     if (!creating && !users.some((user) => user.id === id)) return failure('Staff account not found.', 404);
     if (patch.email && users.some((user) => user.id !== id && user.email.toLowerCase() === patch.email)) return failure('This email is already assigned to another account.', 409);
     if (patch.phone && users.some((user) => user.id !== id && user.phone === patch.phone)) return failure('This mobile number is already assigned to another account.', 409);
-    if (patch.reports_to_id && (patch.reports_to_id === id || !users.some((user) => user.id === patch.reports_to_id && user.active !== false))) return failure('Choose an active reporting manager.');
-    if (patch.reports_to_id) {
-      const seen = new Set([id]);
-      let manager: string | undefined = patch.reports_to_id;
-      while (manager) {
-        if (seen.has(manager)) return failure('The reporting hierarchy cannot contain a cycle.');
-        seen.add(manager); manager = users.find((user) => user.id === manager)?.reportsToId;
-      }
-    }
+    const managers: string[] = patch.reports_to_ids || (patch.reports_to_id ? [patch.reports_to_id] : []);
+    if (managers.some((managerId) => managerId === id || !users.some((user) => user.id === managerId && user.active !== false))) return failure('Choose active managers (not the person themselves).');
+    if (managers.length && makesLoop(id, managers, users)) return failure('That would make someone their own manager further up the line. Choose different managers.');
     if (body.password) patch.password_hash = await hashPassword(body.password);
     const result = creating
       ? await supabaseAdmin.from('users').insert({ ...patch, id }).select('*').single()

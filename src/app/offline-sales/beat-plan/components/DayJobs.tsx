@@ -1,5 +1,6 @@
 'use client';
 
+import { deliveryRiders, isFieldOfficer } from '@/lib/staff-roles';
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { Banknote, FileText, Truck, CheckSquare, Wallet } from 'lucide-react';
@@ -19,7 +20,7 @@ const ICON: Record<DayJob['kind'], React.ComponentType<{ className?: string }>> 
 };
 
 /** The day's jobs that are not at one of the route's stops, in priority order. */
-export function DayJobsList({ jobs, onToggleTask, laterCount }: { jobs: DayJob[]; onToggleTask: (taskId: string) => void; laterCount: number }) {
+export function DayJobsList({ jobs, onToggleTask, laterCount, onDeliver }: { jobs: DayJob[]; onToggleTask: (taskId: string) => void; laterCount: number; onDeliver?: (job: DayJob) => void }) {
   return (
     <div className="space-y-2">
       {jobs.length === 0 ? (
@@ -45,6 +46,12 @@ export function DayJobsList({ jobs, onToggleTask, laterCount }: { jobs: DayJob[]
             {body}
           </label>
         );
+        if (job.dispatchId) return (
+          <div key={job.id} className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white p-3">
+            {body}
+            {onDeliver && <button type="button" onClick={() => onDeliver(job)} className="shrink-0 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700">Mark delivered</button>}
+          </div>
+        );
         return <Link key={job.id} href={job.href || '#'} className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white p-3 hover:border-slate-300">{body}</Link>;
       })}
       {laterCount > 0 && <Link href="/opscore/tasks" className="block text-right text-[11px] font-semibold text-blue-700 hover:underline">{laterCount} more task{laterCount === 1 ? '' : 's'} due later</Link>}
@@ -57,7 +64,8 @@ const TO_TASK_PRIORITY: Record<StopPriority, Priority> = { HIGH: 'HIGH', MEDIUM:
 /** A manager gives a rider a job for a day: cash clearing, a document deposit, an order to dispatch, and so on. */
 export function AssignJobPanel({ onClose, onSaved, defaultOfficerId }: { onClose: () => void; onSaved: (task: Task) => void; defaultOfficerId?: string }) {
   const me = db.getCurrentUser();
-  const staff = db.getUsers().filter((user) => user.active !== false && (hasAccess(user, 'beat_plans') || user.role === 'SALES_OFFICER')).sort((a, b) => a.fullName.localeCompare(b.fullName));
+  const visibleOfficers = db.visibleOwners(db.getCurrentUser(), 'beat_plans');
+  const staff = db.getUsers().filter((user) => isFieldOfficer(user) && (!visibleOfficers || visibleOfficers.has(user.id))).sort((a, b) => a.fullName.localeCompare(b.fullName));
   const [officerId, setOfficerId] = useState(defaultOfficerId && staff.some((user) => user.id === defaultOfficerId) ? defaultOfficerId : (staff.find((user) => user.role === 'SALES_OFFICER') || staff[0])?.id || '');
   const [kind, setKind] = useState<NonNullable<Task['kind']>>('CASH_CLEARING');
   const [title, setTitle] = useState('');
@@ -116,5 +124,45 @@ export function AssignJobPanel({ onClose, onSaved, defaultOfficerId }: { onClose
         </label>
       </div>
     </SlideOverPanel>
+  );
+}
+
+/**
+ * Packed and dispatched orders from our warehouse that nobody is delivering yet. A planner gives
+ * each to a rider; it then shows on that rider's day plan, wherever their route goes.
+ */
+export function DeliveriesToAssign({ onChange }: { onChange?: () => void }) {
+  const [, setVersion] = useState(0);
+  const riders = deliveryRiders(db.getUsers());
+  const options = riders.map((user) => ({ value: user.id, label: user.fullName, hint: user.territory || user.jobTitle || undefined }));
+  const waiting = db.getDispatches().filter((d) => (d.status === 'PACKED' || d.status === 'DISPATCHED') && d.fulfilledBy !== 'DISTRIBUTOR');
+  if (!waiting.length) return null;
+  const unassigned = waiting.filter((d) => !d.riderId).length;
+  const give = (dispatchId: string, riderId: string) => {
+    try {
+      db.assignDispatchRider(dispatchId, riderId);
+      toast.success(riderId ? `Given to ${riders.find((u) => u.id === riderId)?.fullName || 'the rider'}.` : 'Rider removed.');
+      setVersion((v) => v + 1); onChange?.();
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'Not saved.'); }
+  };
+  return (
+    <div className="rounded-2xl border border-black/[0.08] bg-white p-4 sm:p-5 space-y-3">
+      <div>
+        <h2 className="flex items-center gap-2 text-[15px] font-medium text-slate-900"><Truck className="h-4 w-4 text-slate-500" /> Deliveries{unassigned > 0 && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">{unassigned} without a rider</span>}</h2>
+        <p className="mt-0.5 text-[13px] text-slate-500">Packed and dispatched orders from the warehouse. Give each to a rider and it joins their beat plan.</p>
+      </div>
+      <ul className="divide-y divide-slate-100 text-xs">
+        {waiting.slice(0, 30).map((d) => (
+          <li key={d.id} className="grid grid-cols-1 gap-2 py-2 sm:grid-cols-[minmax(0,1fr)_240px] sm:items-center">
+            <div className="min-w-0">
+              <p className="font-semibold text-slate-800"><span className="font-mono">{d.dispatchNumber || d.orderNumber || 'Order'}</span> · {d.storeName || d.branchName || d.distributorName}</p>
+              <p className="text-[11px] text-slate-500">{d.status === 'PACKED' ? 'Packed, ready to go' : `Dispatched ${d.dispatchDateAd || ''}`} · {d.items.length} product{d.items.length === 1 ? '' : 's'}</p>
+            </div>
+            <SearchSelect id={`deliver-${d.id}`} options={options} value={d.riderId || ''} onChange={(value) => give(d.id, value)} allowClear clearLabel="No rider" placeholder="Give to a rider" />
+          </li>
+        ))}
+      </ul>
+      {waiting.length > 30 && <Link href="/offline-sales/dispatch" className="block text-right text-[11px] font-semibold text-blue-700 hover:underline">{waiting.length - 30} more on Orders &amp; dispatch</Link>}
+    </div>
   );
 }

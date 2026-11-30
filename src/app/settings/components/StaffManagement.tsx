@@ -1,5 +1,7 @@
 'use client';
 
+import { managerIdsOf } from '@/lib/team';
+import { roleLabel } from '@/lib/staff-roles';
 import PagedList from '@/components/common/PagedList';
 import Portal from '@/components/common/Portal';
 import React, { useState } from 'react';
@@ -51,7 +53,9 @@ export default function StaffManagement() {
   const [staffEmail, setStaffEmail] = useState('');
   const [staffPhone, setStaffPhone] = useState('');
   const [staffPassword, setStaffPassword] = useState('');
-  const [reportsToId, setReportsToId] = useState<string>('');
+  const [reportsToIds, setReportsToIds] = useState<string[]>([]);
+  const [jobTitle, setJobTitle] = useState('');
+  const [managerSearch, setManagerSearch] = useState('');
   const [assignedTerritory, setAssignedTerritory] = useState('Kathmandu Valley');
   const [view, setView] = useState<'PEOPLE' | 'ROLES'>('PEOPLE');
   const [roles, setRoles] = useState<StaffRole[]>([]);
@@ -103,7 +107,7 @@ export default function StaffManagement() {
     setStaffPhone('');
     setStaffPassword('');
     setShowPassword(false);
-    setReportsToId(db.getCurrentUser().id);
+    setReportsToIds([db.getCurrentUser().id]); setJobTitle(''); setManagerSearch('');
     setAssignedTerritory('');
     setMakeSuperAdmin(false);
     setBrandCodes(['ALL']);
@@ -121,7 +125,7 @@ export default function StaffManagement() {
     setStaffPhone(u.phone);
     setStaffPassword('');
     setShowPassword(false);
-    setReportsToId(u.reportsToId || '');
+    setReportsToIds(managerIdsOf(u)); setJobTitle(u.jobTitle || ''); setManagerSearch('');
     setAssignedTerritory(u.territory || 'Kathmandu Valley');
     const current = accessOf(u);
     setRoleId(current.roleId);
@@ -173,7 +177,7 @@ export default function StaffManagement() {
     try {
       if (editingUser) {
         const saved = await apiUpdateUser(editingUser.id, {
-          fullName: cleanName, email: cleanEmail, phone: cleanPhone, reportsToId: reportsToId || '', territory: cleanTerritory,
+          fullName: cleanName, email: cleanEmail, phone: cleanPhone, reportsToIds, jobTitle: jobTitle.trim() || null, territory: cleanTerritory,
           ...(staffPassword.trim() ? { password: staffPassword.trim() } : {}), ...access,
         } as Partial<User>);
         db.updateUser(editingUser.id, saved);
@@ -181,7 +185,7 @@ export default function StaffManagement() {
       } else {
         const saved = await apiCreateUser({
           id: `user_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, fullName: cleanName, email: cleanEmail, phone: cleanPhone,
-          password: staffPassword.trim(), territory: cleanTerritory, reportsToId: reportsToId || '', active: true, ...access,
+          password: staffPassword.trim(), territory: cleanTerritory, reportsToIds, jobTitle: jobTitle.trim() || null, active: true, ...access,
         } as unknown as User);
         db.addNewUser(saved);
         toast.success(`Created ${cleanName}'s account.`, 'They can sign in now.');
@@ -244,7 +248,7 @@ export default function StaffManagement() {
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs divide-y divide-slate-100">
         {<PagedList items={users} label="staff" pageSize={25} render={(pageRows) => pageRows.map((u) => {
           const isActive = u.active !== false;
-          const reportsToUser = users.find((mgr) => mgr.id === u.reportsToId);
+          const managerNames = managerIdsOf(u).map((id) => users.find((mgr) => mgr.id === id)?.fullName).filter(Boolean);
 
           return (
             <div key={u.id} className="p-4 sm:p-5 hover:bg-slate-50/50 transition-colors">
@@ -260,6 +264,7 @@ export default function StaffManagement() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-bold text-slate-900 text-sm">{u.fullName}</span>
+                      {u.jobTitle && <span className="text-xs font-semibold text-slate-600">{u.jobTitle}</span>}
                       {u.isSuperAdmin ? (
                         <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-purple-100 text-purple-800">
                           Super Admin
@@ -309,7 +314,7 @@ export default function StaffManagement() {
                       )}
                       <span className="flex items-center gap-1 text-slate-600 font-medium">
                         <Shield className="w-3.5 h-3.5 text-indigo-400" />
-                        Reports to: <strong className="text-slate-900">{reportsToUser ? reportsToUser.fullName : 'None (Direct)'}</strong>
+                        Reports to: <strong className="text-slate-900">{managerNames.length ? managerNames.join(', ') : 'No one'}</strong>
                       </span>
                     </div>
                   </div>
@@ -435,28 +440,48 @@ export default function StaffManagement() {
                         {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                       </button>
                     </div>
-                    {staffPassword && staffPassword.length < 8 && (
+                    {staffPassword && staffPassword.length < 16 && (
                       <p className="text-red-500 text-xs mt-1 font-semibold">
                         Password must be at least 16 characters
                       </p>
                     )}
                   </div>
                   <div>
-                    <label htmlFor="staffmanagement-reports-to-manager" className="block font-bold text-slate-700 mb-1">Reports to (manager)</label>
-                    <select id="staffmanagement-reports-to-manager"
-                      value={reportsToId}
-                      onChange={(e) => setReportsToId(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    >
-                      <option value="">None (top level / direct)</option>
-                      {users
-                        .filter((u) => !editingUser || u.id !== editingUser.id)
-                        .map((mgr) => (
-                          <option key={mgr.id} value={mgr.id}>
-                            {mgr.fullName} {mgr.isSuperAdmin ? '(Super Admin)' : ''}
-                          </option>
+                    <label htmlFor="staff-job-title" className="block font-bold text-slate-700 mb-1">Job title <span className="font-normal text-slate-500">(optional)</span></label>
+                    <input id="staff-job-title" type="text" value={jobTitle} maxLength={60} onChange={(e) => setJobTitle(e.target.value)} placeholder="e.g. Area sales manager"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                    <p className="mt-1 text-[11px] text-slate-500">Shown with their name. Access still comes from the role below.</p>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <span className="block font-bold text-slate-700 mb-1">Reports to <span className="font-normal text-slate-500">(one or more managers)</span></span>
+                    {reportsToIds.length > 0 && (
+                      <ul className="mb-2 flex flex-wrap gap-1.5" aria-label="Managers">
+                        {reportsToIds.map((id) => (
+                          <li key={id} className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 py-1 pl-3 pr-1 text-xs font-semibold text-blue-900">
+                            {users.find((mgr) => mgr.id === id)?.fullName || 'Former staff'}
+                            <button type="button" aria-label={`Remove ${users.find((mgr) => mgr.id === id)?.fullName || 'manager'}`} onClick={() => setReportsToIds((ids) => ids.filter((x) => x !== id))} className="rounded-full px-1.5 text-blue-700 hover:bg-blue-100">×</button>
+                          </li>
                         ))}
-                    </select>
+                      </ul>
+                    )}
+                    <input id="staffmanagement-reports-to-manager" type="search" value={managerSearch} onChange={(e) => setManagerSearch(e.target.value)} placeholder="Search a manager to add"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                    {(() => {
+                      const q = managerSearch.trim().toLowerCase();
+                      const options = users.filter((mgr) => mgr.active !== false && (!editingUser || mgr.id !== editingUser.id) && !reportsToIds.includes(mgr.id) && (!q || mgr.fullName.toLowerCase().includes(q)));
+                      if (!q && reportsToIds.length) return null;
+                      return (
+                        <ul className="mt-1 max-h-40 overflow-y-auto rounded-xl border border-slate-200 bg-white text-xs" aria-label="Add a manager">
+                          {options.slice(0, 30).map((mgr) => (
+                            <li key={mgr.id}><button type="button" onClick={() => { setReportsToIds((ids) => [...ids, mgr.id]); setManagerSearch(''); }} className="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-slate-50">
+                              <span className="font-semibold text-slate-800">{mgr.fullName}</span><span className="text-slate-500">{roleLabel(mgr)}</span>
+                            </button></li>
+                          ))}
+                          {options.length === 0 && <li className="px-3 py-2 text-slate-500">No one matches.</li>}
+                        </ul>
+                      );
+                    })()}
+                    <p className="mt-1 text-[11px] text-slate-500">Each manager sees this person&apos;s work wherever their role covers &quot;their team&quot;.</p>
                   </div>
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">Territory / area</label>

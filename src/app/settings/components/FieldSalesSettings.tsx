@@ -1,5 +1,6 @@
 'use client';
 
+import { isFieldOfficer } from '@/lib/staff-roles';
 import PagedList from '@/components/common/PagedList';
 import Portal from '@/components/common/Portal';
 import React, { useState } from 'react';
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { db } from '@/lib/db/db-service';
 import DocumentTypesManager from '@/components/documents/DocumentTypesManager';
+import OrderControlsSettings from './OrderControlsSettings';
 import {
   StoreCategoryConfig,
   RecurringScheduleEntry,
@@ -33,12 +35,7 @@ export default function FieldSalesSettings() {
   const [newCategoryName, setNewCategoryName] = useState('');
 
   const [schedules, setSchedules] = useState<RecurringScheduleEntry[]>(() => db.getRecurringSchedules());
-  const officers = db.getUsers().filter(
-    (u) =>
-      u.role === 'SALES_OFFICER' ||
-      (u.permissions?.beat_plans && u.permissions.beat_plans.access !== 'HIDDEN') ||
-      u.id.startsWith('user_')
-  );
+  const officers = db.getUsers().filter((u) => isFieldOfficer(u));
   const unifiedStores = db.getStoresUnified();
 
   // Override Modal
@@ -143,6 +140,8 @@ export default function FieldSalesSettings() {
           </label>
         </div>
       </div>
+
+      <OrderControlsSettings />
 
       {/* 2. Document Types Management */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">

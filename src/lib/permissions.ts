@@ -1,4 +1,5 @@
 // Brand Bucket Command Center — access checks. Page-level roles live in roles.ts and access-catalog.ts.
+import { managerIdsOf } from './team';
 import { PAGES, isPageKey, isSensitiveKey, pageDefinition, pageForPath, type PageKey, type SensitiveKey } from './access-catalog';
 
 export type FeatureKey =
@@ -234,6 +235,8 @@ export interface UserWithPermissions {
   custom_permissions?: Record<string, any>;
   reports_to_id?: string | null;
   reportsToId?: string | null;
+  reportsToIds?: string[] | null;
+  reports_to_ids?: string[] | null;
   assignedBrands?: string[];
   assigned_brands?: string[];
 }
@@ -270,7 +273,7 @@ export function d2cAssignees<T extends UserWithPermissions & { active?: boolean;
   const ids = new Set([actor.id]);
   if (canPerform(actor, 'orderflow', 'EDIT') && getScope(actor, 'orderflow') === 'TEAM') {
     let changed = true;
-    while (changed) { changed = false; for (const user of users) if (user.id && ids.has(user.reportsToId || user.reports_to_id || '') && !ids.has(user.id)) { ids.add(user.id); changed = true; } }
+    while (changed) { changed = false; for (const user of users) if (user.id && managerIdsOf(user as any).some((id) => ids.has(id)) && !ids.has(user.id)) { ids.add(user.id); changed = true; } }
   }
   const all = canPerform(actor, 'orderflow', 'EDIT') && getScope(actor, 'orderflow') === 'ALL';
   return users.filter(user => (all || ids.has(user.id)) && canAssignD2C(user, brandCode));
@@ -427,7 +430,7 @@ export async function getTeamMemberIds(userId: string, allUsers?: any[]): Promis
   if (allUsers && allUsers.length > 0) {
     const result: string[] = [];
     const traverse = (currentId: string) => {
-      const reports = allUsers.filter((u) => (u.reports_to_id === currentId || u.reportsToId === currentId) && u.id !== currentId);
+      const reports = allUsers.filter((u) => managerIdsOf(u).includes(currentId) && u.id !== currentId);
       for (const r of reports) {
         if (!result.includes(r.id)) {
           result.push(r.id);

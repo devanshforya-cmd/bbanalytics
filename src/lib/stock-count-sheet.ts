@@ -48,7 +48,7 @@ function storeCounts(input: SheetInput) {
 }
 
 /** The rows to count at a store, most-ordered first. */
-export function countSheet(input: SheetInput): { rows: SheetRow[]; others: Product[] } {
+export function countSheet(input: SheetInput): { rows: SheetRow[]; others: Product[]; hiddenAtZero: number } {
   const brands = input.brandCodes?.length ? input.brandCodes.map((code) => code.toUpperCase()) : null;
   const active = input.products.filter((product) => product.active !== false && (!brands || brands.includes(String(product.brandCode).toUpperCase())));
   const orders = input.secondaryOrders.filter((order) => order.entityId === input.storeId && order.status !== 'CANCELLED');
@@ -76,7 +76,15 @@ export function countSheet(input: SheetInput): { rows: SheetRow[]; others: Produ
       lastQty: lastItem ? lastItem.shelfQty : null, lastDateAd, deliveredSince, perDay, expected };
   }).sort((a, b) => (ordered.get(b.productId) || 0) - (ordered.get(a.productId) || 0) || a.label.localeCompare(b.label));
 
-  return { rows, others: active.filter((product) => !carried.some((row) => row.id === product.id)) };
+  // Counted at zero last time and not billed since: nothing to count until a new order comes in.
+  // They stay under "add another product" in case the store got stock some other way.
+  const soldOut = rows.filter((row) => row.lastQty === 0 && row.deliveredSince === 0 && !((stocked.get(row.productId) || 0) > 0));
+  const out = new Set(soldOut.map((row) => row.productId));
+  return {
+    rows: rows.filter((row) => !out.has(row.productId)),
+    others: active.filter((product) => !carried.some((row) => row.id === product.id) || out.has(product.id)),
+    hiddenAtZero: soldOut.length,
+  };
 }
 
 export type RowCheck = 'OK' | 'MORE_THAN_POSSIBLE' | 'MUCH_LOWER' | 'OUT';

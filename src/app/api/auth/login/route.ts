@@ -21,6 +21,8 @@ function mapUser(row: any) {
     assignedBrands: row.assigned_brands || ['ALL'],
     territory: row.territory || row.assigned_territory,
     reportsToId: row.reports_to_id,
+    reportsToIds: Array.isArray(row.reports_to_ids) ? row.reports_to_ids : row.reports_to_id ? [row.reports_to_id] : [],
+    jobTitle: row.job_title || undefined,
     permissions: row.permissions || {},
     customPermissions: row.custom_permissions || {},
     active: row.is_active !== false && row.active !== false,

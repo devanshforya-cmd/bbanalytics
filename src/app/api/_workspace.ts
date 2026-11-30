@@ -1,3 +1,4 @@
+import { managerIdsOf } from '@/lib/team';
 import { NextResponse } from 'next/server';
 import type { DatabaseService } from '@/lib/db/db-service';
 import { canAccessBrand, getAssignedBrandCodes, getScope, type FeatureKey } from '@/lib/permissions';
@@ -60,7 +61,7 @@ export function scopeOfficerIds(db: DatabaseService, user: User, feature: Featur
     let previousSize = 0;
     while (previousSize !== ids.size) {
       previousSize = ids.size;
-      for (const member of users) if (ids.has(member.reportsToId || member.reports_to_id || '')) ids.add(member.id);
+      for (const member of users) if (managerIdsOf(member).some((id) => ids.has(id))) ids.add(member.id);
     }
   }
   return ids;
