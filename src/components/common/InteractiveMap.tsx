@@ -20,12 +20,15 @@ import {
   Maximize2,
 } from 'lucide-react';
 import { StaffLiveLocation, BeatItem } from '@/lib/types';
+import { metres, type PinnedStore } from '@/lib/store-presence';
 
 interface InteractiveMapProps {
   /** Today's kilometres per person, from the stored GPS trail. */
   kmByOfficer?: Record<string, number>;
   reps: StaffLiveLocation[];
   beatItems?: BeatItem[];
+  /** Every store with a pinned location. A store someone is standing at is highlighted. */
+  stores?: PinnedStore[];
   selectedRepId?: string;
   onSelectRep?: (repId: string) => void;
   className?: string;
@@ -55,6 +58,7 @@ export default function InteractiveMap({
   onSelectRep,
   className = 'h-[500px]',
   kmByOfficer,
+  stores = [],
 }: InteractiveMapProps) {
   // Center on Kathmandu by default
   const [centerLat, setCenterLat] = useState(27.700769);
@@ -552,6 +556,23 @@ export default function InteractiveMap({
         })}
       </svg>
 
+      {/* Every mapped store (not on today's route): small pins; the one someone is at is highlighted */}
+      {stores.filter((store) => !beatItems.some((b) => b.entityId === store.id)).map((store) => {
+        const pos = getPixelPosition(store.lat, store.lng);
+        if (pos.x < -20 || pos.y < -20 || pos.x > dimensions.width + 20 || pos.y > dimensions.height + 20) return null;
+        const here = reps.filter((rep) => Number.isFinite(rep.currentLat) && metres({ lat: rep.currentLat, lng: rep.currentLng }, store) <= 150);
+        return (
+          <div key={`mapped-${store.id}`} style={{ left: `${pos.x}px`, top: `${pos.y}px`, transform: 'translate(-50%, -100%)' }} className={`absolute group ${here.length ? 'z-[25]' : 'z-10'}`}>
+            <div className={`rounded-full border-2 border-white p-1 shadow ${here.length ? 'bg-emerald-600 text-white ring-4 ring-emerald-300/60' : 'bg-slate-500/90 text-white'}`}>
+              <Store className={here.length ? 'h-3.5 w-3.5' : 'h-2.5 w-2.5'} />
+            </div>
+            <div className={`absolute left-1/2 top-full mt-1 -translate-x-1/2 whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-semibold shadow ${here.length ? 'bg-emerald-700 text-white' : 'pointer-events-none bg-slate-900/90 text-white opacity-0 transition-opacity group-hover:opacity-100'}`}>
+              {store.name}{here.length ? ` · ${here.map((rep) => rep.officerName.split(' ')[0]).join(', ')} here` : ''}
+            </div>
+          </div>
+        );
+      })}
+
       {/* Beat Store Markers */}
       {beatItems.map((store) => {
         if (!store.lat || !store.lng) return null;
@@ -595,9 +616,14 @@ export default function InteractiveMap({
                 <Store className="w-3.5 h-3.5" />
               )}
             </div>
-            <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1 bg-slate-900/90 text-white text-[11px] font-semibold px-2 py-0.5 rounded shadow whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-30">
-              {store.storeName}
-            </div>
+            {(() => {
+              const here = reps.filter((rep) => Number.isFinite(rep.currentLat) && metres({ lat: rep.currentLat, lng: rep.currentLng }, { lat: store.lat!, lng: store.lng! }) <= 150);
+              return (
+                <div className={`absolute left-1/2 -translate-x-1/2 top-full mt-1 text-[11px] font-semibold px-2 py-0.5 rounded shadow whitespace-nowrap pointer-events-none z-30 ${here.length ? 'bg-emerald-700 text-white' : 'bg-slate-900/90 text-white opacity-0 group-hover:opacity-100 transition-opacity'}`}>
+                  {store.storeName}{here.length ? ` · ${here.map((rep) => rep.officerName.split(' ')[0]).join(', ')} here` : ''}
+                </div>
+              );
+            })()}
           </div>
         );
       })}
@@ -919,6 +945,12 @@ export default function InteractiveMap({
             <Store className="w-3 h-3 text-amber-400" />
             <span>Pending</span>
           </div>
+          {stores.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <Store className="w-3 h-3 text-slate-300" />
+              <span>Other mapped stores</span>
+            </div>
+          )}
         </div>
 
         <div className="text-[11px] text-slate-500 bg-white/80 px-2 py-0.5 rounded shadow pointer-events-auto">
