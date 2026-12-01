@@ -131,7 +131,7 @@ export default function LiveStaffTrackingPage() {
           </>
         )}
         {tab === 'DAY' && (showDay
-          ? <DayReportView people={people} officerId={showDay.officerId} day={showDay.day} onChange={(officerId, day) => setDayView({ officerId, day })} canDownload={canDownload} />
+          ? <DayReportView people={people} officerId={showDay.officerId} day={showDay.day} onChange={(officerId, day) => setDayView({ officerId, day })} canDownload={canDownload} stores={stores} />
           : <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-600">There are no field staff to show.</p>)}
         {tab === 'SUMMARY' && <SummaryReport people={people} onOpenDay={openDay} canDownload={canDownload} />}
       </div>

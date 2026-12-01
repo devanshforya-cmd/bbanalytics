@@ -1,7 +1,7 @@
 import type { DayAnalysis, Stop, TripKind } from '@/lib/gps-analysis';
 import { formatDuration } from '@/lib/gps-analysis';
 import { nepalTimeLabel } from '@/lib/attendance';
-import { escapeHtml, type MapLine, type MapMarker } from './map-types';
+import { escapeHtml, type MapLine, type MapMarker, type MapStore, type StoreState } from './map-types';
 import { PLACE_COLOR, stopMarkerHtml } from './staff-ui';
 
 export const TRIP_COLOR: Record<TripKind, string> = { STORE_TO_STORE: '#2563eb', TO_STORE: '#0ea5e9', FROM_STORE: '#6366f1', OTHER: '#64748b' };
@@ -16,8 +16,20 @@ export function stopPopup(stop: Stop): string {
     + `<div style="color:#64748b;font-size:12px">${stop.accuracyM != null ? `Position accurate to ±${Math.round(stop.accuracyM)} m` : 'Accuracy not reported'}${stop.bridgedSeconds > 0 ? ` · phone quiet for ${formatDuration(stop.bridgedSeconds)}` : ''}</div></div>`;
 }
 
-/** The lines and numbered stop markers for one day's analysis. */
-export function routeLayers(analysis: DayAnalysis, onStop?: (index: number) => void): { lines: MapLine[]; markers: MapMarker[] } {
+export interface RouteOptions {
+  onStop?: (index: number) => void;
+  /** Where a known store really is, when the caller knows: stops at it are pinned there instead of at the GPS centre of the stop. */
+  placeAt?: (placeId: string) => { lat: number; lng: number } | undefined;
+  /** The visit badge for a stop (for example from comparing check-ins with the GPS). */
+  stateOf?: (stop: Stop) => StoreState | undefined;
+}
+
+/**
+ * The lines for one day's analysis, plus its stops: stops at a store or the office become numbered
+ * store pins (so the map shows which store, with the right icon), other stops numbered dots.
+ */
+export function routeLayers(analysis: DayAnalysis, options: RouteOptions = {}): { lines: MapLine[]; markers: MapMarker[]; stores: MapStore[] } {
+  const { onStop, placeAt, stateOf } = options;
   const lines: MapLine[] = analysis.trips.map((trip) => ({ id: `trip-${trip.index}`, points: trip.road?.path ?? trip.path, color: TRIP_COLOR[trip.kind], weight: 4, opacity: 0.9 }));
   // A signal gap is drawn as a dashed straight line between the last fix before and the first after.
   for (const gap of analysis.gaps) {
@@ -26,10 +38,22 @@ export function routeLayers(analysis: DayAnalysis, onStop?: (index: number) => v
     const after = analysis.trace.find((p) => p[2] >= b);
     if (before && after) lines.push({ id: `gap-${gap.startAt}`, points: [[before[0], before[1]], [after[0], after[1]]], color: '#dc2626', weight: 3, dash: '6 8', opacity: 0.8 });
   }
-  const markers: MapMarker[] = analysis.stops.map((stop) => ({
-    id: `stop-${stop.index}`, lat: stop.lat, lng: stop.lng, size: 26, z: 200 + stop.index,
-    html: stopMarkerHtml(stop.index + 1, PLACE_COLOR[stop.place?.kind ?? 'NONE']), popup: stopPopup(stop),
-    title: `${stop.index + 1}. ${stop.place?.name || 'Stop'}`, onClick: onStop ? () => onStop(stop.index) : undefined,
-  }));
-  return { lines, markers };
+  const markers: MapMarker[] = [];
+  const stores: MapStore[] = [];
+  for (const stop of analysis.stops) {
+    if (stop.place) {
+      const at = placeAt?.(stop.place.id) ?? { lat: stop.lat, lng: stop.lng };
+      stores.push({
+        id: `stop-${stop.index}`, lat: at.lat, lng: at.lng, name: stop.place.name, kind: stop.place.kind, number: stop.index + 1,
+        state: stateOf?.(stop), showLabel: true, emphasis: stop.ongoing, z: 200 + stop.index, popup: stopPopup(stop), onClick: onStop ? () => onStop(stop.index) : undefined,
+      });
+    } else {
+      markers.push({
+        id: `stop-${stop.index}`, lat: stop.lat, lng: stop.lng, size: 26, z: 200 + stop.index,
+        html: stopMarkerHtml(stop.index + 1, PLACE_COLOR.NONE), popup: stopPopup(stop),
+        title: `${stop.index + 1}. Stop`, onClick: onStop ? () => onStop(stop.index) : undefined,
+      });
+    }
+  }
+  return { lines, markers, stores };
 }

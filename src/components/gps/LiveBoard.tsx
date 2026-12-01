@@ -14,8 +14,8 @@ import { formatDuration } from '@/lib/gps-analysis';
 import type { DayReport, LiveStaff } from '@/lib/gps-types';
 import { ageLabel, freshness, liveHeadline } from '@/lib/gps-view';
 import { nepalDay } from '@/lib/field-activity';
-import { escapeHtml, type MapCircle, type MapDot, type MapMarker } from './map-types';
-import { officeMarkerHtml, staffMarkerHtml, Stat, TONE_COLOR, TONE_PILL } from './staff-ui';
+import { escapeHtml, type MapCircle, type MapMarker, type MapStore } from './map-types';
+import { MapLegend, staffMarkerHtml, Stat, TONE_COLOR, TONE_PILL } from './staff-ui';
 import { routeLayers } from './route-layers';
 
 const TrackMap = dynamic(() => import('./TrackMap'), { ssr: false, loading: () => <div className="h-[460px] animate-pulse rounded-2xl bg-slate-100" /> });
@@ -45,7 +45,7 @@ export default function LiveBoard({ selectedId, onSelect, onOpenDay, canEdit, on
   const [loading, setLoading] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [filter, setFilter] = useState<Filter>('ALL');
-  const [showStores, setShowStores] = useState(false);
+  const [showStores, setShowStores] = useState(true);
   const [route, setRoute] = useState<DayReport | null>(null);
 
   const load = useCallback(async () => {
@@ -99,8 +99,6 @@ export default function LiveBoard({ selectedId, onSelect, onOpenDay, canEdit, on
 
   const markers: MapMarker[] = [];
   const circles: MapCircle[] = [];
-  const dots: MapDot[] = showStores ? stores.map((store) => ({ id: store.id, lat: store.lat, lng: store.lng, label: store.name })) : [];
-  if (office) markers.push({ id: 'office', lat: office.lat, lng: office.lng, size: 28, html: officeMarkerHtml(), title: office.label || 'Office', popup: `<b>${escapeHtml(office.label?.trim() || 'Office')}</b>`, z: 50 });
   for (const { person, headline, fresh } of rows) {
     if (!person.position) continue;
     const { position } = person;
@@ -114,8 +112,22 @@ export default function LiveBoard({ selectedId, onSelect, onOpenDay, canEdit, on
     });
     if (isSelected && position.accuracyM != null) circles.push({ id: `acc-${person.officerId}`, lat: position.lat, lng: position.lng, radius: position.accuracyM, color: '#2563eb' });
   }
-  const layers = route && route.officerId === selectedId ? routeLayers(route.analysis) : { lines: [], markers: [] };
+  const layers = useMemo(() => {
+    if (!route || route.officerId !== selectedId) return { lines: [], markers: [], stores: [] as MapStore[] };
+    const where = new Map<string, { lat: number; lng: number }>(stores.map((store) => [store.id, store]));
+    if (office) where.set('office', office);
+    return routeLayers(route.analysis, { placeAt: (id) => where.get(id) });
+  }, [route, selectedId, stores, office]);
   markers.push(...layers.markers);
+  // Every store and the office as an icon pin; the places the chosen person stopped at are drawn
+  // by their route instead (numbered, in order), so they are left out here.
+  const routePlaces = new Set(route && route.officerId === selectedId ? route.analysis.stops.flatMap((stop) => (stop.place ? [stop.place.id] : [])) : []);
+  const mapStores: MapStore[] = [
+    ...(showStores ? stores.filter((store) => !routePlaces.has(store.id)).map((store) => ({ id: store.id, lat: store.lat, lng: store.lng, name: store.name, kind: store.kind })) : []),
+    ...(office && !routePlaces.has('office') ? [{ id: 'office', lat: office.lat, lng: office.lng, name: office.label?.trim() || 'Office', kind: 'OFFICE' as const, z: 50 }] : []),
+    ...layers.stores,
+  ];
+  const legendKinds = [...new Set([...(showStores ? stores.map((store) => store.kind) : []), ...(office ? ['OFFICE' as const] : [])])];
   const fitKey = selectedId ? `person:${selectedId}:${route ? 'route' : 'pos'}` : `all:${staff ? staff.length : 0}`;
 
   return (
@@ -180,11 +192,12 @@ export default function LiveBoard({ selectedId, onSelect, onOpenDay, canEdit, on
         {/* Map */}
         <div className="space-y-2">
           <div className="relative">
-            <TrackMap markers={markers} circles={circles} lines={layers.lines} dots={dots} fitKey={fitKey} className="h-[460px] lg:h-[560px]" label="Live staff map" />
+            <TrackMap markers={markers} circles={circles} lines={layers.lines} stores={mapStores} fitKey={fitKey} className="h-[460px] lg:h-[560px]" label="Live staff map" />
             <label className="absolute bottom-10 left-3 z-[500] flex items-center gap-1.5 rounded-lg bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow">
               <input type="checkbox" checked={showStores} onChange={(e) => setShowStores(e.target.checked)} />Show store pins ({stores.length})
             </label>
           </div>
+          {legendKinds.length > 0 && <MapLegend kinds={legendKinds} />}
 
           {selected ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-3.5">

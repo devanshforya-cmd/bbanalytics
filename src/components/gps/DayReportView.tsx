@@ -15,9 +15,9 @@ import { formatBsDateOnly } from '@/lib/nepali-calendar';
 import { downloadCsv } from '@/lib/csv-download';
 import type { DayReport } from '@/lib/gps-types';
 import { matchVisits, VERDICT_TEXT, type VisitVerdict } from '@/lib/gps-view';
-import type { MapDot, MapMarker } from './map-types';
-import { escapeHtml } from './map-types';
-import { officeMarkerHtml, PLACE_COLOR, Stat } from './staff-ui';
+import type { PinnedStore } from '@/lib/store-presence';
+import type { MapMarker, MapStore, StoreState } from './map-types';
+import { MapLegend, PLACE_COLOR, Stat } from './staff-ui';
 import { routeLayers, TRIP_COLOR, TRIP_LABEL } from './route-layers';
 
 const TrackMap = dynamic(() => import('./TrackMap'), { ssr: false, loading: () => <div className="h-[460px] animate-pulse rounded-2xl bg-slate-100" /> });
@@ -28,6 +28,8 @@ interface Props {
   day: string;
   onChange: (officerId: string, day: string) => void;
   canDownload: boolean;
+  /** Every pinned store: lets the map put stops on the store's real pin and show other stores on request. */
+  stores?: PinnedStore[];
 }
 
 const shiftDay = (day: string, delta: number) => new Date(Date.parse(`${day}T00:00:00Z`) + delta * 86400000).toISOString().slice(0, 10);
@@ -38,11 +40,12 @@ const VERDICT_STYLE: Record<VisitVerdict, string> = {
 };
 const time = (iso: string | null | undefined) => nepalTimeLabel(iso || undefined);
 
-export default function DayReportView({ people, officerId, day, onChange, canDownload }: Props) {
+export default function DayReportView({ people, officerId, day, onChange, canDownload, stores = [] }: Props) {
   const [report, setReport] = useState<DayReport | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
   const today = nepalDay(new Date().toISOString());
 
   useEffect(() => {
@@ -63,13 +66,37 @@ export default function DayReportView({ people, officerId, day, onChange, canDow
   }, [officerId, day, today]);
 
   const analysis = report?.analysis;
-  const layers = useMemo(() => analysis ? routeLayers(analysis, (index) => setOpenId(`stop-${index}`)) : { lines: [], markers: [] }, [analysis]);
   const visits = useMemo(() => report && analysis ? matchVisits(report.beats, analysis.stops) : null, [report, analysis]);
+  // Where each known place really is, so a stop at a store is pinned on the store itself.
+  const where = useMemo(() => {
+    const map = new Map<string, { lat: number; lng: number }>(stores.map((store) => [store.id, store]));
+    for (const beat of report?.beats || []) if (beat.lat != null && beat.lng != null) map.set(beat.entityId, { lat: beat.lat, lng: beat.lng });
+    if (report?.office) map.set('office', report.office);
+    return map;
+  }, [stores, report]);
+  const layers = useMemo(() => {
+    if (!analysis) return { lines: [], markers: [], stores: [] as MapStore[] };
+    const state = new Map<number, StoreState>();
+    for (const row of visits?.rows || []) if (row.stop) state.set(row.stop.index, row.verdict === 'CONFIRMED' ? 'VISITED' : 'UNLOGGED');
+    for (const stop of visits?.unplanned || []) state.set(stop.index, 'UNLOGGED');
+    return routeLayers(analysis, { onStop: (index) => setOpenId(`stop-${index}`), placeAt: (id) => where.get(id), stateOf: (stop) => state.get(stop.index) });
+  }, [analysis, visits, where]);
 
   const markers: MapMarker[] = [...layers.markers];
-  const dots: MapDot[] = [];
-  if (report?.office) markers.push({ id: 'office', lat: report.office.lat, lng: report.office.lng, size: 28, html: officeMarkerHtml(), title: report.office.label || 'Office', popup: `<b>${escapeHtml(report.office.label?.trim() || 'Office')}</b>`, z: 50 });
-  for (const beat of report?.beats || []) if (beat.lat != null && beat.lng != null) dots.push({ id: beat.id, lat: beat.lat, lng: beat.lng, label: `${beat.storeName} (planned)`, color: beat.checkedInAt ? '#059669' : '#94a3b8' });
+  const mapStores: MapStore[] = [...layers.stores];
+  const drawnPlaces = new Set(analysis?.stops.flatMap((stop) => (stop.place ? [stop.place.id] : [])));
+  // Planned stores the GPS never stopped at: shown where they are, with how the visit stands.
+  const kindOf = new Map(stores.map((store) => [store.id, store.kind]));
+  for (const row of visits?.rows || []) {
+    if (row.stop || row.beat.lat == null || row.beat.lng == null) continue;
+    const state: StoreState = row.verdict === 'NOT_AT_STORE' ? 'MISMATCH' : row.verdict === 'SKIPPED' ? 'MISSED' : day >= today ? 'PENDING' : 'MISSED';
+    drawnPlaces.add(row.beat.entityId);
+    mapStores.push({ id: `beat-${row.beat.id}`, lat: row.beat.lat, lng: row.beat.lng, name: row.beat.storeName, kind: kindOf.get(row.beat.entityId) ?? 'RETAILER', state, showLabel: true, z: 100 });
+  }
+  if (report?.office && !drawnPlaces.has('office')) mapStores.push({ id: 'office', lat: report.office.lat, lng: report.office.lng, name: report.office.label?.trim() || 'Office', kind: 'OFFICE', z: 50 });
+  if (showAll) for (const store of stores) if (!drawnPlaces.has(store.id)) mapStores.push({ id: `all-${store.id}`, lat: store.lat, lng: store.lng, name: store.name, kind: store.kind });
+  const legendKinds = [...new Set(mapStores.map((store) => store.kind))];
+  const legendStates = [...new Set(mapStores.flatMap((store) => (store.state ? [store.state] : [])))];
   // A faint trace of every cleaned fix, under the coloured trips, shows where the phone really was.
   const trace = analysis && analysis.trace.length > 1 ? [{ id: 'trace', points: analysis.trace.map((p) => [p[0], p[1]] as [number, number]), color: '#0f172a', weight: 1, opacity: 0.25 }] : [];
 
@@ -141,7 +168,17 @@ export default function DayReportView({ people, officerId, day, onChange, canDow
             <Stat label="GPS quality" value={quality[0]} tone={quality[1]} sub={analysis.accuracy.medianM != null ? `typically ±${analysis.accuracy.medianM} m${analysis.gaps.length ? ` · ${analysis.gaps.length} gap${analysis.gaps.length > 1 ? 's' : ''}` : ''}` : undefined} />
           </div>
 
-          <TrackMap markers={markers} lines={[...trace, ...layers.lines]} dots={dots} fitKey={`${officerId}:${day}`} openId={openId} className="h-[420px] lg:h-[520px]" label="Route map" />
+          <div className="space-y-2">
+            <TrackMap markers={markers} lines={[...trace, ...layers.lines]} stores={mapStores} fitKey={`${officerId}:${day}`} openId={openId} className="h-[420px] lg:h-[520px]" label="Route map" />
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+              <MapLegend kinds={legendKinds} states={legendStates} />
+              {stores.length > 0 && (
+                <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
+                  <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />Show all store pins ({stores.length})
+                </label>
+              )}
+            </div>
+          </div>
 
           <div className="grid gap-4 xl:grid-cols-2">
             <section className="rounded-2xl border border-slate-200 bg-white p-4">
