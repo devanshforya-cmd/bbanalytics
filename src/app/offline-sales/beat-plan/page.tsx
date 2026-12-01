@@ -40,6 +40,7 @@ import Breadcrumbs from '@/components/common/Breadcrumbs';
 import PageGuard from '@/components/common/PageGuard';
 import { canPerform, getScope, hasAccess, isSuperAdmin } from '@/lib/permissions';
 import { toast } from '@/components/common/Toast';
+import { SHELF_PHOTO_LIMIT, limitShelfPhotos } from '@/lib/shelf-photos';
 import { capturePhoto } from '@/lib/photo-capture';
 import { usePhotoUploads } from '@/hooks/usePhotoUploads';
 import { Loader2 } from 'lucide-react';
@@ -119,8 +120,9 @@ export default function BeatPlanPage() {
   const [uploadingSide, setUploadingSide] = useState<{ before: number; after: number }>({ before: 0, after: 0 });
   const takeShelfPhoto = (side: 'before' | 'after', file?: File | null) => {
     if (!file) return;
+    if ((side === 'before' ? beforePhotoUrls.length : afterPhotoUrls.length) + uploadingSide[side] >= SHELF_PHOTO_LIMIT) { toast.error(`You can add up to ${SHELF_PHOTO_LIMIT} ${side} photos.`); return; }
     setUploadingSide((c) => ({ ...c, [side]: c[side] + 1 }));
-    void capturePhoto(file, 'shelf_photos', (url) => (side === 'before' ? setBeforePhotoUrls : setAfterPhotoUrls)((prev) => [...prev, url]))
+    void capturePhoto(file, 'shelf_photos', (url) => (side === 'before' ? setBeforePhotoUrls : setAfterPhotoUrls)((prev) => limitShelfPhotos([...prev, url])))
       .finally(() => setUploadingSide((c) => ({ ...c, [side]: Math.max(0, c[side] - 1) })));
   };
   const [afterPhotoUrls, setAfterPhotoUrls] = useState<string[]>([]);
@@ -1015,7 +1017,7 @@ export default function BeatPlanPage() {
 
                 {/* Before Photos */}
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Before arranging photo</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Before arranging photos <span className="font-medium text-slate-500">({beforePhotoUrls.length} / {SHELF_PHOTO_LIMIT})</span></label>
                   <div className="flex items-center gap-2 flex-wrap">
                     {beforePhotoUrls.map((url, idx) => (
                       <div key={idx} className="relative w-20 h-20 rounded-xl overflow-hidden border border-slate-200">
@@ -1034,6 +1036,7 @@ export default function BeatPlanPage() {
                         <Loader2 className="h-5 w-5 animate-spin text-blue-600" />Uploading…
                       </div>
                     ))}
+                    {beforePhotoUrls.length + uploadingSide.before < SHELF_PHOTO_LIMIT && (
                     <label onClick={(e) => { if (!hasNativeCamera()) { e.preventDefault(); setShelfCamera('before'); } }} className="w-20 h-20 flex flex-col items-center justify-center border border-dashed border-slate-300 hover:border-blue-500 rounded-xl cursor-pointer text-slate-500 text-[11px] gap-1 hover:bg-blue-50/30">
                       <Camera className="w-4 h-4 text-blue-600" />
                       <span>+ Before</span>
@@ -1045,12 +1048,13 @@ export default function BeatPlanPage() {
                         onChange={(e) => { takeShelfPhoto('before', e.target.files?.[0]); e.target.value = ''; }}
                       />
                     </label>
+                    )}
                   </div>
                 </div>
 
                 {/* After Photos */}
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">After merchandising photo</label>
+                  <label className="block font-semibold text-slate-700 mb-1">After merchandising photos <span className="font-medium text-slate-500">({afterPhotoUrls.length} / {SHELF_PHOTO_LIMIT})</span></label>
                   <div className="flex items-center gap-2 flex-wrap">
                     {afterPhotoUrls.map((url, idx) => (
                       <div key={idx} className="relative w-20 h-20 rounded-xl overflow-hidden border border-slate-200">
@@ -1069,6 +1073,7 @@ export default function BeatPlanPage() {
                         <Loader2 className="h-5 w-5 animate-spin text-blue-600" />Uploading…
                       </div>
                     ))}
+                    {afterPhotoUrls.length + uploadingSide.after < SHELF_PHOTO_LIMIT && (
                     <label onClick={(e) => { if (!hasNativeCamera()) { e.preventDefault(); setShelfCamera('after'); } }} className="w-20 h-20 flex flex-col items-center justify-center border border-dashed border-slate-300 hover:border-emerald-500 rounded-xl cursor-pointer text-slate-500 text-[11px] gap-1 hover:bg-emerald-50/30">
                       <Camera className="w-4 h-4 text-emerald-600" />
                       <span>+ After</span>
@@ -1080,6 +1085,7 @@ export default function BeatPlanPage() {
                         onChange={(e) => { takeShelfPhoto('after', e.target.files?.[0]); e.target.value = ''; }}
                       />
                     </label>
+                    )}
                   </div>
                 </div>
               </div>

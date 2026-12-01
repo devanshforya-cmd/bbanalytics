@@ -552,6 +552,8 @@ export interface Dispatch {
   dispatchDateAd: string;
   dispatchDateBs: string;
   documentUrl?: string;
+  /** Every signed challan photo (up to two from the rider), the main one first; `documentUrl` is the first. */
+  documentUrls?: string[];
   notes?: string;
   items: DispatchItem[];
   createdBy: string;

@@ -2,6 +2,7 @@
 
 import NumberInput from '@/components/common/NumberInput';
 import Portal from '@/components/common/Portal';
+import PhotoLightbox from '@/components/common/PhotoLightbox';
 import InfoTip from '@/components/common/InfoTip';
 import DownloadButton from '@/components/common/DownloadButton';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -650,15 +651,7 @@ export default function DispatchPage() {
           </div></Portal>
         )}
 
-        {lightbox && (
-          <Portal><div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={() => setLightbox(null)} role="dialog" aria-modal="true" aria-label="Signed challan">
-            <div className="relative max-h-[90vh] max-w-2xl rounded-2xl bg-white p-2" onClick={(e) => e.stopPropagation()}>
-              <button type="button" onClick={() => setLightbox(null)} aria-label="Close" className="absolute right-4 top-4 z-10 rounded-full bg-slate-900/70 p-1.5 text-white hover:bg-slate-900"><X className="h-5 w-5" /></button>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={lightbox} alt="Signed challan" className="mx-auto max-h-[80vh] w-auto max-w-full rounded-xl object-contain" />
-            </div>
-          </div></Portal>
-        )}
+        {lightbox && <PhotoLightbox src={lightbox} alt="Signed challan" title="Signed challan" onClose={() => setLightbox(null)} />}
       </div>
     </PageGuard>
   );

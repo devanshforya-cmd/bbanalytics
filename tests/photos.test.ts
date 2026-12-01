@@ -12,6 +12,7 @@ import { validateWorkspaceMutation } from '../src/lib/db/server-workspace.ts';
 
 const DRIVE_ID = '1AbCdEfGhIjKlMnOpQrStUv';
 const tinyJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==';
+const otherJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAAA=';
 
 test('photo links open in Drive, and photos still on the phone say so', () => {
   assert.equal(driveFileId(`/api/drive/files/${DRIVE_ID}`), DRIVE_ID);
@@ -45,14 +46,14 @@ test('photo cells in Excel are clickable links', () => {
 test('every sheet with photos has photo link columns, including a Shelf photos sheet', () => {
   const photoColumns = (key: string) => DATASETS.find((d) => d.key === key)!;
   const empty = { brands: [], products: [], combos: [], orders: [], returns: [], feedback: [], deliveryFailures: [], customers: [], secondaryOrders: [], dispatches: [], stockCounts: [], visits: [], cheques: [], shelfPhotos: [], callLogs: [], documents: [], facingAudits: [], retailers: [], branches: [], distributors: [], tasks: [], influencers: [], marketingSends: [] } as any;
-  const expected: Record<string, number> = { orders: 2, returns: 1, feedback: 6, store_orders: 2, dispatch_lines: 1, visits: 1, cheques: 1, calls: 1, documents: 8, shelf_photos: 12 };
+  const expected: Record<string, number> = { orders: 2, returns: 1, feedback: 6, store_orders: 2, dispatch_lines: 2, visits: 1, cheques: 1, calls: 1, documents: 8, shelf_photos: 30 };
   for (const [key, count] of Object.entries(expected)) {
     const sheet = photoColumns(key).build(empty, {});
     assert.equal(sheet.columns.filter((c) => c.type === 'link').length, count, key);
   }
   const shelf = photoColumns('shelf_photos').build({ ...empty, shelfPhotos: [{ id: 's1', officerId: 'u1', officerName: 'Ram', entityType: 'RETAILER', entityId: 'r1', storeName: 'Store A', beforePhotoUrls: [`/api/drive/files/${DRIVE_ID}`], afterPhotoUrls: [tinyJpeg], rackSection: 'Eye level', dateAd: '2026-11-20', dateBs: '', createdAt: '2026-11-20T08:00:00Z' }] }, {});
   assert.equal(shelf.rows[0][5], `https://drive.google.com/file/d/${DRIVE_ID}/view`);
-  assert.equal(shelf.rows[0][11], 'Waiting to upload');
+  assert.equal(shelf.rows[0][20], 'Waiting to upload');
 });
 
 test('each kind of photo has a Drive folder and a list it comes from', () => {
@@ -75,7 +76,7 @@ test('a rider can add shelf and cheque photos from the beat plan, and see their 
 });
 
 test('photos kept on a record are swapped for Drive links, nothing else changes', async () => {
-  const record = { id: 'r1', storeName: 'A', beforePhotoUrls: [tinyJpeg, `/api/drive/files/${DRIVE_ID}`], nested: { proof: tinyJpeg }, note: 'data: not a photo' };
+  const record = { id: 'r1', storeName: 'A', beforePhotoUrls: [tinyJpeg, `/api/drive/files/${DRIVE_ID}`], nested: { proof: otherJpeg }, note: 'data: not a photo' };
   let n = 0;
   const out = await replaceInlineFiles(record, async () => `/api/drive/files/NEWFILE00000${++n}`);
   assert.equal(out.changed, 2);

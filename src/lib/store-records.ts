@@ -81,7 +81,7 @@ export function dispatchBelongsToStore(dispatch: { storeId?: string; branchId?: 
 type DispatchLike = {
   id: string; dispatchNumber?: string; status?: string; orderId?: string; storeId?: string; storeName?: string; entityType?: string;
   distributorId: string; distributorName: string; branchId?: string; branchName?: string; orderDateAd?: string; dispatchDateAd: string; dispatchDateBs: string;
-  totalAmount?: number; paymentTerms?: string; notes?: string; documentUrl?: string; createdBy: string; createdAt: string;
+  totalAmount?: number; paymentTerms?: string; notes?: string; documentUrl?: string; documentUrls?: string[]; createdBy: string; createdAt: string;
   items: { productId: string; productName: string; brandCode: string; quantity: number; quantityPcs?: number; unitPrice?: number; unitsPerCarton?: number }[];
 };
 

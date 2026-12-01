@@ -1,6 +1,8 @@
 'use client';
 
 import StoredPhoto from '@/components/common/StoredPhoto';
+import { FullPhoto } from '@/components/common/PhotoLightbox';
+import { SHELF_PHOTO_LIMIT } from '@/lib/shelf-photos';
 import { usePhotoUploads } from '@/hooks/usePhotoUploads';
 import PagedList from '@/components/common/PagedList';
 import Portal from '@/components/common/Portal';
@@ -337,11 +339,7 @@ export default function ShelfPhotosPage() {
             </div>
 
             <div className="max-h-[70vh] overflow-hidden rounded-xl bg-black flex items-center justify-center">
-              <img
-                src={activeModalImage.url}
-                alt={activeModalImage.label}
-                className="max-h-[70vh] w-auto object-contain"
-              />
+              <FullPhoto src={activeModalImage.url} alt={activeModalImage.label} imgClassName="max-h-[70vh] w-auto max-w-full object-contain" />
             </div>
           </div>
         </div></Portal>
@@ -403,11 +401,7 @@ export default function ShelfPhotosPage() {
                 </div>
 
                 <div className="relative flex-1 min-h-[260px] sm:min-h-[360px] rounded-xl overflow-hidden bg-black flex items-center justify-center border border-slate-800">
-                  <img
-                    src={comparePhoto.beforePhotoUrls[compareBeforeIdx] || comparePhoto.beforePhotoUrls[0]}
-                    alt="Before Shelf"
-                    className="w-full h-full object-contain max-h-[50vh]"
-                  />
+                  <FullPhoto src={comparePhoto.beforePhotoUrls[compareBeforeIdx] || comparePhoto.beforePhotoUrls[0]} alt="Before Shelf" className="flex h-full w-full items-center justify-center" imgClassName="h-full w-full max-h-[50vh] object-contain" />
                 </div>
 
                 {comparePhoto.beforePhotoUrls.length > 1 && (
@@ -441,11 +435,7 @@ export default function ShelfPhotosPage() {
                 </div>
 
                 <div className="relative flex-1 min-h-[260px] sm:min-h-[360px] rounded-xl overflow-hidden bg-black flex items-center justify-center border border-slate-800">
-                  <img
-                    src={comparePhoto.afterPhotoUrls[compareAfterIdx] || comparePhoto.afterPhotoUrls[0]}
-                    alt="After Shelf"
-                    className="w-full h-full object-contain max-h-[50vh]"
-                  />
+                  <FullPhoto src={comparePhoto.afterPhotoUrls[compareAfterIdx] || comparePhoto.afterPhotoUrls[0]} alt="After Shelf" className="flex h-full w-full items-center justify-center" imgClassName="h-full w-full max-h-[50vh] object-contain" />
                 </div>
 
                 {comparePhoto.afterPhotoUrls.length > 1 && (
@@ -546,9 +536,9 @@ export default function ShelfPhotosPage() {
                 <CameraCapture
                 folder="shelf_photos"
                   label="Before arrangement photos"
-                  sublabel="Take photos of the shelf before you arrange it. Camera only."
+                  sublabel={`Take photos of the shelf before you arrange it (up to ${SHELF_PHOTO_LIMIT}). Camera only.`}
                   cameraOnly
-                  maxFiles={6}
+                  maxFiles={SHELF_PHOTO_LIMIT}
                   existingUrls={uploadBeforeUrls}
                   onRemoveExisting={(idx) => setUploadBeforeUrls((prev) => prev.filter((_, i) => i !== idx))}
                   onUpload={(results) => {
@@ -562,9 +552,9 @@ export default function ShelfPhotosPage() {
                 <CameraCapture
                 folder="shelf_photos"
                   label="After arrangement photos"
-                  sublabel="Take photos of the shelf after you arrange it. Camera only."
+                  sublabel={`Take photos of the shelf after you arrange it (up to ${SHELF_PHOTO_LIMIT}). Camera only.`}
                   cameraOnly
-                  maxFiles={6}
+                  maxFiles={SHELF_PHOTO_LIMIT}
                   existingUrls={uploadAfterUrls}
                   onRemoveExisting={(idx) => setUploadAfterUrls((prev) => prev.filter((_, i) => i !== idx))}
                   onUpload={(results) => {

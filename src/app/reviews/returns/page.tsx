@@ -1,6 +1,7 @@
 'use client';
 
 import StoredPhoto from '@/components/common/StoredPhoto';
+import PhotoLightbox from '@/components/common/PhotoLightbox';
 import PagedList from '@/components/common/PagedList';
 import { confirmAction } from '@/components/common/confirm';
 import DownloadButton from '@/components/common/DownloadButton';
@@ -545,23 +546,7 @@ export default function ReturnsPage() {
       </>}
 
       {/* Lightbox Modal */}
-      {lightboxImg && (
-        <div
-          onClick={() => setLightboxImg(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm animate-in fade-in cursor-zoom-out"
-        >
-          <div className="relative max-w-2xl max-h-[85vh] rounded-2xl overflow-hidden bg-slate-900 border border-slate-700 shadow-2xl">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={lightboxImg} alt="Return defect" className="h-full w-full object-contain" />
-            <button
-              onClick={() => setLightboxImg(null)}
-              className="absolute top-3 right-3 rounded-full bg-black/60 p-2 text-white hover:bg-black"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-        </div>
-      )}
+      {lightboxImg && <PhotoLightbox src={lightboxImg} alt="Return defect" title="Return defect photo" onClose={() => setLightboxImg(null)} />}
 
       {showLogModal && (
         <LogReturnForm onClose={() => setShowLogModal(false)} onViewCustomer={(phone) => router.push(`/customers/${phone}`)}

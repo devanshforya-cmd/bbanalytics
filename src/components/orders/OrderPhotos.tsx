@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
-import Portal from '@/components/common/Portal';
 import StoredPhoto from '@/components/common/StoredPhoto';
+import PhotoLightbox from '@/components/common/PhotoLightbox';
 import { db } from '@/lib/db/db-service';
+import { dispatchPhotos } from '@/lib/dispatch-photos';
 import type { Dispatch, SecondaryOrder } from '@/lib/types';
 
 /** Every photo that belongs to a store order and its delivery, in one place. */
@@ -15,7 +15,7 @@ export function orderPhotos(dispatch?: Dispatch | null, order?: SecondaryOrder |
   return [
     linkedOrder?.orderPhotoUrl && { label: 'Order sheet', url: linkedOrder.orderPhotoUrl },
     linkedOrder?.proFormaUrl && { label: 'Pro-forma', url: linkedOrder.proFormaUrl },
-    linkedDispatch?.documentUrl && { label: 'Signed challan', url: linkedDispatch.documentUrl },
+    ...dispatchPhotos(linkedDispatch).map((url, i, all) => ({ label: all.length > 1 ? `Signed challan ${i + 1}` : 'Signed challan', url })),
     deliveryStop?.checkInPhotoUrl && { label: 'Photo at delivery check-in', url: deliveryStop.checkInPhotoUrl },
   ].filter((p): p is { label: string; url: string } => !!p && /^(https?:|data:|blob:|\/)/.test(p.url));
 }
@@ -35,15 +35,7 @@ export default function OrderPhotos({ dispatch, order, emptyText }: { dispatch?:
           </button>
         ))}
       </div>
-      {open && (
-        <Portal><div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4" role="dialog" aria-modal="true" aria-label={open.label} onClick={() => setOpen(null)}>
-          <div className="relative w-full max-w-3xl rounded-2xl bg-white p-2" onClick={(e) => e.stopPropagation()}>
-            <button type="button" onClick={() => setOpen(null)} aria-label="Close" className="absolute right-3 top-3 z-10 rounded-full bg-slate-900/70 p-1.5 text-white hover:bg-slate-900"><X className="h-5 w-5" /></button>
-            <p className="px-2 pb-2 text-sm font-semibold text-slate-900">{open.label}</p>
-            <div className="max-h-[80vh] overflow-hidden rounded-xl"><StoredPhoto src={open.url} alt={open.label} imgClassName="mx-auto max-h-[78vh] w-auto max-w-full object-contain" /></div>
-          </div>
-        </div></Portal>
-      )}
+      {open && <PhotoLightbox src={open.url} alt={open.label} title={open.label} onClose={() => setOpen(null)} />}
     </div>
   );
 }

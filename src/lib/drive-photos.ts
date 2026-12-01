@@ -73,13 +73,18 @@ export async function savePhotoToDrive(drive: drive_v3.Drive, rootId: string, fe
 
 const EXTENSION: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
 
-/** Every inline photo in a record, replaced by what `swap` returns for it. */
+/**
+ * Every inline photo in a record, replaced by what `swap` returns for it. The same photo appearing twice in
+ * one record (a main photo that is also first in a list) is saved once and both places get the same link.
+ */
 export async function replaceInlineFiles(value: unknown, swap: (dataUrl: string) => Promise<string | null>): Promise<{ value: unknown; changed: number }> {
   let changed = 0;
+  const swapped = new Map<string, string | null>();
   const walk = async (node: unknown): Promise<unknown> => {
     if (typeof node === 'string') {
       if (!isInlineFile(node)) return node;
-      const next = await swap(node);
+      if (!swapped.has(node)) swapped.set(node, await swap(node));
+      const next = swapped.get(node) ?? null;
       if (next) { changed += 1; return next; }
       return node;
     }

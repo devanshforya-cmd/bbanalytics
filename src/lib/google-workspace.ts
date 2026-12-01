@@ -106,6 +106,20 @@ export async function getGoogleWorkspace() {
   return { auth, connection: null, folderId: process.env.GOOGLE_DRIVE_FOLDER_ID || '', spreadsheetId: process.env.GOOGLE_SHEETS_SPREADSHEET_ID || '', mode: 'service-account' as const };
 }
 
+let workspaceMemo: { at: number; value: Awaited<ReturnType<typeof getGoogleWorkspace>> } | null = null;
+
+/**
+ * The same workspace, reused for a minute on a warm server. Opening photos asks for dozens of files at
+ * once; sharing one signed-in client means Google's access token is fetched once, not once per photo.
+ * Only for reading; anything that changes Drive or Sheets should use getGoogleWorkspace.
+ */
+export async function getGoogleWorkspaceCached(maxAgeMs = 60_000) {
+  if (workspaceMemo && Date.now() - workspaceMemo.at < maxAgeMs) return workspaceMemo.value;
+  const value = await getGoogleWorkspace();
+  workspaceMemo = { at: Date.now(), value };
+  return value;
+}
+
 export async function saveGoogleExportMetadata(metadata: NonNullable<GoogleConnection['lastExport']>) {
   const { error } = await supabaseAdmin.from('system_settings').upsert({ key: EXPORT_KEY, value: metadata, updated_at: new Date().toISOString() });
   if (error) throw new Error('Export metadata could not be saved.');

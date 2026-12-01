@@ -1,6 +1,7 @@
 'use client';
 
 import StoredPhoto from '@/components/common/StoredPhoto';
+import { FullPhoto } from '@/components/common/PhotoLightbox';
 import PagedList from '@/components/common/PagedList';
 import Portal from '@/components/common/Portal';
 import React, { useState, useMemo, useEffect } from 'react';
@@ -1059,15 +1060,14 @@ export default function DocumentsPage() {
 
             {/* Lightbox Body (Zoomable Image Canvas) */}
             <div className="relative flex-1 overflow-auto bg-slate-950 p-4 flex items-center justify-center select-none">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
+              <FullPhoto
                 src={lightboxDoc.photoUrls[lightboxImgIndex]}
                 alt="Full resolution document view"
                 style={{
                   transform: `scale(${lightboxZoom}) rotate(${lightboxRotation}deg)`,
                   transition: 'transform 0.2s ease-out',
                 }}
-                className="max-h-full max-w-full object-contain rounded shadow-2xl"
+                imgClassName="max-h-[70vh] max-w-full object-contain rounded shadow-2xl"
               />
             </div>
 

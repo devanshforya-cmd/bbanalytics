@@ -1,6 +1,7 @@
 'use client';
 
 import StoredPhoto from '@/components/common/StoredPhoto';
+import { FullPhoto } from '@/components/common/PhotoLightbox';
 import PagedList from '@/components/common/PagedList';
 import Portal from '@/components/common/Portal';
 import { confirmAction } from '@/components/common/confirm';
@@ -1216,11 +1217,7 @@ function FeedbackContent() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <img
-              src={lightboxImageUrl}
-              alt="Full Resolution Proof"
-              className="max-h-[80vh] max-w-full rounded-2xl shadow-2xl object-contain border border-white/10"
-            />
+            <FullPhoto src={lightboxImageUrl} alt="Full Resolution Proof" imgClassName="max-h-[80vh] max-w-full rounded-2xl shadow-2xl object-contain border border-white/10" />
           </div>
         </div></Portal>
       )}

@@ -1,7 +1,7 @@
 'use client';
 
 import StoredPhoto from '@/components/common/StoredPhoto';
-import Portal from '@/components/common/Portal';
+import PhotoLightbox from '@/components/common/PhotoLightbox';
 import React, { useState, useRef, useEffect } from 'react';
 import { compressImage, uploadImage, UploadResult, type PhotoFeature } from '@/lib/file-upload';
 import { trackUpload } from '@/lib/photo-capture';
@@ -275,14 +275,15 @@ export default function CameraCapture({
               key={`exist-${idx}`}
               className="group relative aspect-4/3 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shadow-2xs"
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
               <StoredPhoto src={url} alt={`Saved Photo ${idx + 1}`} imgClassName="w-full h-full object-cover" />
-              
-              <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1.5">
+              {/* Tapping the photo itself opens it large (hover is not available on a phone). */}
+              <button type="button" onClick={() => setLightboxUrl(url)} className="absolute inset-0 cursor-zoom-in" aria-label={`View saved photo ${idx + 1} large`} />
+
+              <div className="pointer-events-none absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 pointer-coarse:bg-transparent pointer-coarse:opacity-100 transition-opacity flex items-center justify-center gap-1.5 pointer-coarse:items-start pointer-coarse:justify-end pointer-coarse:p-1">
                 <button
                   type="button"
                   onClick={() => setLightboxUrl(url)}
-                  className="p-1.5 bg-white/90 hover:bg-white text-slate-800 rounded-lg text-xs font-bold transition shadow-xs"
+                  className="pointer-events-auto p-1.5 bg-white/90 hover:bg-white text-slate-800 rounded-lg text-xs font-bold transition shadow-xs"
                   aria-label="View large photo"
                 >
                   <Maximize2 className="w-3.5 h-3.5" />
@@ -291,7 +292,7 @@ export default function CameraCapture({
                   <button
                     type="button"
                     onClick={() => onRemoveExisting(idx)}
-                    className="p-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition shadow-xs"
+                    className="pointer-events-auto p-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition shadow-xs"
                     aria-label="Delete photo"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -336,13 +337,14 @@ export default function CameraCapture({
                   alt={`Captured Photo ${idx + 1}`}
                   className="w-full h-full object-cover"
                 />
+                <button type="button" onClick={() => setLightboxUrl(item.previewUrl)} className="absolute inset-0 cursor-zoom-in" aria-label={`View captured photo ${idx + 1} large`} />
 
-                {/* Hover overlay actions */}
-                <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1.5">
+                {/* Hover overlay actions (always shown on touch screens) */}
+                <div className="pointer-events-none absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 pointer-coarse:bg-transparent pointer-coarse:opacity-100 transition-opacity flex items-center justify-center gap-1.5 pointer-coarse:items-start pointer-coarse:justify-end pointer-coarse:p-1">
                   <button
                     type="button"
                     onClick={() => setLightboxUrl(item.previewUrl)}
-                    className="p-1.5 bg-white/90 hover:bg-white text-slate-800 rounded-lg text-xs font-bold transition shadow-xs"
+                    className="pointer-events-auto p-1.5 bg-white/90 hover:bg-white text-slate-800 rounded-lg text-xs font-bold transition shadow-xs"
                     aria-label="View large photo"
                   >
                     <Maximize2 className="w-3.5 h-3.5" />
@@ -350,7 +352,7 @@ export default function CameraCapture({
                   <button
                     type="button"
                     onClick={() => handleRemoveCaptured(idx)}
-                    className="p-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition shadow-xs"
+                    className="pointer-events-auto p-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition shadow-xs"
                     aria-label="Delete captured photo"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -375,31 +377,7 @@ export default function CameraCapture({
       )}
 
       {/* Lightbox Modal */}
-      {lightboxUrl && (
-        <Portal><div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs animate-in fade-in"
-          onClick={() => setLightboxUrl(null)}
-        >
-          <div
-            className="relative max-w-3xl max-h-[90vh] bg-white rounded-2xl overflow-hidden shadow-2xl p-2"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={() => setLightboxUrl(null)}
-              className="absolute top-4 right-4 z-10 bg-slate-900/70 hover:bg-slate-900 text-white rounded-full p-1.5 transition"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={lightboxUrl}
-              alt="Photo preview"
-              className="max-h-[80vh] w-auto max-w-full object-contain rounded-xl mx-auto"
-            />
-          </div>
-        </div></Portal>
-      )}
+      {lightboxUrl && <PhotoLightbox src={lightboxUrl} alt="Photo preview" title="Photo" onClose={() => setLightboxUrl(null)} />}
     </div>
   );
 }

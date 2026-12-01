@@ -1,6 +1,7 @@
 'use client';
 
 import StoredPhoto from '@/components/common/StoredPhoto';
+import { DELIVERY_PHOTO_LIMIT } from '@/lib/dispatch-photos';
 import Portal from '@/components/common/Portal';
 import React, { useState, useEffect } from 'react';
 import { capturePhoto } from '@/lib/photo-capture';
@@ -43,7 +44,7 @@ interface CheckInFlowProps {
   onConcludeStoreVisit: () => void;
   /** Orders to deliver at this stop. */
   deliveries?: Dispatch[];
-  onDeliver?: (dispatchId: string, photoUrl?: string) => void;
+  onDeliver?: (dispatchId: string, photoUrls?: string[]) => void;
   /** How precise the current reading is, in metres. */
   gpsAccuracy?: number;
   /** Ask the device for the location again. */
@@ -74,7 +75,7 @@ export default function CheckInFlow({
   // Orders the rider says were not handed over at this stop, with the reason.
   const [notDelivered, setNotDelivered] = useState<Record<string, string>>({});
   const [askAtCheckout, setAskAtCheckout] = useState(false);
-  const [challans, setChallans] = useState<Record<string, string>>({});
+  const [challans, setChallans] = useState<Record<string, string[]>>({});
   const [photoUrl, setPhotoUrl] = useState<string>('');
   const [savingPhoto, setSavingPhoto] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
@@ -363,9 +364,9 @@ export default function CheckInFlow({
                       </div>
                       {!done && (
                         <div className="mt-2">
-                          <CameraCapture folder="dispatches" label="Signed challan" sublabel="Optional. Photo of the challan the store signed." maxFiles={1}
-                            existingUrls={challans[d.id] ? [challans[d.id]] : []} onRemoveExisting={() => setChallans((c) => { const next = { ...c }; delete next[d.id]; return next; })}
-                            onUpload={(results) => setChallans((c) => ({ ...c, [d.id]: results[0]?.url || '' }))} />
+                          <CameraCapture folder="dispatches" label="Signed challan" sublabel={`Optional. Photo of the challan the store signed. Up to ${DELIVERY_PHOTO_LIMIT} photos.`} maxFiles={DELIVERY_PHOTO_LIMIT}
+                            existingUrls={challans[d.id] || []} onRemoveExisting={(index) => setChallans((c) => ({ ...c, [d.id]: (c[d.id] || []).filter((_, i) => i !== index) }))}
+                            onUpload={(results) => setChallans((c) => ({ ...c, [d.id]: [...(c[d.id] || []), ...results.map((r) => r.url).filter(Boolean)].slice(0, DELIVERY_PHOTO_LIMIT) }))} />
                         </div>
                       )}
                     </div>

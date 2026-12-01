@@ -14,6 +14,8 @@ import type {
   MarketingSend, Order, Product, ReturnEntry, SecondaryOrder, ShelfPhoto, StockCount, Visit, Retailer, Branch, Distributor, Task,
 } from '../types';
 import { PHOTO_COLUMNS, photoCells, photoLink } from '../photo-links';
+import { dispatchPhotos } from '../dispatch-photos';
+import { SHELF_PHOTO_LIMIT } from '../shelf-photos';
 import { channelLabel, channelOfDistributor, channelOfRetailer, missingDistributor } from '../store-channels';
 import { destinationName, dispatchStatus, statusLabel } from '../dispatch-flow';
 import { buildStoreLedger, type LedgerStore } from '../store-ledger';
@@ -189,10 +191,10 @@ export const DATASETS: DatasetDefinition[] = [
         rows.push([d.dispatchNumber || '', d.orderNumber || '', statusLabel(status), destinationName(d), d.branchName && d.distributorName !== d.branchName ? d.distributorName : '', d.fulfilledBy === 'DISTRIBUTOR' ? d.fulfillerName || 'Distributor' : 'Our warehouse',
           day(d.orderDateAd || d.createdAt), day(d.dispatchDateAd), bs(d.dispatchDateAd, d.dispatchDateBs), day(d.deliveredDateAd),
           lines.reduce((sum, line) => sum + (line.orderedQty ?? line.quantity ?? 0), 0), lines.reduce((sum, line) => sum + (line.quantity || 0), 0), value || '',
-          d.paymentTerms || '', day(d.paymentDueDateAd), d.paymentStatus || '', d.amountDue ?? '', d.createdBy, (d.edits || []).length || '', d.notes || '', photoLink(d.documentUrl)]);
+          d.paymentTerms || '', day(d.paymentDueDateAd), d.paymentStatus || '', d.amountDue ?? '', d.createdBy, (d.edits || []).length || '', d.notes || '', ...photoCells(dispatchPhotos(d), 2)]);
       }
       return { name: 'Dispatch orders', columns: [col('Dispatch'), col('Store order'), col('Status'), col('Going to'), col('Chain'), col('Delivered by'), col('Ordered (AD)'), col('Sent (AD)'), col('Sent (BS)'), col('Delivered (AD)'),
-        col('Units ordered', 'number'), col('Units sent', 'number'), col('Value (NPR)', 'money'), col('Payment terms'), col('Payment due (AD)'), col('Payment status'), col('Amount due', 'money'), col('Created by'), col('Corrections', 'number'), col('Notes'), photoCol('Challan photo')], rows };
+        col('Units ordered', 'number'), col('Units sent', 'number'), col('Value (NPR)', 'money'), col('Payment terms'), col('Payment due (AD)'), col('Payment status'), col('Amount due', 'money'), col('Created by'), col('Corrections', 'number'), col('Notes'), ...photoCols('Challan photo', 2)], rows };
     },
   },
   {
@@ -203,9 +205,9 @@ export const DATASETS: DatasetDefinition[] = [
       for (const d of s.dispatches) {
         const when = d.dispatchDateAd || d.orderDateAd || d.createdAt;
         if (!inRange(when, f) || !(storeMatch(f, d.storeId) || storeMatch(f, d.distributorId) || storeMatch(f, d.branchId))) continue;
-        for (const line of d.items) if (lineMatches(s, f, line)) rows.push([d.dispatchNumber || '', d.orderNumber || '', statusLabel(dispatchStatus(d)), day(d.dispatchDateAd), bs(d.dispatchDateAd, d.dispatchDateBs), destinationName(d), d.branchName && d.distributorName !== d.branchName ? d.distributorName : '', brandOf(s, line.brandCode), sub(lineSubBrandId(line, s.products)), line.productName, line.orderedQty ?? line.quantity, line.quantity, line.unitPrice ?? '', line.unitPrice ? line.unitPrice * line.quantity : '', d.paymentTerms || '', day(d.paymentDueDateAd), d.paymentStatus || '', d.createdBy, (d.edits || []).filter((e) => e.productId === line.productId).length || '', d.notes || '', photoLink(d.documentUrl)]);
+        for (const line of d.items) if (lineMatches(s, f, line)) rows.push([d.dispatchNumber || '', d.orderNumber || '', statusLabel(dispatchStatus(d)), day(d.dispatchDateAd), bs(d.dispatchDateAd, d.dispatchDateBs), destinationName(d), d.branchName && d.distributorName !== d.branchName ? d.distributorName : '', brandOf(s, line.brandCode), sub(lineSubBrandId(line, s.products)), line.productName, line.orderedQty ?? line.quantity, line.quantity, line.unitPrice ?? '', line.unitPrice ? line.unitPrice * line.quantity : '', d.paymentTerms || '', day(d.paymentDueDateAd), d.paymentStatus || '', d.createdBy, (d.edits || []).filter((e) => e.productId === line.productId).length || '', d.notes || '', ...photoCells(dispatchPhotos(d), 2)]);
       }
-      return { name: 'Dispatch lines', columns: [col('Dispatch'), col('Store order'), col('Status'), col('Sent (AD)'), col('Sent (BS)'), col('Going to'), col('Chain'), col('Brand'), col('Sub-brand'), col('Product'), col('Units ordered', 'number'), col('Units sent', 'number'), col('Rate (NPR)', 'money'), col('Value (NPR)', 'money'), col('Payment terms'), col('Payment due (AD)'), col('Payment status'), col('Created by'), col('Corrections', 'number'), col('Notes'), photoCol('Challan photo')], rows };
+      return { name: 'Dispatch lines', columns: [col('Dispatch'), col('Store order'), col('Status'), col('Sent (AD)'), col('Sent (BS)'), col('Going to'), col('Chain'), col('Brand'), col('Sub-brand'), col('Product'), col('Units ordered', 'number'), col('Units sent', 'number'), col('Rate (NPR)', 'money'), col('Value (NPR)', 'money'), col('Payment terms'), col('Payment due (AD)'), col('Payment status'), col('Created by'), col('Corrections', 'number'), col('Notes'), ...photoCols('Challan photo', 2)], rows };
     },
   },
   {
@@ -271,9 +273,9 @@ export const DATASETS: DatasetDefinition[] = [
   },
   {
     key: 'shelf_photos', label: 'Shelf photos', group: 'Stores (B2B)', dated: true, page: 'p.shelf_photos',
-    build: (s, f) => ({ name: 'Shelf photos', columns: [col('Date (AD)'), col('Date (BS)'), col('Store'), col('Officer'), col('Rack section'), ...photoCols('Before', 6), ...photoCols('After', 6)],
+    build: (s, f) => ({ name: 'Shelf photos', columns: [col('Date (AD)'), col('Date (BS)'), col('Store'), col('Officer'), col('Rack section'), ...photoCols('Before', SHELF_PHOTO_LIMIT), ...photoCols('After', SHELF_PHOTO_LIMIT)],
       rows: s.shelfPhotos.filter((p) => inRange(p.dateAd || p.createdAt, f) && storeMatch(f, p.entityId) && officerMatch(f, p.officerId))
-        .map((p) => [day(p.dateAd || p.createdAt), bs(p.dateAd, p.dateBs), p.storeName, p.officerName, p.rackSection || '', ...photoCells(p.beforePhotoUrls, 6), ...photoCells(p.afterPhotoUrls, 6)]) }),
+        .map((p) => [day(p.dateAd || p.createdAt), bs(p.dateAd, p.dateBs), p.storeName, p.officerName, p.rackSection || '', ...photoCells(p.beforePhotoUrls, SHELF_PHOTO_LIMIT), ...photoCells(p.afterPhotoUrls, SHELF_PHOTO_LIMIT)]) }),
   },
   {
     key: 'shelf_share', label: 'Shelf share checks', group: 'Stores (B2B)', dated: true, page: 'p.shelf_photos',

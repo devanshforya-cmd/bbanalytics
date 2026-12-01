@@ -116,6 +116,8 @@ import { deliveryStopChanges, deliveryStopId } from '../delivery-stops';
 import { DEFAULT_WORK_HOURS, inWorkHours, nepalClock, validateWorkHours, type WorkHours } from '../work-hours';
 import { attendanceId, atOffice, buildMonth, delayMinutes, distanceFromOffice, validateOfficeLocation, workedMinutes } from '../attendance';
 import { DEFAULT_ORDER_CONTROLS, validateOrderControls, type OrderControls } from '../order-controls';
+import { challanPhotoFields, DELIVERY_PHOTO_LIMIT } from '../dispatch-photos';
+import { limitShelfPhotos } from '../shelf-photos';
 import { canMoveTo, dispatchFromOrder, dispatchStatus, dispatchValue, paymentDueDate, repriceDispatch, statusLabel, type StoreRef } from '../dispatch-flow';
 
 export interface OrderRealtimeEvent {
@@ -2540,6 +2542,8 @@ export class DatabaseService {
   public recordShelfPhotos(photos: Omit<ShelfPhoto, 'id' | 'createdAt' | 'officerId' | 'officerName'>): ShelfPhoto {
     const item: ShelfPhoto = {
       ...photos,
+      beforePhotoUrls: limitShelfPhotos(photos.beforePhotoUrls),
+      afterPhotoUrls: limitShelfPhotos(photos.afterPhotoUrls),
       id: this.generateId('sp'),
       officerId: this.currentUser.id,
       officerName: this.currentUser.fullName,
@@ -2868,7 +2872,7 @@ export class DatabaseService {
    * Move a dispatch order to its next step. Dispatching stamps the date and starts the payment
    * clock; delivering stamps the delivery date. The store order follows on the server.
    */
-  public setDispatchStatus(dispatchId: string, status: DispatchStatus, details: { dateAd?: string; note?: string; documentUrl?: string } = {}): Dispatch {
+  public setDispatchStatus(dispatchId: string, status: DispatchStatus, details: { dateAd?: string; note?: string; documentUrl?: string; documentUrls?: string[] } = {}): Dispatch {
     const disp = this.dispatches.find((d) => d.id === dispatchId);
     if (!disp) throw new Error('This dispatch order was not found. Refresh and try again.');
     const from = dispatchStatus(disp);
@@ -2876,7 +2880,8 @@ export class DatabaseService {
     const day = details.dateAd || getTodayAd();
     disp.status = status;
     disp.statusHistory = [...(disp.statusHistory || []), { status, at: new Date().toISOString(), byName: this.currentUser.fullName, ...(details.note ? { note: details.note } : {}) }];
-    if (details.documentUrl) disp.documentUrl = details.documentUrl;
+    const photos = challanPhotoFields(details.documentUrls?.length ? details.documentUrls : details.documentUrl, 4);
+    if (photos.documentUrl) { disp.documentUrl = photos.documentUrl; disp.documentUrls = photos.documentUrls; }
     if (status === 'DISPATCHED') {
       disp.dispatchDateAd = day;
       disp.dispatchDateBs = adToBs(`${day}T12:00:00`).formatted;
@@ -3021,11 +3026,11 @@ export class DatabaseService {
   }
 
   /** The rider marks their delivery done from their day plan. A packed order is dispatched first. */
-  public completeDelivery(dispatchId: string, note?: string, documentUrl?: string): Dispatch {
+  public completeDelivery(dispatchId: string, note?: string, photos?: string | string[]): Dispatch {
     const disp = this.dispatches.find((d) => d.id === dispatchId);
     if (!disp) throw new Error('This delivery was not found. Refresh and try again.');
     if (dispatchStatus(disp) === 'ORDER_RECEIVED' || dispatchStatus(disp) === 'PACKED') this.setDispatchStatus(dispatchId, 'DISPATCHED', { note: 'Picked up for delivery' });
-    const done = this.setDispatchStatus(dispatchId, 'DELIVERED', { note: note || `Delivered by ${this.currentUser.fullName}`, ...(documentUrl ? { documentUrl } : {}) });
+    const done = this.setDispatchStatus(dispatchId, 'DELIVERED', { note: note || `Delivered by ${this.currentUser.fullName}`, ...challanPhotoFields(photos, DELIVERY_PHOTO_LIMIT) });
     // Marked from the job list without checking in: a delivery-only stop with nothing left is done.
     const today = getTodayAd();
     for (const beat of this.beatItems) {

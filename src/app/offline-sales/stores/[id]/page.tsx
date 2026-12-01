@@ -2,6 +2,7 @@
 
 import { hasCreditLimit } from '@/lib/payment-terms';
 import StoredPhoto from '@/components/common/StoredPhoto';
+import PhotoLightbox from '@/components/common/PhotoLightbox';
 import PagedList from '@/components/common/PagedList';
 import Portal from '@/components/common/Portal';
 import Money, { canSeeMoney } from '@/components/common/Money';
@@ -1233,27 +1234,7 @@ export default function StoreDetailPage() {
       )}
 
       {/* Photo Lightbox */}
-      {lightboxPhoto && (
-        <div
-          onClick={() => setLightboxPhoto(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
-        >
-          <div className="relative max-w-3xl w-full">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={lightboxPhoto}
-              alt="Shelf"
-              className="max-h-[85vh] w-full object-contain rounded-xl shadow-2xl"
-            />
-            <button
-              onClick={() => setLightboxPhoto(null)}
-              className="absolute -top-3 -right-3 rounded-full bg-rose-600 p-1.5 text-white shadow-lg hover:bg-rose-700"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      )}
+      {lightboxPhoto && <PhotoLightbox src={lightboxPhoto} alt="Shelf" title="Shelf photo" onClose={() => setLightboxPhoto(null)} />}
       </div>
       {brandsOpen && <StoreBrandsModal target={{ type: store.type === 'BRANCH' ? 'BRANCH' : store.type === 'DISTRIBUTOR' ? 'DISTRIBUTOR' : 'RETAILER', id: store.id, name: store.name, codes: store.brandCodes || [], outletCount: chainOutlets.length }} onClose={() => setBrandsOpen(false)} onSaved={() => refresh((v) => v + 1)} />}
       {locationOpen && <SetLocationModal type={store.type === 'BRANCH' ? 'BRANCH' : store.type === 'DISTRIBUTOR' ? 'DISTRIBUTOR' : 'RETAILER'} id={store.id} name={store.name} lat={store.coordinates?.lat} lng={store.coordinates?.lng} onClose={() => setLocationOpen(false)} onSaved={() => refresh((v) => v + 1)} />}

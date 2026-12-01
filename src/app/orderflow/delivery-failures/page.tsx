@@ -22,6 +22,7 @@ import { toast } from '@/components/common/Toast';
 import LogFailureForm from './components/LogFailureForm';
 import { displayDocumentId, matchesDocumentId } from '@/lib/document-ids';
 import CameraCapture from '@/components/common/CameraCapture';
+import { FullPhoto } from '@/components/common/PhotoLightbox';
 import {
   TruckIcon,
   Plus,
@@ -1030,12 +1031,7 @@ export default function DeliveryFailuresPage() {
 
             {/* Photo Preview */}
             <div className="rounded-xl overflow-hidden border border-slate-200 bg-slate-900 aspect-video relative flex items-center justify-center">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={selectedPodProof.proof.photoUrl}
-                alt="Delivery Proof"
-                className="max-h-full max-w-full object-contain"
-              />
+              <FullPhoto src={selectedPodProof.proof.photoUrl} alt="Delivery Proof" imgClassName="max-h-64 max-w-full object-contain" />
               <div className="absolute bottom-2 left-2 bg-black/60 text-white text-[11px] px-2 py-0.5 rounded font-mono">
                 Handover evidence verified
               </div>

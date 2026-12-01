@@ -7,6 +7,7 @@ import { buildWorkbook, downloadWorkbook, type Column, type Sheet } from './xlsx
 import { destinationName, dispatchStatus, statusLabel } from '../dispatch-flow';
 import { productLabel, subBrandName } from '../sub-brands';
 import { photoLink } from '../photo-links';
+import { dispatchPhotos } from '../dispatch-photos';
 
 const fileSafe = (text: string) => text.replace(/[^\w.-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'record';
 
@@ -34,7 +35,7 @@ export function dispatchWorkbookSheets(dispatch: Dispatch, products: Product[], 
     ['Delivered by', dispatch.fulfilledBy === 'DISTRIBUTOR' ? dispatch.fulfillerName || 'Distributor' : 'Our warehouse'],
     ['Ordered on', dispatch.orderDateAd || dispatch.createdAt?.slice(0, 10)], ['Sent on', dispatch.dispatchDateAd ? `${dispatch.dispatchDateAd} (${dispatch.dispatchDateBs})` : ''],
     ['Delivered on', dispatch.deliveredDateAd], ['Payment terms', dispatch.paymentTerms], ['Payment due', dispatch.paymentDueDateAd],
-    ['Notes', dispatch.notes], ['Signed challan', photoLink(dispatch.documentUrl)],
+    ['Notes', dispatch.notes], ['Signed challan', photoLink(dispatchPhotos(dispatch)[0])], ['Signed challan 2', photoLink(dispatchPhotos(dispatch)[1])],
   ]);
   return [{ name: dispatch.dispatchNumber || 'Dispatch', intro: head, columns, rows: [...rows, totals] }];
 }
