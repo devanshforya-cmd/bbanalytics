@@ -1,6 +1,6 @@
 'use client';
 
-import { deliveryRiders, isFieldOfficer } from '@/lib/staff-roles';
+import { deliveryRiders, jobAssignees } from '@/lib/staff-roles';
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { Banknote, FileText, Truck, CheckSquare, Wallet } from 'lucide-react';
@@ -65,7 +65,7 @@ const TO_TASK_PRIORITY: Record<StopPriority, Priority> = { HIGH: 'HIGH', MEDIUM:
 export function AssignJobPanel({ onClose, onSaved, defaultOfficerId }: { onClose: () => void; onSaved: (task: Task) => void; defaultOfficerId?: string }) {
   const me = db.getCurrentUser();
   const visibleOfficers = db.visibleOwners(db.getCurrentUser(), 'beat_plans');
-  const staff = db.getUsers().filter((user) => isFieldOfficer(user) && (!visibleOfficers || visibleOfficers.has(user.id))).sort((a, b) => a.fullName.localeCompare(b.fullName));
+  const staff = jobAssignees(db.getUsers(), visibleOfficers);
   const [officerId, setOfficerId] = useState(defaultOfficerId && staff.some((user) => user.id === defaultOfficerId) ? defaultOfficerId : (staff.find((user) => user.role === 'SALES_OFFICER') || staff[0])?.id || '');
   const [kind, setKind] = useState<NonNullable<Task['kind']>>('CASH_CLEARING');
   const [title, setTitle] = useState('');

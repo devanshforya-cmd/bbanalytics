@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makesLoop, managerIdsOf, teamIdsOf } from '../src/lib/team.ts';
-import { deliveryRiders, isFieldOfficer, roleLabel } from '../src/lib/staff-roles.ts';
+import { deliveryRiders, isFieldOfficer, jobAssignees, roleLabel } from '../src/lib/staff-roles.ts';
 import { canReadWorkspaceRecord, canWriteWorkspaceRecord } from '../src/lib/db/workspace-policy.ts';
 import { dayPlan } from '../src/lib/weekly-beat.ts';
 import { linesChanged, orderFromDispatch, repriceDispatch } from '../src/lib/dispatch-flow.ts';
@@ -152,4 +152,23 @@ test('the balance sheet tells opening stock, stock billed through the system, an
   assert.equal(row('b').openingToDate, 6);
   assert.equal(row('b').opening, 6);
   assert.equal(row('b').notBilledToDate, 0);
+});
+
+test('giving a rider a job lists every sales person on the beat plan, not only those limited to their own stores', () => {
+  const field = { id: 'r1', name: 'Field sales officer' };
+  const bikram = person('Bikram Nepali', { customPermissions: perms({ beat_plans: { scope: 'OWN' } }, field) });
+  const parthak = person('Parthak', { customPermissions: perms({ beat_plans: { scope: 'OWN' } }, field) });
+  // Same role, but his own beat plan access was set to "all": he counts as a route planner, yet still works the field.
+  const krishna = person('Krishna Budhathoki', { customPermissions: perms({ beat_plans: { scope: 'ALL' } }, field) });
+  const manager = person('Aayush Thami', { customPermissions: perms({ beat_plans: { scope: 'ALL' } }, { id: 'r2', name: 'Manager' }) });
+  const d2c = person('Salina Gautam', { customPermissions: { _v: 2, beat_plans: { access: 'HIDDEN', scope: null, actions: [] } } });
+  const admin = person('Devansh', { isSuperAdmin: true, role: 'SUPER_ADMIN' });
+  const gone = person('Left', { active: false, customPermissions: perms({ beat_plans: { scope: 'OWN' } }) });
+  const everyone = [admin, parthak, d2c, krishna, bikram, manager, gone];
+  assert.deepEqual(jobAssignees(everyone).map((u) => u.id), ['Aayush Thami', 'Bikram Nepali', 'Krishna Budhathoki', 'Parthak'], 'sorted by name; no admins, D2C staff without a beat plan, or people who left');
+  // The old list (field officers only) was what showed just two.
+  assert.deepEqual(everyone.filter((u) => isFieldOfficer(u)).map((u) => u.id), ['Parthak', 'Bikram Nepali']);
+  // A manager who only sees their team can only give jobs inside it.
+  assert.deepEqual(jobAssignees(everyone, new Set(['Parthak', 'Krishna Budhathoki'])).map((u) => u.id), ['Krishna Budhathoki', 'Parthak']);
+  assert.deepEqual(jobAssignees(everyone, null).length, 4);
 });

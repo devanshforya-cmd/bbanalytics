@@ -29,6 +29,15 @@ export function roleLabel(user: Partial<User> | null | undefined): string {
   return ({ SALES_OFFICER: 'Sales officer', BRAND_MANAGER: 'Brand manager', OFFICE_STAFF: 'Office staff', STAFF: 'Staff', VIEWER: 'Viewer', ADMIN: 'Admin' } as Record<string, string>)[user.role || ''] || 'Staff';
 }
 
+/**
+ * People a job can be given to: everyone who works from the beat plan, field officers and sales staff
+ * whose own access is set to "all" (so they count as route planners) alike. Limited to the people the
+ * person giving the job can see, when `visible` is given (null or undefined means everyone).
+ */
+export function jobAssignees<T extends Parameters<typeof isFieldOfficer>[0] & { id: string; fullName: string }>(users: T[], visible?: Set<string> | null): T[] {
+  return deliveryRiders(users).filter((user) => !visible || visible.has(user.id));
+}
+
 /** People a delivery can be given to: field staff and anyone who works from the beat plan. */
 export function deliveryRiders<T extends Parameters<typeof isFieldOfficer>[0] & { id: string; fullName: string }>(users: T[]): T[] {
   return users.filter((user) => user && user.active !== false && !isSuperAdmin(user) && (isFieldOfficer(user) || hasAccess(user, 'beat_plans')))
