@@ -2514,10 +2514,8 @@ export class DatabaseService {
       };
       this.staffLiveLocations.push(staff);
     } else {
-      if (staff.currentLat && staff.currentLng) {
-        const deltaM = this.calculateDistance(staff.currentLat, staff.currentLng, lat, lng);
-        staff.todayDistanceKm = Math.round((staff.todayDistanceKm + deltaM / 1000) * 10) / 10;
-      }
+      // Kilometres and time at a store are worked out from the stored trail on the server
+      // (see gps-analysis.ts); adding up raw steps here would count GPS jitter as travel.
       staff.currentLat = lat;
       staff.currentLng = lng;
       staff.lastPingTimestamp = pingTimestamp || new Date().toISOString();
@@ -2527,15 +2525,7 @@ export class DatabaseService {
       }
     }
 
-    if (storeName) {
-      staff.currentStoreName = storeName;
-      staff.timeAtCurrentStoreMinutes = 1;
-      staff.todayRoute.push({
-        storeName,
-        arrivedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        status: 'IN_PROGRESS',
-      });
-    }
+    if (storeName) staff.currentStoreName = storeName;
 
     // Ephemeral GPS pings update live state directly without clogging offline queue
 

@@ -13,7 +13,7 @@ Initial recovery commit: `31c6a9116c829694273336b687442bff013bed33`. The latest 
 - Seven live HTTPS checks passed: database/auth health, denied anonymous reads, secure admin login, saved record reload, stale-version rejection, Google configuration status, and test-record cleanup.
 - Production dependency audit: zero known vulnerabilities. The build retains 33 lint warnings and no lint errors.
 
-Google OAuth credentials and consent are still required before Drive uploads and Sheets exports work. Physical GPS/background capture and lock-screen notification display require a real-device test. Native GPS pairing and Web Push server delivery are implemented; follow [GPS setup](docs/GPS_SETUP.md) and [push setup](docs/PUSH_NOTIFICATIONS.md). CSV batch rollback, scheduled email and offsite backups remain unavailable.
+Google OAuth credentials and consent are still required before Drive uploads and Sheets exports work. Physical GPS/background capture and lock-screen notification display require a real-device test. Native GPS pairing (OwnTracks, with Traccar as an alternative) and Web Push server delivery are implemented; follow [GPS setup](docs/GPS_SETUP.md) and [push setup](docs/PUSH_NOTIFICATIONS.md). CSV batch rollback, scheduled email and offsite backups remain unavailable.
 
 ## Runtime configuration
 

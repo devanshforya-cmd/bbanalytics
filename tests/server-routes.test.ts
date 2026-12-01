@@ -145,6 +145,49 @@ function loadHandlerRoute(route: string, workspace: Record<string, unknown>, sto
   return routeModule.exports;
 }
 
+test('a late fix from a phone that was offline reaches the trail but never moves the live position back', async () => {
+  const trail: Record<string, any>[] = [];
+  let livePosition = { created_at: '2026-10-29T10:30:00.000Z' };
+  let liveWrites = 0;
+  const storage = { from: (table: string) => table === 'gps_track'
+    ? { upsert: async (row: Record<string, any>) => { trail.push(row); return { error: null }; } }
+    : { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: livePosition, error: null }) }) }),
+        update: () => { liveWrites++; return { eq: () => ({ eq: () => ({ select: async () => ({ data: [], error: null }) }) }) }; },
+        insert: () => { liveWrites++; return { select: async () => ({ data: [], error: null }) }; } } };
+  const gps = loadGpsServer(storage) as { saveTrustedGps: (...args: any[]) => Promise<{ saved: boolean }> };
+  const old = { lat: 27.7, lng: 85.3, capturedAt: '2026-10-29T10:05:00.000Z', accuracy: 22 };
+  const result = await gps.saveTrustedGps(user, old, 'IN_TRANSIT', undefined, 64, { source: 'owntracks', speedKmh: 18, trigger: 'p', conn: 'w' });
+  assert.equal(result.saved, false);
+  assert.equal(liveWrites, 0);
+  assert.equal(trail.length, 1);
+  assert.deepEqual({ ...trail[0] }, { officer_id: user.id, lat: 27.7, lng: 85.3, accuracy_m: 22, captured_at: old.capturedAt, speed_kmh: 18, battery: 64, source: 'owntracks', trigger: 'p', conn: 'w' });
+});
+
+test('a trail write that fails is not acknowledged, so the phone keeps the fix and retries', async () => {
+  const storage = { from: () => ({ upsert: async () => ({ error: { code: '57014' } }), select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) }) };
+  const gps = loadGpsServer(storage) as { saveTrustedGps: (...args: any[]) => Promise<{ saved: boolean }> };
+  await assert.rejects(() => gps.saveTrustedGps(user, { lat: 27.7, lng: 85.3, capturedAt: '2026-10-29T10:01:00.000Z' }, 'IN_TRANSIT'), (error: any) => error.status === 503);
+});
+
+test('browser positions step aside while the phone app is reporting, and resume when it stops', async () => {
+  const trail: Record<string, any>[] = [];
+  let current: { created_at: string; source: string } = { created_at: '2026-10-29T10:00:30.000Z', source: 'owntracks' };
+  const storage = { from: (table: string) => table === 'gps_track'
+    ? { upsert: async (row: Record<string, any>) => { trail.push(row); return { error: null }; } }
+    : { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: current, error: null }) }) }),
+        update: () => ({ eq: () => ({ eq: () => ({ select: async () => ({ data: [{ id: 'p', created_at: '2026-10-29T10:05:00.000Z' }], error: null }) }) }) }) } };
+  const gps = loadGpsServer(storage) as { saveTrustedGps: (...args: any[]) => Promise<{ saved: boolean; skipped?: string }> };
+  const nearby = await gps.saveTrustedGps(user, { lat: 27.7, lng: 85.3, capturedAt: '2026-10-29T10:01:00.000Z' }, 'IN_TRANSIT', undefined, undefined, { source: 'browser' });
+  assert.equal(nearby.skipped, 'phone-app');
+  assert.equal(trail.length, 0);
+  const later = await gps.saveTrustedGps(user, { lat: 27.7, lng: 85.3, capturedAt: '2026-10-29T10:05:00.000Z' }, 'IN_TRANSIT', undefined, undefined, { source: 'browser' });
+  assert.equal(later.saved, true);
+  assert.equal(trail.length, 1, 'the phone app went quiet, so the browser fix is kept');
+  current = { created_at: '2026-10-29T10:00:30.000Z', source: 'browser' };
+  await gps.saveTrustedGps(user, { lat: 27.7, lng: 85.3, capturedAt: '2026-10-29T10:01:00.000Z' }, 'IN_TRANSIT', undefined, undefined, { source: 'browser' });
+  assert.equal(trail.length, 2, 'a browser fix is never skipped because of another browser fix');
+});
+
 function taskRequest(body: Record<string, unknown>) {
   return new Request('https://example.test/api/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 }
@@ -157,6 +200,7 @@ test('GPS save retries concurrent insert/update races and refuses acknowledgemen
   const fix = { lat: 27.7, lng: 85.3, capturedAt: '2026-10-29T10:01:00.000Z' };
   const storage = { from: () => ({
     select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: ++reads === 1 ? null : { created_at: previousAt }, error: null }) }) }),
+    upsert: async () => ({ error: null }),
     insert: () => ({ select: async () => { inserts++; return { data: null, error: { code: '23505' } }; } }),
     update: () => ({ eq: () => ({ eq: () => ({ select: async () => { updates++; return { data: updates === 1 ? [] : [{ id: 'ping', created_at: fix.capturedAt }], error: null }; } }) }) }),
   }) };
@@ -164,6 +208,7 @@ test('GPS save retries concurrent insert/update races and refuses acknowledgemen
   assert.equal((await gps.saveTrustedGps(user, fix, 'IN_TRANSIT')).saved, true);
   assert.equal(reads, 3); assert.equal(inserts, 1); assert.equal(updates, 2);
   const alwaysRacing = { from: () => ({
+    upsert: async () => ({ error: null }),
     select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { created_at: previousAt }, error: null }) }) }),
     update: () => ({ eq: () => ({ eq: () => ({ select: async () => ({ data: [], error: null }) }) }) }),
   }) };
@@ -270,7 +315,10 @@ test('GPS POST writes only the authenticated officer, rejects null coordinates a
   process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-key';
   try {
     const saved: Record<string, any>[] = [];
+    const trail: Record<string, any>[] = [];
     const storage = { from: (table: string) => {
+      // Every fix goes to the trail first, then replaces the live position.
+      if (table === 'gps_track') return { upsert: async (row: Record<string, any>) => { trail.push(row); return { error: null }; } };
       assert.equal(table, 'gps_pings');
       return {
         select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
@@ -294,6 +342,9 @@ test('GPS POST writes only the authenticated officer, rejects null coordinates a
     assert.equal(saved[0].officer_name, user.fullName);
     assert.equal(saved[0].battery_level, 0);
     assert.ok(Number.isFinite(Date.parse(saved[0].created_at)));
+    assert.equal(trail.length, 1, 'the fix is also kept in the trail');
+    assert.equal(trail[0].officer_id, user.id);
+    assert.equal(trail[0].source, 'browser');
   } finally {
     if (previousUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL; else process.env.NEXT_PUBLIC_SUPABASE_URL = previousUrl;
     if (previousKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY; else process.env.SUPABASE_SERVICE_ROLE_KEY = previousKey;

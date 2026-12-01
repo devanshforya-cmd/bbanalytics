@@ -28,7 +28,7 @@ export async function POST(request: Request) {
     const capturedAt = body.capturedAt === undefined ? new Date().toISOString() : body.capturedAt;
     if (typeof capturedAt !== 'string' || !freshGpsFix({ lat, lng, capturedAt })) throw new ApiInputError('A fresh device GPS fix is required.');
     const accuracy = typeof body.accuracy === 'number' && Number.isFinite(body.accuracy) && body.accuracy >= 0 && body.accuracy <= 100000 ? body.accuracy : undefined;
-    const result = await saveTrustedGps(auth.user, { lat, lng, capturedAt, ...(accuracy !== undefined ? { accuracy } : {}) }, body.status || 'IN_TRANSIT', typeof body.currentStoreName === 'string' ? body.currentStoreName : undefined, body.batteryLevel);
+    const result = await saveTrustedGps(auth.user, { lat, lng, capturedAt, ...(accuracy !== undefined ? { accuracy } : {}) }, body.status || 'IN_TRANSIT', typeof body.currentStoreName === 'string' ? body.currentStoreName : undefined, body.batteryLevel, { source: 'browser' });
     return NextResponse.json({ success: true, data: result });
   } catch (error) { return apiFailure(error, 'GPS ping could not be saved.'); }
 }

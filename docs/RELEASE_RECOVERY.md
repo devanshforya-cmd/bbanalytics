@@ -4,7 +4,7 @@
 
 The GPS/push/channel/area-selling update passed 112 automated tests, TypeScript and an optimized production build (33 existing lint warnings, no lint errors). Seventeen real HTTP/Supabase groups passed, including native GPS pairing, uploaded positions, stale protection, rotation, off-duty pause and revocation; push subscription ownership, public-key status, private-key secrecy, same-origin protection, endpoint validation and removal. The push storage tables have RLS enabled with no anonymous/authenticated grants. The production dependency audit reports zero known vulnerabilities. A browser check saved, renamed and removed a temporary channel, with confirmed sync.
 
-GPS now works across authenticated app routes with explicit sharing controls and a user-bound retry queue. Native background capture uses the paired Traccar Client receiver; see [GPS_SETUP.md](GPS_SETUP.md). Store/check-in coordinates are no longer invented when capture fails. Actual phone reception/background permissions remain a device test.
+GPS now works across authenticated app routes with explicit sharing controls and a user-bound retry queue. Native background capture uses the OwnTracks receiver (Traccar still works); see [GPS_SETUP.md](GPS_SETUP.md). Store/check-in coordinates are no longer invented when capture fails. Actual phone reception/background permissions remain a device test.
 
 Web Push runtime keys and protected subscription storage are configured. Profile controls register each device and request a test send. Persisted work notifications trigger delivery and deduplicated retries. Provider acceptance does not prove display; actual lock-screen display remains to be confirmed on the intended devices. See [PUSH_NOTIFICATIONS.md](PUSH_NOTIFICATIONS.md).
 

@@ -1,9 +1,6 @@
 import { readWorkspaceResetState } from '@/lib/db/workspace-reset-server';
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/db/supabase-server';
-import { mapStoredUser } from '@/lib/db/server-workspace';
-import { hasAccess } from '@/lib/permissions';
+import { authenticateDevice } from '@/lib/gps-device';
 import { parseNativeFix } from '@/lib/gps-validation';
 import { inServerWorkHours, saveTrustedGps } from '@/lib/gps-server';
 import { isFieldOfficer } from '@/lib/staff-roles';
@@ -34,23 +31,14 @@ async function receive(request: Request) {
       }
       for (const [key, value] of new URLSearchParams(body)) params.set(key, value);
     }
-    const identifier = params.get('id') || params.get('deviceid') || '';
-    const match = /^([A-Za-z0-9_-]{1,100})\.[A-Za-z0-9_-]{43}$/.exec(identifier);
-    if (!match) return response(401, 'Unknown device');
-    const { data: pairing, error: pairingError } = await supabaseAdmin.from('system_settings').select('value').eq('key', `gps_device_v1_${match[1]}`).maybeSingle();
-    if (pairingError) return response(503, 'Storage unavailable');
-    const hash = pairing?.value?.hash;
-    if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash) || Date.parse(pairing?.value?.expiresAt || '') <= Date.now() || !Number.isFinite(Date.parse(pairing?.value?.expiresAt || '')) || !timingSafeEqual(Buffer.from(hash, 'hex'), createHash('sha256').update(identifier).digest())) return response(401, 'Unknown device');
-    const { data: row, error: userError } = await supabaseAdmin.from('users').select('*').eq('id', match[1]).maybeSingle();
-    if (userError) return response(503, 'Storage unavailable');
-    if (!row) return response(401, 'Unknown device');
-    const user = mapStoredUser(row);
-    if (user.active === false || row.active === false || !hasAccess(user, 'beat_plans')) return response(403, 'Device access revoked');
+    const device = await authenticateDevice(params.get('id') || params.get('deviceid') || '');
+    if (!device.ok) return response(device.status, device.message);
+    const user = device.user;
     const working = await inServerWorkHours(user, isFieldOfficer(user));
     if (!working && (user.dutyStatus === 'OFFLINE' || user.dutyStatus === 'ON_LEAVE')) return response(200, 'Duty ended; position not stored');
     let fix;
     try { fix = parseNativeFix(params); } catch { return response(400, 'Invalid position or timestamp'); }
-    await saveTrustedGps(user, fix, user.dutyStatus === 'ON_BREAK' && !working ? 'IDLE' : 'IN_TRANSIT', undefined, fix.batteryLevel);
+    await saveTrustedGps(user, fix, user.dutyStatus === 'ON_BREAK' && !working ? 'IDLE' : 'IN_TRANSIT', undefined, fix.batteryLevel, { source: 'traccar' });
     return response(200, 'OK');
   } catch { return response(503, 'GPS receiver temporarily unavailable'); }
 }

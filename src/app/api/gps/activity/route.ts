@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { requireFeatureAccess } from '@/lib/auth-guard';
-import { supabaseAdmin } from '@/lib/db/supabase-server';
 import { openServerWorkspace } from '@/lib/db/server-workspace';
-import { nepalDayStart, travelByDay } from '@/lib/field-activity';
+import type { DayTravel } from '@/lib/field-activity';
+import { placesFor, summariesFor } from '@/lib/gps-track-server';
 import { ApiInputError, apiFailure, scopeOfficerIds } from '../../_workspace';
 
 export const dynamic = 'force-dynamic';
@@ -10,7 +10,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DAYS = 93;
 
 /**
- * Kilometres travelled and first/last GPS position per person per day, for the people this
+ * Kilometres travelled (from the cleaned trail) and first/last GPS position per person per day, for the people this
  * account can see on staff scorecards. ?from=YYYY-MM-DD&to=YYYY-MM-DD (Nepal days, at most 93).
  */
 export async function GET(request: Request) {
@@ -25,21 +25,12 @@ export async function GET(request: Request) {
     const { db } = await openServerWorkspace(auth.user);
     const visible = scopeOfficerIds(db, auth.user, 'staff_scorecards');
     const ids = db.getUsers().filter((user) => !visible || visible.has(user.id)).map((user) => user.id);
-    const start = nepalDayStart(from);
-    const end = nepalDayStart(new Date(Date.parse(`${to}T00:00:00Z`) + 86400000).toISOString().slice(0, 10));
-    const rows: { officer_id: string; lat: number; lng: number; captured_at: string; accuracy_m: number | null }[] = [];
-    for (let i = 0; i < ids.length; i += 200) {
-      const batch = ids.slice(i, i + 200);
-      // The database returns at most 1,000 rows per request: page through every point.
-      for (let offset = 0; offset < 500000; offset += 1000) {
-        const { data, error } = await supabaseAdmin.from('gps_track').select('officer_id,lat,lng,captured_at,accuracy_m')
-          .in('officer_id', batch).gte('captured_at', start).lt('captured_at', end)
-          .order('captured_at', { ascending: true }).order('id', { ascending: true }).range(offset, offset + 999);
-        if (error) return NextResponse.json({ success: false, error: 'Travel data could not be loaded.' }, { status: 503 });
-        rows.push(...(data || []));
-        if (!data || data.length < 1000) break;
-      }
-    }
-    return NextResponse.json({ success: true, data: travelByDay(rows) }, { headers: { 'Cache-Control': 'private, no-store' } });
+    // The same cleaned trail the live map uses: jitter-free kilometres, not a raw sum of GPS steps.
+    const places = placesFor(db);
+    const deadline = Date.now() + 20000;
+    let result = await summariesFor(ids, from, to, places);
+    while (result.incomplete && Date.now() < deadline) result = await summariesFor(ids, from, to, places);
+    const data: DayTravel[] = result.rows.map((row) => ({ officerId: row.officerId, day: row.day, km: row.km, firstAt: row.firstAt || '', lastAt: row.lastAt || '', points: row.fixesUsed }));
+    return NextResponse.json({ success: true, data, incomplete: result.incomplete }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) { return apiFailure(error, 'Travel data could not be loaded.'); }
 }
