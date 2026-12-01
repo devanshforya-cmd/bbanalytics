@@ -75,6 +75,7 @@ export default function BeatPlanPage() {
   const [showStoreActionDashboard, setShowStoreActionDashboard] = useState(false);
   const [shelfCamera, setShelfCamera] = useState<'before' | 'after' | null>(null);
   const [showCheckOutSummary, setShowCheckOutSummary] = useState(false);
+  const [checkingOut, setCheckingOut] = useState(false);
   const [completedActions, setCompletedActions] = useState<Set<string>>(new Set());
   const [activeCheckInTime, setActiveCheckInTime] = useState<string>('');
   const [targetBeat, setTargetBeat] = useState<BeatItem | null>(null);
@@ -561,17 +562,25 @@ export default function BeatPlanPage() {
   // Conclude store stop
   const handleConcludeStoreVisit = () => {
     if (!targetBeat) return;
-    db.checkOutBeat(
-      targetBeat.id,
-      undefined,
-      freshGpsFix(currentGpsCoords) ? currentGpsCoords.lat : undefined,
-      freshGpsFix(currentGpsCoords) ? currentGpsCoords.lng : undefined
-    );
-    const completedBeat = db.getTodayBeat(currentUser.id).find((beat) => beat.id === targetBeat.id) || targetBeat;
-    setTargetBeat(completedBeat);
-    setBeatItems(db.getTodayBeat(currentUser.id));
-    setShowStoreActionDashboard(false);
-    setShowCheckOutSummary(true);
+    // Show loading overlay immediately so the screen never goes blank
+    setCheckingOut(true);
+    // Use requestAnimationFrame to let the loading overlay paint before running DB work
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        db.checkOutBeat(
+          targetBeat.id,
+          undefined,
+          freshGpsFix(currentGpsCoords) ? currentGpsCoords.lat : undefined,
+          freshGpsFix(currentGpsCoords) ? currentGpsCoords.lng : undefined
+        );
+        const completedBeat = db.getTodayBeat(currentUser.id).find((beat) => beat.id === targetBeat.id) || targetBeat;
+        setTargetBeat(completedBeat);
+        setBeatItems(db.getTodayBeat(currentUser.id));
+        setShowStoreActionDashboard(false);
+        setShowCheckOutSummary(true);
+        setCheckingOut(false);
+      }, 0);
+    });
   };
 
   const handleProceedNextStore = () => {
@@ -791,6 +800,16 @@ export default function BeatPlanPage() {
             } catch (error) { toast.error(error instanceof Error ? error.message : 'Not saved.'); }
           }}
         />
+
+        {/* Checkout loading overlay — covers the gap between dashboard close and summary open */}
+        {checkingOut && (
+          <Portal>
+            <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white/80 backdrop-blur-sm">
+              <Loader2 className="h-10 w-10 animate-spin text-blue-600 mb-3" />
+              <p className="text-sm font-semibold text-slate-700">Completing check-out…</p>
+            </div>
+          </Portal>
+        )}
 
         <CheckOutSummary
           isOpen={showCheckOutSummary}

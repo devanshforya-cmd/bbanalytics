@@ -505,10 +505,15 @@ Platform: [Instagram / TikTok / WhatsApp / Website / Messenger]`}
             className="w-full rounded-xl border border-slate-200 p-4 font-mono text-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800"
           />
 
+          {/* Full-screen extraction overlay — prevents double-clicks and shows progress */}
           {extractProgress && (
-            <div className="rounded-xl border border-blue-100 bg-blue-50/60 px-4 py-3" aria-live="polite">
-              <ProgressRing value={extractProgress.value} estimateMs={1500} cap={0.3} done={extractProgress.done} size={44} label={extractProgress.label} detail={extractProgress.detail} />
-            </div>
+            <Portal>
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-white/80 backdrop-blur-sm" aria-live="polite">
+                <div className="flex flex-col items-center gap-3 rounded-2xl bg-white p-8 shadow-xl border border-slate-200">
+                  <ProgressRing value={extractProgress.value} estimateMs={1500} cap={0.3} done={extractProgress.done} size={56} label={extractProgress.label} detail={extractProgress.detail} />
+                </div>
+              </div>
+            </Portal>
           )}
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
