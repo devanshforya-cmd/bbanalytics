@@ -102,6 +102,8 @@ import {
   StoreType,
   DefaultMargins,
   StoreMargin,
+  AttendanceRecord,
+  OfficeLocation,
 } from '../types';
 
 export type { RecurringScheduleEntry } from '../types';
@@ -112,6 +114,7 @@ import { applyKarmaEvent, KARMA_RULES } from '../karma-calculator';
 import { adToBs, formatBsDateOnly, getTodayAd, getTodayBs } from '../nepali-calendar';
 import { deliveryStopChanges, deliveryStopId } from '../delivery-stops';
 import { DEFAULT_WORK_HOURS, inWorkHours, nepalClock, validateWorkHours, type WorkHours } from '../work-hours';
+import { attendanceId, atOffice, buildMonth, delayMinutes, distanceFromOffice, validateOfficeLocation, workedMinutes } from '../attendance';
 import { DEFAULT_ORDER_CONTROLS, validateOrderControls, type OrderControls } from '../order-controls';
 import { canMoveTo, dispatchFromOrder, dispatchStatus, dispatchValue, paymentDueDate, repriceDispatch, statusLabel, type StoreRef } from '../dispatch-flow';
 
@@ -174,6 +177,8 @@ export class DatabaseService {
   private campaigns: SaleCampaign[] = [];
   private customerCalls: CustomerCall[] = [];
   private staffLeaves: StaffLeave[] = [];
+  private attendanceRecords: AttendanceRecord[] = [];
+  private officeLocation: OfficeLocation | null = null;
   private followUpPlan: FollowUpPlan | null = null;
   private dashboardTemplates: PublishedTemplate[] = [];
   private userPreferences: UserPreferenceRecord[] = [];
@@ -270,7 +275,7 @@ export class DatabaseService {
   public exportSnapshot(): WorkspaceSnapshot {
     const snapshot: WorkspaceSnapshot = {};
     for (const collection of WORKSPACE_COLLECTIONS) {
-      if (collection === 'workspaceConfig') snapshot[collection] = [{ id: 'workspace', requireStorePhotoAtCheckIn: this.requireStorePhotoAtCheckIn, alertRules: this.alertRules, ...(this.orderOptions ? { orderOptions: this.orderOptions } : {}), ...(Object.keys(this.brandPrefixes).length ? { brandPrefixes: this.brandPrefixes } : {}), ...(this.followUpPlan ? { followUpPlan: this.followUpPlan } : {}), ...(this.dashboardTemplates.length ? { dashboardTemplates: this.dashboardTemplates } : {}), orderControls: this.orderControls, workHours: this.workHours }];
+      if (collection === 'workspaceConfig') snapshot[collection] = [{ id: 'workspace', requireStorePhotoAtCheckIn: this.requireStorePhotoAtCheckIn, alertRules: this.alertRules, ...(this.orderOptions ? { orderOptions: this.orderOptions } : {}), ...(Object.keys(this.brandPrefixes).length ? { brandPrefixes: this.brandPrefixes } : {}), ...(this.followUpPlan ? { followUpPlan: this.followUpPlan } : {}), ...(this.dashboardTemplates.length ? { dashboardTemplates: this.dashboardTemplates } : {}), orderControls: this.orderControls, workHours: this.workHours, ...(this.officeLocation ? { officeLocation: this.officeLocation } : {}) }];
       else snapshot[collection] = ((this as any)[collection] || []).map((row: any) => JSON.parse(JSON.stringify({ ...row, id: row.id || (collection === 'staffLiveLocations' ? row.officerId : undefined) })));
     }
     return snapshot;
@@ -288,6 +293,7 @@ export class DatabaseService {
         this.brandPrefixes = config?.brandPrefixes && typeof config.brandPrefixes === 'object' ? { ...config.brandPrefixes } : {};
         try { this.followUpPlan = config?.followUpPlan ? validateFollowUpPlan(config.followUpPlan) : null; } catch { this.followUpPlan = null; }
         try { this.dashboardTemplates = config?.dashboardTemplates ? cleanTemplates(config.dashboardTemplates) : []; } catch { this.dashboardTemplates = []; }
+        this.officeLocation = validateOfficeLocation(config?.officeLocation);
       }
       else (this as any)[collection] = JSON.parse(JSON.stringify(snapshot[collection] || []));
     }
@@ -879,6 +885,69 @@ export class DatabaseService {
     if (leave.fromAd > today) leave.cancelledAt = new Date().toISOString();
     else if (leave.toAd >= today) leave.toAd = today;
     this.persistState();
+  }
+
+  // ── Attendance ──────────────────────────────────────────────────
+
+  public getOfficeLocation(): OfficeLocation | null { return this.officeLocation; }
+  /** Where the office is. Staff clocking in inside this circle are recorded "at office". */
+  public setOfficeLocation(loc: OfficeLocation): OfficeLocation {
+    const office = validateOfficeLocation(loc);
+    if (!office) throw new Error('Enter a valid latitude and longitude for the office.');
+    this.officeLocation = office;
+    this.persistState();
+    return office;
+  }
+  /** Metres between a position and the office (null when no office is set). */
+  public distanceFromOffice(lat?: number, lng?: number): number | null { return distanceFromOffice(this.officeLocation, lat, lng); }
+
+  public getAttendanceRecords(): AttendanceRecord[] { return [...this.attendanceRecords]; }
+  /** Today's (Nepal date) clock-in for someone, if they have one. */
+  public attendanceToday(officerId: string): AttendanceRecord | undefined {
+    return this.attendanceRecords.find((r) => r.id === attendanceId(officerId, nepalClock().dateAd));
+  }
+
+  /** The signed-in person clocks in. One record per day; late minutes and "at office" follow from the time and position. */
+  public clockIn(input: { lat?: number; lng?: number; note?: string } = {}): AttendanceRecord {
+    const officer = this.currentUser;
+    if (!officer.id) throw new Error('Sign in to clock in.');
+    const now = new Date();
+    const { dateAd } = nepalClock(now);
+    const id = attendanceId(officer.id, dateAd);
+    const existing = this.attendanceRecords.find((r) => r.id === id);
+    if (existing) throw new Error(existing.clockOutAt ? 'You have already clocked out for today.' : 'You are already clocked in today.');
+    const hasPosition = Number.isFinite(input.lat) && Number.isFinite(input.lng);
+    const record: AttendanceRecord = {
+      id, officerId: officer.id, officerName: officer.fullName, dateAd, clockInAt: now.toISOString(),
+      ...(hasPosition ? { clockInLat: input.lat, clockInLng: input.lng } : {}),
+      clockInAtOffice: atOffice(this.officeLocation, input.lat, input.lng),
+      delayMinutes: delayMinutes(this.workHours, now),
+      ...(input.note?.trim() ? { note: input.note.trim().slice(0, 300) } : {}),
+    };
+    this.attendanceRecords.push(record);
+    this.persistState();
+    return record;
+  }
+
+  /** The signed-in person clocks out of today's open clock-in. */
+  public clockOut(input: { lat?: number; lng?: number } = {}): AttendanceRecord {
+    const officer = this.currentUser;
+    const now = new Date();
+    const record = this.attendanceToday(officer.id);
+    if (!record) throw new Error('You have not clocked in today.');
+    if (record.clockOutAt) throw new Error('You have already clocked out for today.');
+    const hasPosition = Number.isFinite(input.lat) && Number.isFinite(input.lng);
+    record.clockOutAt = now.toISOString();
+    if (hasPosition) { record.clockOutLat = input.lat; record.clockOutLng = input.lng; }
+    record.clockOutAtOffice = atOffice(this.officeLocation, input.lat, input.lng);
+    record.workedMinutes = workedMinutes(record.clockInAt, record.clockOutAt);
+    this.persistState();
+    return record;
+  }
+
+  /** Every day of a month for one person (present, late, leave, absent, off) with the monthly totals. */
+  public getMonthAttendance(monthAd: string, officerId: string) {
+    return buildMonth({ monthAd, officerId, records: this.attendanceRecords, leaves: this.staffLeaves, hours: this.workHours, holidayDates: this.getHolidayDates(), todayAd: nepalClock().dateAd });
   }
 
   // Users, Staff Onboarding & Roles

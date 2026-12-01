@@ -2,7 +2,7 @@ import type React from 'react';
 import {
   ListChecks, ClipboardList, Download, LayoutDashboard, Compass, Store, Truck, Camera, Phone, CreditCard, FileText, Award, ScanText,
   ClipboardPen, ClipboardCheck, TruckIcon, MessageSquareHeart, RotateCcw, Tags, Users, PieChart, CheckSquare,
-  History, FileSpreadsheet, BadgePercent, Navigation, Calendar, Settings, Package, Megaphone, Gift, PhoneOutgoing, PhoneCall,
+  History, FileSpreadsheet, BadgePercent, Navigation, Calendar, Settings, Package, Megaphone, Gift, PhoneOutgoing, PhoneCall, UserCheck,
 } from 'lucide-react';
 import { AREAS, PAGES, type PageKey } from '@/lib/access-catalog';
 import { hasAccess, isSuperAdmin, type UserWithPermissions } from '@/lib/permissions';
@@ -26,7 +26,7 @@ const ICONS: Partial<Record<PageKey, React.ComponentType<{ className?: string }>
   'p.feedback': MessageSquareHeart, 'p.returns': RotateCcw, 'p.issue_categories': Tags,
   'p.customers': Users, 'p.customer_insights': PieChart,
   'p.beat_plan': Compass, 'p.stores': Store, 'p.dispatch': Truck, 'p.live_tracking': Navigation, 'p.shelf_photos': Camera, 'p.stock_counts': ClipboardList,
-  'p.calls': Phone, 'p.cheques': CreditCard, 'p.documents': FileText, 'p.scorecards': Award,
+  'p.calls': Phone, 'p.cheques': CreditCard, 'p.documents': FileText, 'p.scorecards': Award, 'p.attendance': UserCheck,
   'p.influencers': Megaphone, 'p.marketing_sends': Gift,
   'p.calendar_tasks': Calendar, 'p.tasks': CheckSquare, 'p.activity': History, 'p.reports': Download, 'p.export': FileSpreadsheet,
 };

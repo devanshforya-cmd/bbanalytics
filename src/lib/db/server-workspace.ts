@@ -20,6 +20,7 @@ import { RESERVED_PREFIXES, brandPrefix, isShortDocumentId, isPendingDocumentId,
 import { nextDocumentId, documentIdTaken } from './document-counter';
 import { validateOrderControls } from '../order-controls';
 import { validateWorkHours } from '../work-hours';
+import { sanitizeAttendanceRecord, validateOfficeLocation } from '../attendance';
 import { canMoveTo, dispatchFromOrder, dispatchStatus, linesChanged, orderFromDispatch, orderStatusFor, statusLabel, type StoreRef } from '../dispatch-flow';
 import { notifyEvent } from '../notify-server';
 import { editNeedsReason, historyEntries } from '../order-history';
@@ -134,7 +135,7 @@ async function readMutationContext(mutation: WorkspaceMutation, prior: StoredWor
   };
   const [users, brands, stores, products] = await Promise.all([readStoredUsers(), readBrands(),
     related(['retailers', 'branches', 'distributors'], storeIds), related(['products', 'combos'], productIds)]);
-  const config = ['orders', 'deliveryFailures'].includes(mutation.collection) ? await related(['workspaceConfig'], ['workspace']) : [];
+  const config = ['orders', 'deliveryFailures', 'attendanceRecords'].includes(mutation.collection) ? await related(['workspaceConfig'], ['workspace']) : [];
   const influencer = ['marketingSends', 'influencerContent'].includes(mutation.collection) && typeof data.influencerId === 'string' ? await related(['influencers'], [data.influencerId]) : [];
   const send = mutation.collection === 'influencerContent' && typeof data.sendId === 'string' && data.sendId ? await related(['marketingSends'], [data.sendId]) : [];
   const calledOrder = mutation.collection === 'customerCalls' && typeof data.orderId === 'string' && data.orderId ? await related(['orders'], [data.orderId]) : [];
@@ -162,7 +163,7 @@ export function visibleWorkspace(user: User, context: WorkspaceContext) {
     }
   }
   const team = teamMemberIds(user, context.users);
-  const rosterFeatures = ['settings', 'staff_scorecards', 'tasks', 'gps_tracking', 'beat_plans', 'orderflow'].filter((feature) => hasAccess(user, feature));
+  const rosterFeatures = ['settings', 'staff_scorecards', 'tasks', 'gps_tracking', 'beat_plans', 'orderflow', 'attendance'].filter((feature) => hasAccess(user, feature));
   const allRoster = isSuperAdmin(user) || rosterFeatures.some((feature) => getScope(user, feature) === 'ALL');
   const teamRoster = rosterFeatures.some((feature) => getScope(user, feature) === 'TEAM');
   const usersWithFlags = context.users.map((entry) => ({ ...entry, fieldOfficer: isFieldOfficer(entry) }));
@@ -457,6 +458,26 @@ export function prepareRecordData(user: User, mutation: WorkspaceMutation, prior
     if (data.dashboardTemplates === undefined && prior.data.dashboardTemplates !== undefined) data.dashboardTemplates = prior.data.dashboardTemplates;
     if (data.orderControls === undefined && prior.data.orderControls !== undefined) data.orderControls = prior.data.orderControls;
     if (data.workHours === undefined && prior.data.workHours !== undefined) data.workHours = prior.data.workHours;
+    if (data.officeLocation === undefined && prior.data.officeLocation !== undefined) data.officeLocation = prior.data.officeLocation;
+  }
+  if (mutation.collection === 'workspaceConfig' && data.officeLocation !== undefined) {
+    const office = validateOfficeLocation(data.officeLocation);
+    if (!office) throw new WorkspaceError(400, 'The office location needs a valid latitude and longitude.');
+    data.officeLocation = office;
+    if (JSON.stringify(office) !== JSON.stringify(validateOfficeLocation(prior?.data.officeLocation)) && !isSuperAdmin(user) && !canPerform(user, 'p.settings_beats', 'EDIT'))
+      throw new WorkspaceError(403, 'Changing the office location needs the Field sales settings.');
+  }
+  if (mutation.collection === 'attendanceRecords') {
+    const config = context.records.find((row) => row.collection === 'workspaceConfig' && row.id === 'workspace');
+    try {
+      const record = sanitizeAttendanceRecord({
+        id: mutation.id, incoming: data, prior: prior?.data ?? null, actorId: user.id, actorIsAdmin: isSuperAdmin(user),
+        office: validateOfficeLocation(config?.data.officeLocation), hours: validateWorkHours(config?.data.workHours),
+      });
+      const createdById = data.createdById;
+      for (const key of Object.keys(data)) delete data[key];
+      Object.assign(data, record, { createdById });
+    } catch (error) { throw new WorkspaceError(400, error instanceof Error ? error.message : 'Attendance was not saved.'); }
   }
   if (mutation.collection === 'workspaceConfig' && data.workHours !== undefined) {
     data.workHours = validateWorkHours(data.workHours);

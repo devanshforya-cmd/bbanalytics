@@ -1335,6 +1335,41 @@ export interface StaffLiveLocation {
   todayRoute: StaffRoutePoint[];
 }
 
+// ── Attendance ──────────────────────────────────────────────────
+
+/** A single clock-in / clock-out pair for one staff member on one day. */
+export interface AttendanceRecord {
+  id: string;
+  officerId: string;
+  officerName: string;
+  /** AD date: YYYY-MM-DD */
+  dateAd: string;
+  clockInAt: string;       // ISO timestamp
+  clockInLat?: number;
+  clockInLng?: number;
+  /** Was the clock-in within the office geofence? */
+  clockInAtOffice: boolean;
+  clockOutAt?: string;     // ISO timestamp
+  clockOutLat?: number;
+  clockOutLng?: number;
+  /** Was the clock-out within the office geofence? */
+  clockOutAtOffice?: boolean;
+  /** Minutes late beyond the work-hours start time. 0 = on time. */
+  delayMinutes: number;
+  /** Total working minutes (clock-out − clock-in). */
+  workedMinutes?: number;
+  note?: string;
+}
+
+/** The office GPS coordinates used to decide "at office" vs. "remote". */
+export interface OfficeLocation {
+  lat: number;
+  lng: number;
+  /** Geofence radius in metres. Staff within this radius count as "at office". */
+  radiusMetres: number;
+  label?: string;
+}
+
 // Multi-Dimension Filter Criteria
 export interface FilterCriteria {
   dateExact?: string; // YYYY-MM-DD

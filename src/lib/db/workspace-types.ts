@@ -19,6 +19,8 @@ export const WORKSPACE_COLLECTIONS = [
   'banks',
   // Staff leave: who is away, from when to when, and who covers.
   'staffLeaves',
+  // Attendance: clock-in / clock-out records with GPS.
+  'attendanceRecords',
 ] as const;
 
 /** Shared pick-lists that staff can extend inline and admins manage in Settings. */

@@ -25,6 +25,7 @@ import {
   FileSpreadsheet,
   RotateCcw,
   ListChecks,
+  UserCheck,
 } from 'lucide-react';
 import { db } from '@/lib/db/db-service';
 import { getSessionUser } from '@/lib/auth';
@@ -201,6 +202,17 @@ export default function MobileNav({ pending = false }: { pending?: boolean }) {
                 >
                   <CheckSquare className="w-4 h-4 text-teal-600 shrink-0" />
                   <span>My tasks</span>
+                </Link>
+              )}
+
+              {hasAccess(currentUser, 'p.attendance') && (
+                <Link
+                  href="/opscore/attendance"
+                  onClick={() => setShowFabDrawer(false)}
+                  className="flex items-center gap-2.5 p-3 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 min-h-[48px] font-semibold text-xs active:scale-98 transition-transform"
+                >
+                  <UserCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Clock in / out</span>
                 </Link>
               )}
 

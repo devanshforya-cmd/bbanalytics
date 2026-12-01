@@ -36,6 +36,7 @@ const FEATURES: Record<WorkspaceCollection, AccessKey[]> = {
   customerCalls: ['customer_calls'],
   banks: ['cheque_tracker', 'beat_plans', 'p.settings_lists'],
   staffLeaves: ['beat_plans'],
+  attendanceRecords: ['attendance'],
 };
 
 const GLOBAL_CATALOG = new Set<WorkspaceCollection>([
@@ -47,15 +48,15 @@ const GLOBAL_CATALOG = new Set<WorkspaceCollection>([
 export function collectionFeatures(collection: WorkspaceCollection, read = false): AccessKey[] {
   if (read && (collection === 'products' || collection === 'combos')) return ['products', 'beat_plans', 'orderflow', 'order_desk', 'dispatches', 'stock_counts'];
   if (read && collection === 'reviewCategories') return ['reviews', 'order_desk'];
-  if (read && ['documentTypes', 'storeCategories', 'workspaceConfig', 'promotions'].includes(collection)) return ['settings', 'beat_plans', 'stores', 'document_handover', 'orderflow', 'order_desk', 'customer_calls', 'dashboard'];
+  if (read && ['documentTypes', 'storeCategories', 'workspaceConfig', 'promotions'].includes(collection)) return ['settings', 'beat_plans', 'stores', 'document_handover', 'orderflow', 'order_desk', 'customer_calls', 'dashboard', 'attendance'];
   // Callers need the orders and customers they phone about.
   if (read && (collection === 'orders' || collection === 'customers')) return [...FEATURES[collection], 'customer_calls'];
-  if (read && collection === 'holidays') return ['settings', 'beat_plans', 'tasks'];
+  if (read && collection === 'holidays') return ['settings', 'beat_plans', 'tasks', 'attendance'];
   // Everyone who takes or reviews online orders sees the running sales; the Sales & offers page manages them.
   if (read && collection === 'campaigns') return ['p.sales_offers', 'settings', 'marketing', 'orderflow', 'order_desk', 'dashboard'];
   if (read && collection === 'banks') return ['cheque_tracker', 'beat_plans', 'settings', 'stores', 'dashboard'];
   if (read && collection === 'failureReasons') return ['orderflow', 'order_desk', 'settings', 'reviews', 'dashboard'];
-  if (read && collection === 'staffLeaves') return ['beat_plans', 'staff_scorecards', 'gps_tracking', 'tasks'];
+  if (read && collection === 'staffLeaves') return ['beat_plans', 'staff_scorecards', 'gps_tracking', 'tasks', 'attendance'];
   if (read && collection === 'stockCounts') return ['beat_plans', 'dispatches', 'stock_counts', 'stores'];
   if (read && collection === 'secondaryOrders') return ['beat_plans', 'stock_counts'];
   // Cheques, documents and orders can be for a whole MT chain, so those who take them can see chains.

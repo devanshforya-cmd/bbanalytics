@@ -23,6 +23,7 @@ import { db } from '@/lib/db/db-service';
 import DocumentTypesManager from '@/components/documents/DocumentTypesManager';
 import OrderControlsSettings from './OrderControlsSettings';
 import WorkHoursSettings from './WorkHoursSettings';
+import OfficeLocationSettings from './OfficeLocationSettings';
 import {
   StoreCategoryConfig,
   RecurringScheduleEntry,
@@ -139,6 +140,8 @@ export default function FieldSalesSettings() {
       </div>
 
       <WorkHoursSettings />
+
+      <OfficeLocationSettings />
 
       <OrderControlsSettings />
 

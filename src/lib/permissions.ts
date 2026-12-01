@@ -25,6 +25,7 @@ export type FeatureKey =
   | 'products'
   | 'tasks'
   | 'activity'
+  | 'attendance'
   | 'export';
 
 export type FeatureAccess = 'HIDDEN' | 'VIEW_ONLY' | 'VIEW_EDIT' | 'FULL';
@@ -62,6 +63,7 @@ export const ALL_FEATURE_KEYS: FeatureKey[] = [
   'products',
   'tasks',
   'activity',
+  'attendance',
   'export',
 ];
 
@@ -88,6 +90,7 @@ export const FEATURE_METADATA: Record<FeatureKey, { label: string; group: 'OFFLI
   products: { label: 'Products & Combos', group: 'PLATFORM', description: 'Catalog SKUs, prices, margins, combo configurations' },
   tasks: { label: 'Tasks & Calendar To-Do', group: 'PLATFORM', description: 'Calendar to-do list, operational follow-ups' },
   activity: { label: 'Activity Trail', group: 'PLATFORM', description: 'System audit logs, field submissions' },
+  attendance: { label: 'Attendance', group: 'PLATFORM', description: 'Clock in and out, leaves, delays and monthly attendance' },
   export: { label: 'Google Sheets Export', group: 'PLATFORM', description: 'Live operational sheet synchronization and CSV exports' },
 };
 
@@ -98,6 +101,7 @@ export const FIELD_SALES_OFFICER_TEMPLATE: UserCustomPermissions = {
   distributors: { access: 'HIDDEN', scope: null, actions: [] },
   dispatches: { access: 'HIDDEN', scope: null, actions: [] },
   gps_tracking: { access: 'HIDDEN', scope: null, actions: [] },
+  attendance: { access: 'FULL', scope: 'OWN', actions: ['VIEW', 'CREATE', 'EDIT'] },
   shelf_photos: { access: 'FULL', scope: 'OWN', actions: ['VIEW', 'CREATE'] },
   call_tracker: { access: 'FULL', scope: 'OWN', actions: ['VIEW', 'CREATE', 'EDIT'] },
   cheque_tracker: { access: 'FULL', scope: 'OWN', actions: ['VIEW', 'CREATE', 'EDIT'] },
@@ -123,6 +127,7 @@ export const D2C_OFFICER_TEMPLATE: UserCustomPermissions = {
   order_desk: { access: 'FULL', scope: 'OWN', actions: ['VIEW', 'CREATE', 'EDIT'] },
   customer_calls: { access: 'FULL', scope: 'OWN', actions: ['VIEW', 'CREATE', 'EDIT'] },
   products: { access: 'VIEW_ONLY', scope: 'ALL', actions: ['VIEW'] },
+  attendance: { access: 'FULL', scope: 'OWN', actions: ['VIEW', 'CREATE', 'EDIT'] },
 } as UserCustomPermissions;
 
 export const OFFICE_STAFF_TEMPLATE: UserCustomPermissions = {
@@ -131,6 +136,7 @@ export const OFFICE_STAFF_TEMPLATE: UserCustomPermissions = {
   distributors: { access: 'VIEW_ONLY', scope: 'ALL', actions: ['VIEW'] },
   dispatches: { access: 'FULL', scope: 'ALL', actions: ['VIEW', 'CREATE', 'EDIT'] },
   gps_tracking: { access: 'HIDDEN', scope: null, actions: [] },
+  attendance: { access: 'FULL', scope: 'OWN', actions: ['VIEW', 'CREATE', 'EDIT'] },
   shelf_photos: { access: 'VIEW_ONLY', scope: 'ALL', actions: ['VIEW'] },
   call_tracker: { access: 'HIDDEN', scope: null, actions: [] },
   cheque_tracker: { access: 'FULL', scope: 'ALL', actions: ['VIEW', 'CREATE', 'EDIT'] },
@@ -156,6 +162,7 @@ export const MANAGER_TEMPLATE: UserCustomPermissions = {
   distributors: { access: 'FULL', scope: 'ALL', actions: ['VIEW', 'CREATE', 'EDIT', 'DELETE'] },
   dispatches: { access: 'FULL', scope: 'ALL', actions: ['VIEW', 'CREATE', 'EDIT', 'DELETE'] },
   gps_tracking: { access: 'FULL', scope: 'TEAM', actions: ['VIEW'] },
+  attendance: { access: 'FULL', scope: 'TEAM', actions: ['VIEW', 'CREATE', 'EDIT'] },
   shelf_photos: { access: 'FULL', scope: 'TEAM', actions: ['VIEW', 'CREATE', 'EDIT', 'DELETE'] },
   call_tracker: { access: 'FULL', scope: 'TEAM', actions: ['VIEW', 'CREATE', 'EDIT', 'DELETE'] },
   cheque_tracker: { access: 'FULL', scope: 'ALL', actions: ['VIEW', 'CREATE', 'EDIT', 'DELETE'] },
@@ -206,6 +213,7 @@ export const SUPER_ADMIN_TEMPLATE: UserCustomPermissions = {
   distributors: { access: 'FULL', scope: 'ALL', actions: ['VIEW', 'CREATE', 'EDIT', 'DELETE'] },
   dispatches: { access: 'FULL', scope: 'ALL', actions: ['VIEW', 'CREATE', 'EDIT', 'DELETE'] },
   gps_tracking: { access: 'FULL', scope: 'ALL', actions: ['VIEW'] },
+  attendance: { access: 'FULL', scope: 'ALL', actions: ['VIEW', 'CREATE', 'EDIT', 'DELETE'] },
   shelf_photos: { access: 'FULL', scope: 'ALL', actions: ['VIEW', 'CREATE', 'EDIT', 'DELETE'] },
   call_tracker: { access: 'FULL', scope: 'ALL', actions: ['VIEW', 'CREATE', 'EDIT', 'DELETE'] },
   cheque_tracker: { access: 'FULL', scope: 'ALL', actions: ['VIEW', 'CREATE', 'EDIT', 'DELETE'] },
