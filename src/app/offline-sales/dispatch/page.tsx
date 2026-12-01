@@ -31,6 +31,7 @@ import { deliveryRiders } from '@/lib/staff-roles';
 import PagedList from '@/components/common/PagedList';
 import OrderPhotos from '@/components/orders/OrderPhotos';
 import { Bike, ScrollText } from 'lucide-react';
+import DispatchLineRow, { type DispatchLine } from './components/DispatchLineRow';
 
 const TONE: Record<string, string> = {
   blue: 'bg-blue-100 text-blue-800', amber: 'bg-amber-100 text-amber-900', violet: 'bg-violet-100 text-violet-800', green: 'bg-emerald-100 text-emerald-800', slate: 'bg-slate-200 text-slate-700',
@@ -47,7 +48,7 @@ const STEP_ACTION: Record<DispatchStatus, { label: string; icon: typeof Send; st
   CANCELLED: { label: 'Cancel order', icon: Ban, style: 'border border-rose-200 text-rose-700 hover:bg-rose-50' },
 };
 
-type Line = { productId: string; cartons: number; units: number; /** Units per carton for this dispatch, when it differs from the product's usual size. */ cartonSize?: number };
+type Line = DispatchLine;
 
 export default function DispatchPage() {
   const { isSubmitting, guardedSubmit } = useSubmitGuard();
@@ -394,8 +395,8 @@ export default function DispatchPage() {
                         const taken = new Set([...disp.items.map((i) => i.productId), ...added.filter((other) => other.key !== row.key).map((other) => other.productId)]);
                         const options = productsForStore(products, storeRecord(disp.storeId)).filter((p) => !taken.has(p.id)).map((p) => ({ value: p.id, label: productLabel(p), hint: [p.sku, p.caseSize ? `${p.caseSize} per carton` : ''].filter(Boolean).join(' · ') }));
                         return (
-                          <div key={row.key} className="grid grid-cols-[minmax(0,1fr)_88px_32px] items-end gap-2 rounded-xl border border-emerald-200 bg-white p-2">
-                            <SearchSelect label={`Added product ${idx + 1}`} options={options} value={row.productId} onChange={(v) => setAdded((rows) => rows.map((r) => r.key === row.key ? { ...r, productId: v } : r))} placeholder="Search product" />
+                          <div key={row.key} className="grid grid-cols-[minmax(0,1fr)_32px] items-end gap-2 rounded-xl border border-emerald-200 bg-white p-2 sm:grid-cols-[minmax(0,1fr)_88px_32px]">
+                            <SearchSelect className="col-span-2 sm:col-span-1" label={`Added product ${idx + 1}`} options={options} value={row.productId} onChange={(v) => setAdded((rows) => rows.map((r) => r.key === row.key ? { ...r, productId: v } : r))} placeholder="Search product" />
                             <label className="block text-[11px] font-semibold text-slate-600">Units
                               <NumberInput type="number" min={0} value={row.units || ''} onChange={(e) => setAdded((rows) => rows.map((r) => r.key === row.key ? { ...r, units: Math.max(0, parseInt(e.target.value) || 0) } : r))} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-center font-semibold" />
                             </label>
@@ -530,22 +531,13 @@ export default function DispatchPage() {
                       const size = lineCarton(line);
                       const taken = new Set(lines.filter((_, i) => i !== idx).map((l) => l.productId));
                       return (
-                        <li key={idx} className="grid grid-cols-[minmax(0,1fr)_64px_64px_64px_32px] items-end gap-2 rounded-xl border border-slate-200 p-2">
-                          <SearchSelect label={`Product ${idx + 1}`} options={productOptions.filter((o) => !taken.has(o.value))} value={line.productId} onChange={(v) => setLines((rows) => rows.map((r, i) => i === idx ? { ...r, productId: v, cartonSize: undefined } : r))} placeholder="Search product or short name" />
-                          <label className="block text-[11px] font-semibold text-slate-600">Per carton
-                            <NumberInput type="number" min={1} max={1000} disabled={!line.productId} value={size || ''} placeholder="—" title={usual ? `Usually ${usual} per carton` : 'No carton size on the product'}
-                              onChange={(e) => { const next = Math.min(1000, Math.max(0, parseInt(e.target.value) || 0)); setLines((rows) => rows.map((r, i) => i === idx ? { ...r, cartonSize: next && next !== usual ? next : undefined } : r)); }}
-                              className={`mt-1 w-full rounded-lg border px-2 py-2 text-center font-semibold disabled:bg-slate-50 ${line.cartonSize ? 'border-amber-400 text-amber-800' : 'border-slate-300'}`} />
-                          </label>
-                          <label className="block text-[11px] font-semibold text-slate-600">Cartons
-                            <NumberInput type="number" min={0} disabled={!size} value={line.cartons || ''} title={size ? `${size} units per carton` : 'No carton size set'} onChange={(e) => setLines((rows) => rows.map((r, i) => i === idx ? { ...r, cartons: Math.max(0, parseInt(e.target.value) || 0) } : r))} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-center font-semibold disabled:bg-slate-50" />
-                          </label>
-                          <label className="block text-[11px] font-semibold text-slate-600">Units
-                            <NumberInput type="number" min={0} value={line.units || ''} onChange={(e) => setLines((rows) => rows.map((r, i) => i === idx ? { ...r, units: Math.max(0, parseInt(e.target.value) || 0) } : r))} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-center font-semibold" />
-                          </label>
-                          <button type="button" aria-label={`Remove product ${idx + 1}`} onClick={() => setLines((rows) => rows.length > 1 ? rows.filter((_, i) => i !== idx) : [{ productId: '', cartons: 0, units: 0 }])} className="mb-1.5 rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X className="h-4 w-4" /></button>
-                          {lineUnits(line) > 0 && <span className="col-span-5 text-right text-[11px] text-slate-600">{lineUnits(line)} units{seesMoney && priceFor(line.productId) ? ` × ${priceFor(line.productId)} = NPR ${(lineUnits(line) * priceFor(line.productId)).toLocaleString()}` : ''}</span>}
-                        </li>
+                        <DispatchLineRow key={idx} index={idx} line={line} options={productOptions.filter((o) => !taken.has(o.value))} usual={usual} size={size}
+                          totalUnits={lineUnits(line)} unitPrice={priceFor(line.productId)} showMoney={seesMoney}
+                          onProduct={(v) => setLines((rows) => rows.map((r, i) => i === idx ? { ...r, productId: v, cartonSize: undefined } : r))}
+                          onCartonSize={(typed) => { const next = Math.min(1000, Math.max(0, parseInt(typed) || 0)); setLines((rows) => rows.map((r, i) => i === idx ? { ...r, cartonSize: next && next !== usual ? next : undefined } : r)); }}
+                          onCartons={(typed) => setLines((rows) => rows.map((r, i) => i === idx ? { ...r, cartons: Math.max(0, parseInt(typed) || 0) } : r))}
+                          onUnits={(typed) => setLines((rows) => rows.map((r, i) => i === idx ? { ...r, units: Math.max(0, parseInt(typed) || 0) } : r))}
+                          onRemove={() => setLines((rows) => rows.length > 1 ? rows.filter((_, i) => i !== idx) : [{ productId: '', cartons: 0, units: 0 }])} />
                       );
                     })}
                   </ul>
