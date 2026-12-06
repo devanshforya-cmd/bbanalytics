@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import { requireFeatureAccess } from '@/lib/auth-guard';
 import { openServerWorkspace } from '@/lib/db/server-workspace';
 import { analyseOfficerDay, nowState, placesFor } from '@/lib/gps-track-server';
-import { snapTrips } from '@/lib/osrm';
 import { ApiInputError, apiFailure, scopeOfficerIds } from '../../_workspace';
 
 export const dynamic = 'force-dynamic';
@@ -28,7 +27,6 @@ export async function GET(request: Request) {
     const places = placesFor(db);
     const now = Date.now();
     const analysis = await analyseOfficerDay(officerId, day, places, now);
-    await snapTrips(analysis);
     const beats = db.getBeatItemsFor(officerId).filter((beat) => beat.dateAd === day).map((beat) => ({
       id: beat.id, storeName: beat.storeName, entityId: beat.entityId, status: beat.status, checkedInAt: beat.checkedInAt || null, checkedOutAt: beat.checkedOutAt || null,
       lat: beat.lat ?? null, lng: beat.lng ?? null, checkInDistanceM: beat.checkInDistanceM ?? null,

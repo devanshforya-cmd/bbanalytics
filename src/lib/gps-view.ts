@@ -1,7 +1,10 @@
 /** Pure helpers behind the GPS pages: wording, freshness, and comparing logged visits with GPS stops. */
-import type { DaySummary, Stop } from './gps-analysis';
+import type { DaySummary, KmBasis, Stop } from './gps-analysis';
 import type { BeatVisit, LiveStaff } from './gps-types';
 import { formatDuration } from './gps-analysis';
+
+/** What a distance figure was measured along, in words for the report. */
+export const BASIS_NOTE: Record<KmBasis, string> = { ROAD: 'by road', MIXED: 'by road where matched', GPS: 'straight-line between GPS points' };
 
 export const LIVE_SECONDS = 3 * 60;
 export const RECENT_SECONDS = 20 * 60;

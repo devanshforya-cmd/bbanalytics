@@ -14,7 +14,7 @@ import { nepalDay } from '@/lib/field-activity';
 import { formatBsDateOnly } from '@/lib/nepali-calendar';
 import { downloadCsv } from '@/lib/csv-download';
 import type { DayReport } from '@/lib/gps-types';
-import { matchVisits, VERDICT_TEXT, type VisitVerdict } from '@/lib/gps-view';
+import { BASIS_NOTE, matchVisits, VERDICT_TEXT, type VisitVerdict } from '@/lib/gps-view';
 import type { PinnedStore } from '@/lib/store-presence';
 import type { MapMarker, MapStore, StoreState } from './map-types';
 import { MapLegend, PLACE_COLOR, Stat } from './staff-ui';
@@ -97,8 +97,9 @@ export default function DayReportView({ people, officerId, day, onChange, canDow
   if (showAll) for (const store of stores) if (!drawnPlaces.has(store.id)) mapStores.push({ id: `all-${store.id}`, lat: store.lat, lng: store.lng, name: store.name, kind: store.kind });
   const legendKinds = [...new Set(mapStores.map((store) => store.kind))];
   const legendStates = [...new Set(mapStores.flatMap((store) => (store.state ? [store.state] : [])))];
-  // A faint trace of every cleaned fix, under the coloured trips, shows where the phone really was.
-  const trace = analysis && analysis.trace.length > 1 ? [{ id: 'trace', points: analysis.trace.map((p) => [p[0], p[1]] as [number, number]), color: '#0f172a', weight: 1, opacity: 0.25 }] : [];
+  // A faint trace of every cleaned fix, under the coloured trips, shows where the phone really was. When every trip is
+  // drawn along the road it is left out: straight lines between sparse fixes beside a road route only confuse.
+  const trace = analysis && analysis.trace.length > 1 && analysis.kmBasis !== 'ROAD' ? [{ id: 'trace', points: analysis.trace.map((p) => [p[0], p[1]] as [number, number]), color: '#0f172a', weight: 1, opacity: 0.25 }] : [];
 
   const timeline = useMemo(() => {
     if (!analysis) return [];
@@ -159,7 +160,7 @@ export default function DayReportView({ people, officerId, day, onChange, canDow
       {analysis && analysis.fixes.used > 0 && (
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
-            <Stat label="Distance" value={`${analysis.km.toFixed(1)} km`} sub={`${analysis.workKm.toFixed(1)} km to or between stores`} />
+            <Stat label="Distance" value={`${analysis.km.toFixed(1)} km`} sub={`${analysis.workKm.toFixed(1)} km to or between stores · ${BASIS_NOTE[analysis.kmBasis ?? 'GPS']}`} />
             <Stat label="Stops" value={analysis.stops.length} sub={`${analysis.storesVisited} store${analysis.storesVisited === 1 ? '' : 's'} visited`} />
             <Stat label="In stores" value={formatDuration(analysis.storeSeconds)} />
             <Stat label="At office" value={formatDuration(analysis.officeSeconds)} />
@@ -197,7 +198,7 @@ export default function DayReportView({ people, officerId, day, onChange, canDow
                 ) : item.kind === 'trip' ? (
                   <li key={`t${item.trip.index}`} className="flex items-start gap-3 px-3 py-1 text-xs text-slate-600">
                     <span className="mt-1 h-3 w-1.5 shrink-0 rounded-full" style={{ background: TRIP_COLOR[item.trip.kind] }} aria-hidden="true" />
-                    <span><strong className="text-slate-800">{item.trip.km.toFixed(1)} km</strong>{item.trip.road ? ` (${item.trip.road.km.toFixed(1)} km by road)` : ''} · {formatDuration(item.trip.seconds)} · {TRIP_LABEL[item.trip.kind].toLowerCase()}{item.trip.avgSpeedKmh ? ` · avg ${Math.round(item.trip.avgSpeedKmh)} km/h` : ''}{item.trip.ongoing ? ' · now' : ''}</span>
+                    <span><strong className="text-slate-800">{item.trip.km.toFixed(1)} km</strong>{item.trip.road ? ' by road' : ' straight-line'} · {formatDuration(item.trip.seconds)} · {TRIP_LABEL[item.trip.kind].toLowerCase()}{item.trip.avgSpeedKmh ? ` · avg ${Math.round(item.trip.avgSpeedKmh)} km/h` : ''}{item.trip.ongoing ? ' · now' : ''}</span>
                   </li>
                 ) : (
                   <li key={`g${item.gap.startAt}`} className="flex items-start gap-3 px-3 py-1 text-xs text-rose-700">

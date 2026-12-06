@@ -30,7 +30,10 @@ export interface RouteOptions {
  */
 export function routeLayers(analysis: DayAnalysis, options: RouteOptions = {}): { lines: MapLine[]; markers: MapMarker[]; stores: MapStore[] } {
   const { onStop, placeAt, stateOf } = options;
-  const lines: MapLine[] = analysis.trips.map((trip) => ({ id: `trip-${trip.index}`, points: trip.road?.path ?? trip.path, color: TRIP_COLOR[trip.kind], weight: 4, opacity: 0.9 }));
+  // A trip matched to the road network is drawn along the roads (one line per stretch of signal); any other trip along its GPS positions.
+  const lines: MapLine[] = analysis.trips.flatMap((trip) => (trip.road
+    ? trip.road.paths.map((points, part) => ({ id: `trip-${trip.index}-${part}`, points, color: TRIP_COLOR[trip.kind], weight: 4, opacity: 0.9 }))
+    : [{ id: `trip-${trip.index}`, points: trip.path, color: TRIP_COLOR[trip.kind], weight: 4, opacity: 0.9 }]));
   // A signal gap is drawn as a dashed straight line between the last fix before and the first after.
   for (const gap of analysis.gaps) {
     const a = Date.parse(gap.startAt) / 1000, b = Date.parse(gap.endAt) / 1000;

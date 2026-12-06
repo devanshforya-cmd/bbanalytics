@@ -41,22 +41,29 @@ Raw phone positions are noisy: a person standing still "moves" tens of metres, a
 1. **Clean**: positions less precise than ±100 m, duplicates and impossible jumps (over 130 km/h after allowing for each fix's own error) are dropped.
 2. **Stops**: a run of positions that stays within about 50 m. At a pinned store or the office it counts from **2 minutes**; anywhere else from **5 minutes**. One stray wobble inside a stay does not split it. A stay split by a short wobble at the same place is rejoined.
 3. **Places**: a stop is matched to the nearest pinned store (distributor, branch or retailer) or the **office** (set in Settings) within 150 m. Time at stores, at the office, and at other stops is totalled separately.
-4. **Trips**: the travel between two stops. Distance is summed along the cleaned positions, so standing still adds nothing. Trips that start or end at a store are the "to or between stores" distance.
+4. **Trips**: the travel between two stops. Distance is measured along the road the trip was matched to (see below), so standing still adds nothing. Trips that start or end at a store are the "to or between stores" distance.
 5. **Silence**: more than 20 minutes without a position is a **gap**. It is shown, never counted as travel or as a stop, and its straight-line distance is reported separately. If the person is back at the same place after up to 90 minutes of silence, it is treated as one stay (and marked as such).
 6. **Quality**: each day is rated Good, Fair or Poor from typical accuracy and how much of the day was silent.
 
 Finished days are saved in `gps_day_summary` and reused until the day's trail changes, so a month loads quickly.
 
-### Optional: road-snapped routes (OSRM)
+### Distance by road
 
-Set `OSRM_URL` (and optionally `OSRM_PROFILE`, default `driving`) to an [OSRM](https://project-osrm.org) server loaded with Nepal's map data. Day reports then draw each trip on the actual roads and show the road distance beside the GPS distance. Use your own or a hosted instance; the public demo server is not meant for production traffic. If it is unset, slow or down, the GPS trace is drawn as is and nothing else changes.
+A phone reports a position every so often and the straight line between two reports cuts every corner, so adding those lines up runs short (8–25% on Kathmandu roads in testing, more the further apart the reports are). Each finished trip is therefore matched to the road network with [Valhalla](https://valhalla.github.io/valhalla/) map-matching: the trip's kilometres are the length of the route actually driven, and the map draws that route.
+
+- **No set-up needed.** It uses the public OpenStreetMap-hosted Valhalla (`https://valhalla1.openstreetmap.de`). That server is a free community service for light use; each trip is asked about **once** and the answer is kept in `gps_trip_roads`, so the load is small. If the field team grows a lot, run your own Valhalla with Nepal's map data and set `ROAD_ROUTING_URL` to it.
+- **What leaves the system:** only the coordinates of a finished trip, with no name, phone or other identity. Set `ROAD_ROUTING=off` to stop sending anything; distances then go back to straight lines between GPS points.
+- `ROAD_ROUTING_COSTING` (default `auto`) picks Valhalla's vehicle profile; `motor_scooter` is the other one worth trying for bikes.
+- **Safe fallbacks.** A trip whose match looks implausible (road shorter than half, or more than 2.5 times longer than the GPS line, or ending far from the last position), a trip the service cannot match, and a trip that is still in progress keep the straight-line distance and are labelled "straight-line". If the service is unreachable the day shows the straight-line figure and is matched on a later look. Silence gaps are never bridged: the route is matched on each side of the gap and the gap itself is still shown and not counted.
+- Old days are re-measured the next time they are opened or summarised. `select prune_gps_trip_roads(180);` removes saved routes older than 180 days.
 
 ## Data
 
 - `gps_track`: every accepted position (accuracy, speed, battery, source, connection). Unique per person and capture time, so a phone retrying never creates duplicates. Remove old rows with `select prune_gps_track(180);`.
 - `gps_pings`: the one latest position per person (the live dot).
 - `gps_day_summary`: cached per-day numbers.
-All three are written and read only by the server; none is exposed to browsers directly.
+- `gps_trip_roads`: the matched road route and distance of each finished trip.
+All of these are written and read only by the server; none is exposed to browsers directly.
 
 ## Honest limits
 

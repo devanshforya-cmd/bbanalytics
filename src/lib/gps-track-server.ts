@@ -5,6 +5,7 @@
 import { supabaseAdmin } from './db/supabase-server';
 import type { DatabaseService } from './db/db-service';
 import { analyseDay, summariseDay, type DayAnalysis, type DaySummary, type Place, type RawFix } from './gps-analysis';
+import { roadConfig, roadServiceDown, snapDay, type RoadStore, type StoredRoad } from './road-match';
 import { nepalDay, nepalDayStart } from './field-activity';
 import { pinnedStores } from './store-presence';
 import type { NowState } from './gps-types';
@@ -64,10 +65,36 @@ async function todaysFixes(officerId: string, day: string): Promise<RawFix[]> {
   return live.get(key)!.fixes;
 }
 
-export async function analyseOfficerDay(officerId: string, day: string, places: Place[], now = Date.now()): Promise<DayAnalysis> {
+/** Where matched road routes are kept (table gps_trip_roads). Failures here only cost a repeat request, never a report. */
+export const roadStore: RoadStore = {
+  async load(officerId, day) {
+    const { data, error } = await supabaseAdmin.from('gps_trip_roads').select('key,ok,km,paths').eq('officer_id', officerId).eq('day', day).limit(500);
+    if (error) throw new Error(error.message);
+    return (data || []).map((row): StoredRoad => ({ key: row.key, ok: !!row.ok, km: row.km == null ? null : Number(row.km), paths: Array.isArray(row.paths) ? row.paths : [] }));
+  },
+  async save(officerId, day, rows, keepKeys) {
+    const { error } = await supabaseAdmin.from('gps_trip_roads').upsert(rows.map((row) => ({ officer_id: officerId, day, key: row.key, ok: row.ok, km: row.km, paths: row.paths, computed_at: new Date().toISOString() })));
+    if (error) throw new Error(error.message);
+    // Routes of trips whose positions have since changed are no longer wanted.
+    if (keepKeys.length) await supabaseAdmin.from('gps_trip_roads').delete().eq('officer_id', officerId).eq('day', day).not('key', 'in', `(${keepKeys.join(',')})`);
+  },
+};
+
+/**
+ * One person's analysed day. Unless `snap` is false, each finished trip is measured along the road
+ * (kept for next time) instead of straight between GPS fixes.
+ */
+export async function analyseOfficerDay(officerId: string, day: string, places: Place[], now = Date.now(), snap = true): Promise<DayAnalysis> {
   const isToday = day === nepalDay(new Date(now).toISOString());
   const fixes = isToday ? await todaysFixes(officerId, day) : (await loadDayRows(officerId, day)).map(toFix);
-  return analyseDay({ officerId, day, fixes, places, options: isToday ? { asOf: now } : undefined });
+  const analysis = analyseDay({ officerId, day, fixes, places, options: isToday ? { asOf: now } : undefined });
+  if (snap) await snapDay(analysis, { store: roadStore });
+  return analysis;
+}
+
+/** A saved summary is reused unless road matching is on and the summary predates it or is still waiting for the service. */
+export function summaryNeedsRoads(summary: DaySummary, roadsOn = roadConfig().enabled, serviceDown = roadServiceDown()): boolean {
+  return roadsOn && !serviceDown && (summary.kmBasis === undefined || summary.roadPending === true);
 }
 
 /** What each person is doing right now, read off today's analysis. */
@@ -89,7 +116,9 @@ export interface SummaryResult { rows: DaySummary[]; incomplete: boolean }
  */
 export async function summariesFor(officerIds: string[], from: string, to: string, places: Place[], options: { refresh?: boolean; budget?: number } = {}): Promise<SummaryResult> {
   if (!officerIds.length) return { rows: [], incomplete: false };
-  const budget = options.budget ?? 60;
+  const roadsOn = roadConfig().enabled;
+  // Matching a day's trips to the roads takes a few requests, so fewer days are worked out per pass.
+  const budget = options.budget ?? (roadsOn ? 20 : 60);
   const start = nepalDayStart(from);
   const end = nepalDayStart(nextDay(to));
   const available: { officer_id: string; local_day: string; fix_count: number; last_id: number }[] = [];
@@ -108,7 +137,7 @@ export async function summariesFor(officerIds: string[], from: string, to: strin
   const todo: typeof available = [];
   for (const entry of available) {
     const hit = cached.get(`${entry.officer_id}|${entry.local_day}`);
-    if (hit && !options.refresh && hit.fix_count === Number(entry.fix_count) && Number(hit.last_fix_id) === Number(entry.last_id)) rows.push(hit.summary);
+    if (hit && !options.refresh && hit.fix_count === Number(entry.fix_count) && Number(hit.last_fix_id) === Number(entry.last_id) && !summaryNeedsRoads(hit.summary, roadsOn)) rows.push(hit.summary);
     else todo.push(entry);
   }
   // Newest days first: they are the ones people look at.
@@ -117,6 +146,7 @@ export async function summariesFor(officerIds: string[], from: string, to: strin
   for (let i = 0; i < batch.length; i += 5) {
     await Promise.all(batch.slice(i, i + 5).map(async (entry) => {
       const analysis = analyseDay({ officerId: entry.officer_id, day: entry.local_day, fixes: (await loadDayRows(entry.officer_id, entry.local_day)).map(toFix), places });
+      await snapDay(analysis, { store: roadStore });
       const summary = summariseDay(analysis);
       rows.push(summary);
       await supabaseAdmin.from('gps_day_summary').upsert({ officer_id: entry.officer_id, day: entry.local_day, fix_count: Number(entry.fix_count), last_fix_id: Number(entry.last_id), summary, computed_at: new Date().toISOString() });

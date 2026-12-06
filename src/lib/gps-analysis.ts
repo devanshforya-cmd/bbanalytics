@@ -86,8 +86,14 @@ export type TripKind = 'STORE_TO_STORE' | 'TO_STORE' | 'FROM_STORE' | 'OTHER';
 export interface Trip {
   index: number;
   startAt: string; endAt: string; seconds: number;
-  /** Kilometres along the fixes, excluding any signal gap. */
+  /**
+   * Kilometres travelled, excluding any signal gap. This is the distance by road once the trip has been
+   * matched to the road network (see `road`); until then, or if it cannot be matched, it is the same
+   * as `gpsKm`.
+   */
   km: number;
+  /** Straight-line kilometres between consecutive GPS fixes. Corners between two fixes are cut off, so this runs short. */
+  gpsKm: number;
   /** Straight-line distance across signal gaps inside this trip (not counted in km). */
   gapKm: number;
   from: string | null; to: string | null;
@@ -97,9 +103,15 @@ export interface Trip {
   avgSpeedKmh: number | null;
   maxSpeedKmh: number | null;
   ongoing: boolean;
-  /** Set by the server when OSRM road matching is configured: the same trip snapped to roads. */
-  road?: { km: number; path: [number, number][]; confidence: number };
+  /**
+   * Set by the server when the trip was matched to the road network: the distance along the road and
+   * the route as one [lat, lng] line per stretch of signal (a signal gap splits it in two).
+   */
+  road?: { km: number; paths: [number, number][][] };
 }
+
+/** Where a distance figure comes from: roads, straight lines between fixes, or a bit of each. */
+export type KmBasis = 'ROAD' | 'MIXED' | 'GPS';
 
 export interface Gap { startAt: string; endAt: string; seconds: number; distanceM: number }
 
@@ -109,8 +121,13 @@ export interface DayAnalysis {
   fixes: { received: number; used: number; dropped: DroppedCounts };
   firstAt: string | null; lastAt: string | null;
   stops: Stop[]; trips: Trip[]; gaps: Gap[];
-  /** Tracked kilometres (all trips). */
+  /** Tracked kilometres (all trips): by road where a trip could be matched, otherwise straight between fixes. */
   km: number;
+  /** The same trips measured straight between fixes, for comparison. */
+  gpsKm: number;
+  kmBasis: KmBasis;
+  /** True when the road service could not be reached for some trip, so its distance may improve on a later look. */
+  roadPending?: boolean;
   /** Kilometres of trips that start or end at a store. */
   workKm: number;
   /** Straight-line distance across signal gaps, shown separately and never added to km. */
@@ -128,6 +145,8 @@ export interface DayAnalysis {
 export interface DaySummary {
   officerId: string; day: string;
   km: number; workKm: number; gapKm: number;
+  /** Straight-line distance for the same day, and what `km` is based on. Absent on summaries saved before road matching. */
+  gpsKm?: number; kmBasis?: KmBasis; roadPending?: boolean;
   stops: number; storesVisited: number;
   storeSeconds: number; officeSeconds: number; otherStopSeconds: number; movingSeconds: number; gapSeconds: number;
   firstAt: string | null; lastAt: string | null;
@@ -265,7 +284,7 @@ export function analyseDay(input: { officerId: string; day: string; fixes: RawFi
   const { fixes, dropped } = cleanFixes(input.fixes, o);
   const empty: DayAnalysis = {
     officerId: input.officerId, day: input.day, fixes: { received: input.fixes.length, used: fixes.length, dropped },
-    firstAt: null, lastAt: null, stops: [], trips: [], gaps: [], km: 0, workKm: 0, gapKm: 0,
+    firstAt: null, lastAt: null, stops: [], trips: [], gaps: [], km: 0, gpsKm: 0, kmBasis: 'GPS', workKm: 0, gapKm: 0,
     stopSeconds: 0, storeSeconds: 0, officeSeconds: 0, otherStopSeconds: 0, movingSeconds: 0, gapSeconds: 0, storesVisited: 0,
     accuracy: { medianM: null, p90M: null, goodPct: null }, quality: 'NONE', trace: [],
   };
@@ -343,7 +362,7 @@ export function analyseDay(input: { officerId: string; day: string; fixes: RawFi
     const store = (stop: Stop | null) => !!stop?.place && stop.place.kind !== 'OFFICE';
     const kind: TripKind = store(fromStop) && store(toStop) ? 'STORE_TO_STORE' : store(toStop) ? 'TO_STORE' : store(fromStop) ? 'FROM_STORE' : 'OTHER';
     trips.push({
-      index: trips.length, startAt: iso(fixes[from].t), endAt: iso(fixes[to].t), seconds, km: round1(metres / 1000), gapKm: round1(gapMetres / 1000),
+      index: trips.length, startAt: iso(fixes[from].t), endAt: iso(fixes[to].t), seconds, km: round1(metres / 1000), gpsKm: round1(metres / 1000), gapKm: round1(gapMetres / 1000),
       from: fromStop ? fromStop.place?.name || 'Stop' : null, to: toStop ? toStop.place?.name || 'Stop' : null, kind,
       path: simplifyPath(path), avgSpeedKmh: moving > 0 ? round1((metres / moving) * 3.6) : null, maxSpeedKmh: maxSpeed > 0 ? round1(maxSpeed) : null,
       ongoing: !toStop && to === fixes.length - 1 && live,
@@ -383,7 +402,7 @@ export function analyseDay(input: { officerId: string; day: string; fixes: RawFi
   const stopSeconds = sum(stops.map((s) => s.seconds));
   return {
     ...empty,
-    firstAt: iso(fixes[0].t), lastAt: iso(lastFix.t), stops, trips, gaps, km, workKm,
+    firstAt: iso(fixes[0].t), lastAt: iso(lastFix.t), stops, trips, gaps, km, gpsKm: km, kmBasis: 'GPS', workKm,
     gapKm: round1(sum(trips.map((t) => t.gapKm)) ),
     stopSeconds,
     storeSeconds: sum(stops.filter((s) => s.place && s.place.kind !== 'OFFICE').map((s) => s.seconds)),
@@ -398,9 +417,30 @@ export function analyseDay(input: { officerId: string; day: string; fixes: RawFi
   };
 }
 
+/**
+ * Swap the straight-line distance of each matched trip for its distance by road, then redo the day's
+ * totals. `roads` is keyed by trip index; trips that are missing keep their straight-line distance.
+ */
+export function applyRoadDistance(day: DayAnalysis, roads: Map<number, NonNullable<Trip['road']>>): void {
+  for (const trip of day.trips) {
+    const road = roads.get(trip.index);
+    if (!road || trip.ongoing) continue;
+    trip.km = road.km;
+    trip.road = road;
+  }
+  const sum = (items: number[]) => items.reduce((a, b) => a + b, 0);
+  day.km = round1(sum(day.trips.map((t) => t.km)));
+  day.gpsKm = round1(sum(day.trips.map((t) => t.gpsKm)));
+  day.workKm = round1(sum(day.trips.filter((t) => t.kind !== 'OTHER').map((t) => t.km)));
+  const byRoad = sum(day.trips.filter((t) => t.road).map((t) => t.km));
+  const total = sum(day.trips.map((t) => t.km));
+  day.kmBasis = byRoad <= 0 ? 'GPS' : byRoad >= total * 0.95 ? 'ROAD' : 'MIXED';
+}
+
 export function summariseDay(day: DayAnalysis): DaySummary {
   return {
     officerId: day.officerId, day: day.day, km: day.km, workKm: day.workKm, gapKm: day.gapKm,
+    gpsKm: day.gpsKm, kmBasis: day.kmBasis, ...(day.roadPending ? { roadPending: true } : {}),
     stops: day.stops.length, storesVisited: day.storesVisited,
     storeSeconds: day.storeSeconds, officeSeconds: day.officeSeconds, otherStopSeconds: day.otherStopSeconds, movingSeconds: day.movingSeconds, gapSeconds: day.gapSeconds,
     firstAt: day.firstAt, lastAt: day.lastAt, fixesUsed: day.fixes.used, medianAccuracyM: day.accuracy.medianM, quality: day.quality,

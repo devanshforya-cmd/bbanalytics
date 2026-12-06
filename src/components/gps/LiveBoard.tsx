@@ -136,7 +136,7 @@ export default function LiveBoard({ selectedId, onSelect, onOpenDay, canEdit, on
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Reporting now" value={`${totals.live} of ${rows.length}`} sub={totals.silent ? `${totals.silent} never reported` : 'seen in the last 20 min'} tone={totals.live ? 'text-emerald-700' : 'text-slate-900'} />
-        <Stat label="Travelled today" value={km(totals.km)} sub="cleaned GPS, not raw steps" />
+        <Stat label="Travelled today" value={km(totals.km)} sub="by road where trips could be matched" />
         <Stat label="Store visits today" value={totals.storeVisits} sub="stops at pinned stores" />
         <Stat label="Time in stores" value={formatDuration(totals.storeSeconds)} sub="all staff together" />
       </div>

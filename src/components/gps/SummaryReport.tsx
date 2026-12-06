@@ -139,7 +139,7 @@ export default function SummaryReport({ people, onOpenDay, canDownload }: Props)
           </table>
         </div>
       )}
-      <p className="text-[11px] text-slate-500">Distance is counted along the cleaned GPS trail. Time with no signal is never added. “To / between stores” is the part of the distance that started or ended at a store.</p>
+      <p className="text-[11px] text-slate-500">Distance follows the road each trip was matched to (straight between GPS points only where a trip could not be matched). Time with no signal is never added. “To / between stores” is the part of the distance that started or ended at a store.</p>
     </div>
   );
 }
