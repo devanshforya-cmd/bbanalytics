@@ -41,6 +41,8 @@ interface CheckInFlowProps {
   onConfirmArrival: (photoUrl?: string) => void;
   onDismissCheckIn: () => void;
   onOpenAction: (action: any) => void;
+  /** Actions with numbers or photos typed in but not saved yet (kept until Save or check-out). */
+  draftActions?: ReadonlySet<string>;
   onConcludeStoreVisit: () => void;
   /** Orders to deliver at this stop. */
   deliveries?: Dispatch[];
@@ -64,6 +66,7 @@ export default function CheckInFlow({
   onConfirmArrival,
   onDismissCheckIn,
   onOpenAction,
+  draftActions,
   onConcludeStoreVisit,
   deliveries = [],
   onDeliver,
@@ -404,6 +407,7 @@ export default function CheckInFlow({
                           {isCompleted && (
                             <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                           )}
+                          {draftActions?.has(act.id) && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">Not saved yet</span>}
                         </div>
                         <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">
                           {act.desc}

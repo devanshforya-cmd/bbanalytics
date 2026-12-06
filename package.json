@@ -29,6 +29,8 @@
     "web-push": "3.6.7"
   },
   "devDependencies": {
+    "@csstools/postcss-cascade-layers": "^6.0.2",
+    "@csstools/postcss-oklab-function": "^5.0.17",
     "@tailwindcss/postcss": "^4.3.3",
     "@types/leaflet": "^1.9.23",
     "@types/node": "^20.16.5",

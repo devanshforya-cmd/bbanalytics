@@ -71,9 +71,11 @@ export default function TrackMap({ markers = [], lines = [], circles = [], store
     instance.on('zoomend', sync);
     sync();
     // The container can change size (tabs, side panels): keep tiles correct.
-    const observer = new ResizeObserver(() => instance.invalidateSize());
-    observer.observe(element.current);
-    return () => { observer.disconnect(); instance.remove(); map.current = null; layers.current = null; fitted.current = null; storeDrawn.current = ''; };
+    // Older phones have no ResizeObserver; the window resize event covers a turn of the phone there.
+    const resize = () => instance.invalidateSize();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
+    if (observer) observer.observe(element.current); else window.addEventListener('resize', resize);
+    return () => { observer?.disconnect(); if (!observer) window.removeEventListener('resize', resize); instance.remove(); map.current = null; layers.current = null; fitted.current = null; storeDrawn.current = ''; };
   }, []);
 
   // Accuracy circles.

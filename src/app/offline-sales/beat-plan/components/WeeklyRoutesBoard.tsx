@@ -12,6 +12,7 @@ import { PRIORITY_LABEL, PRIORITY_RANK, WEEKDAYS, WEEKDAY_LABEL, WEEKDAY_SHORT, 
 import { priorityColor } from '@/lib/ui-utils';
 import SlideOverPanel from '@/components/common/SlideOverPanel';
 import { toast } from '@/components/common/Toast';
+import { useRouteConflicts, applyRouteChoices } from './RouteConflictDialog';
 
 interface StoreRow { id: string; name: string; kind: 'Retailer' | 'MT outlet'; area: string; pinned: boolean; officerId?: string }
 
@@ -53,8 +54,27 @@ export default function WeeklyRoutesBoard({ initialOfficerId }: { initialOfficer
   const mine = schedules.filter((entry) => entry.officerId === officerId && entry.active !== false);
   const today = weekdayOf(getTodayAd());
 
-  const change = (storeId: string, day: Weekday, on: boolean, priority?: StopPriority, managerNote?: string) => {
-    db.setWeeklyStop({ officerId, storeId, day, on, priority, managerNote });
+  const change = (storeId: string, day: Weekday, on: boolean, priority?: StopPriority, managerNote?: string, shared?: boolean) => {
+    db.setWeeklyStop({ officerId, storeId, day, on, priority, managerNote, shared });
+  };
+  // One store, one rider: a store another rider already has on a chosen day needs "both" or "move".
+  const { confirm: confirmRoute, dialog: routeDialog } = useRouteConflicts();
+  const addStores = async (storeIds: string[], days: Weekday[], priority: StopPriority, note: string) => {
+    const conflicts = db.findRouteConflicts({ officerId, storeIds, days });
+    let shared: string[] = [];
+    if (conflicts.length) {
+      const choices = await confirmRoute({ conflicts, assignee: officer?.fullName || 'this rider', when: `on ${days.map((day) => WEEKDAY_LABEL[day]).join(', ')}` });
+      if (!choices) return;
+      try { shared = applyRouteChoices(choices, (storeId) => db.moveRouteToOfficer({ officerId, storeId, days })); }
+      catch (problem) { toast.error(problem instanceof Error ? problem.message : 'The stop could not be moved.'); setSchedules([...db.getRecurringSchedules()]); return; }
+    }
+    try {
+      for (const storeId of storeIds) for (const day of days) change(storeId, day, true, priority, note, shared.includes(storeId));
+      setSchedules([...db.getRecurringSchedules()]); setPickerDay(null);
+      const moved = conflicts.length - shared.length;
+      toast.success(`${storeIds.length} store${storeIds.length === 1 ? '' : 's'} added for ${days.map((day) => WEEKDAY_SHORT[day]).join(', ')}`,
+        ['They repeat every week until changed.', moved ? `${moved} moved from another rider.` : '', shared.length ? `${shared.length} also stay${shared.length === 1 ? 's' : ''} with another rider.` : ''].filter(Boolean).join(' '));
+    } catch (problem) { toast.error(problem instanceof Error ? problem.message : 'Not saved.'); }
   };
   const remove = (entry: RecurringScheduleEntry, day: Weekday) => {
     try { change(entry.storeId, day, false); setSchedules([...db.getRecurringSchedules()]); toast.success(`${entry.storeName} taken off ${WEEKDAY_LABEL[day]}`); }
@@ -117,14 +137,9 @@ export default function WeeklyRoutesBoard({ initialOfficerId }: { initialOfficer
       {pickerDay && officer && (
         <StorePicker day={pickerDay} officerName={officer.fullName} stores={stores} taken={new Set(mine.filter((entry) => entry.daysOfWeek.includes(pickerDay)).map((entry) => entry.storeId))} officerId={officerId}
           onClose={() => setPickerDay(null)}
-          onSave={(storeIds, days, priority, note) => {
-            try {
-              for (const storeId of storeIds) for (const day of days) change(storeId, day, true, priority, note);
-              setSchedules([...db.getRecurringSchedules()]); setPickerDay(null);
-              toast.success(`${storeIds.length} store${storeIds.length === 1 ? '' : 's'} added for ${days.map((day) => WEEKDAY_SHORT[day]).join(', ')}`, 'They repeat every week until changed.');
-            } catch (problem) { toast.error(problem instanceof Error ? problem.message : 'Not saved.'); }
-          }} />
+          onSave={(storeIds, days, priority, note) => { void addStores(storeIds, days, priority, note); }} />
       )}
+      {routeDialog}
     </section>
   );
 }
@@ -141,10 +156,13 @@ function StorePicker({ day, officerName, officerId, stores, taken, onClose, onSa
   const [note, setNote] = useState('');
   const q = query.trim().toLowerCase();
   const list = stores.filter((store) => !taken.has(store.id) && (!onlyTheirs || store.officerId === officerId) && (!q || `${store.name} ${store.area}`.toLowerCase().includes(q)));
+  // Stores another rider already has on the chosen days.
+  const heldBy = new Map(db.findRouteConflicts({ officerId, storeIds: list.slice(0, 200).map((store) => store.id), days: WEEKDAYS.filter((entry) => days.has(entry)) }).map((conflict) => [conflict.storeId, conflict.holders]));
+  const pickedHeld = [...picked].filter((id) => heldBy.has(id) || db.findRouteConflicts({ officerId, storeIds: [id], days: WEEKDAYS.filter((entry) => days.has(entry)) }).length > 0).length;
   const toggle = (id: string) => setPicked((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const footer = (
     <div className="flex items-center justify-between gap-2">
-      <span className="text-xs text-slate-500">{picked.size} selected</span>
+      <span className="text-xs text-slate-500">{picked.size} selected{pickedHeld > 0 && <span className="block font-semibold text-amber-800">{pickedHeld} already with another rider: you will choose both or move</span>}</span>
       <div className="flex gap-2"><button type="button" onClick={onClose} className="btn btn-secondary">Cancel</button>
         <button type="button" disabled={!picked.size || !days.size} onClick={() => onSave([...picked], WEEKDAYS.filter((entry) => days.has(entry)), priority, note.trim())} className="btn btn-primary disabled:opacity-50">Add to route</button></div>
     </div>
@@ -179,9 +197,9 @@ function StorePicker({ day, officerName, officerId, stores, taken, onClose, onSa
         <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
           {list.length === 0 && <li className="p-4 text-center text-slate-500">No stores match. {onlyTheirs ? 'Untick “only stores assigned to this rider” to see all.' : ''}</li>}
           {list.slice(0, 200).map((store) => (
-            <li key={store.id}><label className="flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-slate-50">
+            <li key={store.id} className={heldBy.has(store.id) ? 'border-l-4 border-amber-400 bg-amber-50' : ''}><label className="flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-slate-50">
               <input type="checkbox" checked={picked.has(store.id)} onChange={() => toggle(store.id)} className="h-4 w-4" />
-              <span className="min-w-0 flex-1"><span className="block truncate font-semibold text-slate-900">{store.name}</span><span className="block truncate text-[11px] text-slate-500">{store.kind} · {store.area || 'No area'}</span></span>
+              <span className="min-w-0 flex-1"><span className="block truncate font-semibold text-slate-900">{store.name}</span><span className="block truncate text-[11px] text-slate-500">{store.kind} · {store.area || 'No area'}</span>{heldBy.has(store.id) && <span className="block text-[11px] font-semibold text-amber-800">Already with {heldBy.get(store.id)!.map((holder, i) => `${i ? ', ' : ''}${holder.officerName} (${holder.days.map((entry) => WEEKDAY_SHORT[entry]).join(', ')})`).join('')}</span>}</span>
               {!store.pinned && <span className="inline-flex items-center gap-0.5 text-[11px] text-amber-700"><MapPinOff className="h-3 w-3" />no pin</span>}
             </label></li>
           ))}

@@ -179,7 +179,7 @@ a:focus-visible, button:focus-visible, [role="button"]:focus-visible, [role="tab
 @layer base {
   input:focus, select:focus, textarea:focus { outline: none; }
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea { transition: border-color 160ms var(--bb-ease), box-shadow 220ms var(--bb-ease), background-color 160ms var(--bb-ease); }
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus-visible, select:focus-visible, textarea:focus-visible { outline: none; border-color: var(--bb-accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--bb-accent) 16%, transparent); }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus-visible, select:focus-visible, textarea:focus-visible { outline: none; border-color: var(--bb-accent); box-shadow: 0 0 0 4px rgba(12, 121, 181, 0.16); box-shadow: 0 0 0 4px color-mix(in srgb, var(--bb-accent) 16%, transparent); }
   input[type="checkbox"], input[type="radio"] { accent-color: var(--bb-accent); }
   input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outline: 2px solid var(--bb-accent); outline-offset: 2px; }
 }
@@ -196,7 +196,16 @@ a:focus-visible, button:focus-visible, [role="button"]:focus-visible, [role="tab
    angle), so it costs nothing in JavaScript. Browsers without @property show a still quarter ring. */
 @property --bb-fill { syntax: '<percentage>'; inherits: false; initial-value: 6%; }
 @keyframes bb-fill { to { --bb-fill: 92%; } }
-.bb-spinner, button[data-auto-busy]:not(:has(.bb-spinner, .animate-spin))::before {
+.bb-spinner {
+  background: conic-gradient(currentColor var(--bb-fill, 25%), rgba(128, 128, 128, 0.25) 0);
+  background: conic-gradient(currentColor var(--bb-fill, 25%), color-mix(in srgb, currentColor 22%, transparent) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+          mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  animation: bb-fill 3.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+/* Kept apart from .bb-spinner: a browser that cannot read :has() drops the whole rule it appears in */
+button[data-auto-busy]:not(:has(.bb-spinner, .animate-spin))::before {
+  background: conic-gradient(currentColor var(--bb-fill, 25%), rgba(128, 128, 128, 0.25) 0);
   background: conic-gradient(currentColor var(--bb-fill, 25%), color-mix(in srgb, currentColor 22%, transparent) 0);
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
           mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
@@ -214,8 +223,8 @@ a:focus-visible, button:focus-visible, [role="button"]:focus-visible, [role="tab
 /* Custom Scrollbars */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--color-slate-900) 14%, transparent); border-radius: 9999px; border: 2px solid transparent; background-clip: content-box; }
-::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--color-slate-900) 28%, transparent); background-clip: content-box; }
+::-webkit-scrollbar-thumb { background: rgba(23, 23, 23, 0.14); background: color-mix(in srgb, var(--color-slate-900) 14%, transparent); border-radius: 9999px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: rgba(23, 23, 23, 0.28); background: color-mix(in srgb, var(--color-slate-900) 28%, transparent); background-clip: content-box; }
 
 /* Glass & Card Effects */
 .card-hover { transition: box-shadow 0.2s ease, border-color 0.2s ease; }
@@ -272,15 +281,15 @@ a:focus-visible, button:focus-visible, [role="button"]:focus-visible, [role="tab
 /* ── Status flash (row color pulse) ─────────────── */
 @keyframes statusFlashGreen {
   0%, 100% { background-color: transparent; }
-  30%       { background-color: color-mix(in srgb, var(--color-emerald-600) 12%, transparent); }
+  30%       { background-color: rgba(16, 135, 74, 0.12); background-color: color-mix(in srgb, var(--color-emerald-600) 12%, transparent); }
 }
 @keyframes statusFlashRed {
   0%, 100% { background-color: transparent; }
-  30%       { background-color: color-mix(in srgb, var(--color-rose-600) 12%, transparent); }
+  30%       { background-color: rgba(204, 34, 41, 0.12); background-color: color-mix(in srgb, var(--color-rose-600) 12%, transparent); }
 }
 @keyframes statusFlashAmber {
   0%, 100% { background-color: transparent; }
-  30%       { background-color: color-mix(in srgb, var(--color-amber-600) 12%, transparent); }
+  30%       { background-color: rgba(169, 101, 0, 0.12); background-color: color-mix(in srgb, var(--color-amber-600) 12%, transparent); }
 }
 .flash-green  { animation: statusFlashGreen  0.6s ease-out; }
 .flash-red    { animation: statusFlashRed    0.6s ease-out; }
@@ -460,3 +469,21 @@ svg.lucide-bell { transform-origin: 50% 10%; }
 
 /* The page-controls row of a paged table is not a data row */
 table tbody tr.bb-pager-row:hover { background-color: transparent !important; box-shadow: none; }
+
+/* ── Phones, older Android in particular ─────────────────────────────────────── */
+/* An old WebKit bug: a field inside something that cannot be selected never gets the keyboard. */
+input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-select: text; }
+
+@media (pointer: coarse) {
+  /* Blurred glass over a whole screen is slow on a budget phone and is a common reason a field stops
+     taking focus. A touch screen gets the plain tinted backdrop instead. */
+  [class*="backdrop-blur"] { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+}
+
+/* While the keyboard is up the bottom bar steps aside instead of riding on top of it (see keyboard-assist) */
+html.kb-open .mobile-bottom-nav { display: none; }
+
+/* A browser that cannot mix colours (Chrome before 111) would show placeholder text as dark as typed text */
+@supports not (color: color-mix(in lab, red, red)) {
+  ::placeholder { color: #8a8a90; opacity: 1; }
+}

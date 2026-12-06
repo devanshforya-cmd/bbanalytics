@@ -29,7 +29,8 @@ export function schedulesOn(schedules: RecurringScheduleEntry[], dateAd: string,
   const day = weekdayOf(dateAd);
   return schedules.filter((entry) => entry.active !== false && (!officerId || entry.officerId === officerId)
     && (entry.daysOfWeek || []).includes(day)
-    && (!entry.startDateAd || entry.startDateAd <= dateAd) && (!entry.endDateAd || entry.endDateAd >= dateAd))
+    && (!entry.startDateAd || entry.startDateAd <= dateAd) && (!entry.endDateAd || entry.endDateAd >= dateAd)
+    && !(entry.skipDatesAd || []).includes(dateAd))
     .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || a.storeName.localeCompare(b.storeName));
 }
 

@@ -29,6 +29,7 @@ import {
   RecurringScheduleEntry,
 } from '@/lib/types';
 import { toast } from '@/components/common/Toast';
+import { applyRouteChoices, useRouteConflicts } from '@/app/offline-sales/beat-plan/components/RouteConflictDialog';
 
 export default function FieldSalesSettings() {
   const [photoRequired, setPhotoRequired] = useState(() => db.getRequireStorePhotoAtCheckIn());
@@ -84,15 +85,28 @@ export default function FieldSalesSettings() {
   };
 
   // Submit Override
-  const handleSaveOverride = (e: React.FormEvent) => {
+  const { confirm: confirmRoute, dialog: routeDialog } = useRouteConflicts();
+  const handleSaveOverride = async (e: React.FormEvent) => {
     e.preventDefault();
-    db.addOneTimeBeatOverride(
-      overrideOfficerId,
-      overrideStoreId,
-      overrideDate,
-      overridePriority,
-      overrideNote || undefined
-    );
+    // One store, one rider: a store another rider already has that day needs "both" or "move".
+    let shared = false;
+    const conflicts = db.findRouteConflicts({ officerId: overrideOfficerId, storeIds: [overrideStoreId], dateAd: overrideDate });
+    if (conflicts.length) {
+      const choices = await confirmRoute({ conflicts, assignee: db.getUsers().find((u) => u.id === overrideOfficerId)?.fullName || 'this rider', when: `on ${overrideDate}` });
+      if (!choices) return;
+      try { shared = applyRouteChoices(choices, (storeId) => db.moveRouteToOfficer({ officerId: overrideOfficerId, storeId, dateAd: overrideDate })).length > 0; }
+      catch (error) { toast.error(error instanceof Error ? error.message : 'The stop could not be moved.'); return; }
+    }
+    try {
+      db.addOneTimeBeatOverride(
+        overrideOfficerId,
+        overrideStoreId,
+        overrideDate,
+        overridePriority,
+        overrideNote || undefined,
+        shared
+      );
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'The stop was not added.'); return; }
     setShowOverrideModal(false);
     setOverrideNote('');
     toast.success('One-time beat override added. Officer will see the prioritized store in their beat plan.');
@@ -443,6 +457,7 @@ export default function FieldSalesSettings() {
           </div>
         </div></Portal>
       )}
+      {routeDialog}
     </div>
   );
 }

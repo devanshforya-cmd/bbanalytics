@@ -2,15 +2,15 @@
 
 import NumberInput from '@/components/common/NumberInput';
 import Portal from '@/components/common/Portal';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Plus, Search, X } from 'lucide-react';
 import SearchSelect from '@/components/common/SearchSelect';
 import { db } from '@/lib/db/db-service';
 import { toast } from '@/components/common/Toast';
 import { formatDualDate } from '@/lib/nepali-calendar';
 import { productLabel } from '@/lib/sub-brands';
-import { buildCountItems, checkCount, countSheet, type SheetRow } from '@/lib/stock-count-sheet';
-import { buildSalesItems, currentStock } from '@/lib/store-stock';
+import { checkCount, type SheetRow } from '@/lib/stock-count-sheet';
+import { extraRows, loadStockDraft, saveStockDraft, savedQuantities, stockItems, visitStockSheet, type Quantities, type StockMode } from '@/lib/visit-drafts';
 import type { StockCount } from '@/lib/types';
 
 export interface CountTarget {
@@ -33,6 +33,28 @@ const CHECK_TEXT = {
 } as const;
 
 /**
+ * What the form starts with. On a store visit: the numbers the rider left unsaved, else what they
+ * saved earlier in the visit (so it can be changed until check-out). Elsewhere: empty.
+ */
+function openingState(target: CountTarget) {
+  const empty = { COUNT: {}, SALES: {} } as Record<StockMode, Quantities>;
+  const start = { mode: (target.mode || 'COUNT') as StockMode, byMode: empty, dirty: { COUNT: false, SALES: false } as Record<StockMode, boolean>, extraIds: [] as string[] };
+  if (!target.visitId) return start;
+  const stop = { id: target.visitId, entityId: target.storeId, dateAd: target.dateAd || todayAd() };
+  const draft = loadStockDraft(db.getCurrentUser().id, target.visitId);
+  const extra = new Set<string>(draft?.extraIds || []);
+  const byMode: Record<StockMode, Quantities> = { COUNT: {}, SALES: {} };
+  for (const kind of ['COUNT', 'SALES'] as const) {
+    const unsaved = draft?.quantities[kind] || {};
+    if (Object.keys(unsaved).length) { byMode[kind] = unsaved; start.dirty[kind] = true; continue; }
+    const { sheet, existing } = visitStockSheet(stop, kind);
+    byMode[kind] = savedQuantities(existing, kind);
+    for (const item of existing?.items || []) if (!sheet.rows.some((row) => row.productId === item.productId) && sheet.others.some((product) => product.id === item.productId)) extra.add(item.productId);
+  }
+  return { ...start, mode: (target.mode || draft?.mode || 'COUNT') as StockMode, byMode, extraIds: [...extra] };
+}
+
+/**
  * Update a store's stock, two ways:
  *  - Stock on shelf now: count the shelf. The count replaces what the records say.
  *  - Sold today: enter units sold. Each is taken off the store's current stock.
@@ -40,55 +62,80 @@ const CHECK_TEXT = {
  * "not entered", not zero.
  */
 export default function ShelfCountSheet({ target, onClose, onSaved }: { target: CountTarget | null; onClose: () => void; onSaved?: (count: StockCount) => void }) {
-  const [quantities, setQuantities] = useState<Record<string, number | null>>({});
+  // Numbers are kept per kind of entry, so switching between "on shelf" and "sold today" loses nothing.
+  const [byMode, setByMode] = useState<Record<StockMode, Quantities>>({ COUNT: {}, SALES: {} });
+  // Kinds with changes not saved yet. For a store visit these are kept on the phone until Save or check-out.
+  const [dirty, setDirty] = useState<Record<StockMode, boolean>>({ COUNT: false, SALES: false });
   const [extraIds, setExtraIds] = useState<string[]>([]);
   const [adding, setAdding] = useState('');
   const [query, setQuery] = useState('');
   const [confirmPartial, setConfirmPartial] = useState(false);
-  const [mode, setMode] = useState<'COUNT' | 'SALES'>(target?.mode || 'COUNT');
+  const [mode, setMode] = useState<StockMode>(target?.mode || 'COUNT');
   // Callers pass a new object each render: reset only when a different store (or form) is opened.
   const targetKey = target ? `${target.storeId}|${target.visitId || ''}|${target.dateAd || ''}|${target.mode || ''}` : '';
   const [openedFor, setOpenedFor] = useState('');
-  if (targetKey !== openedFor) { setOpenedFor(targetKey); setMode(target?.mode || 'COUNT'); setQuantities({}); setExtraIds([]); setConfirmPartial(false); setQuery(''); }
+  if (targetKey !== openedFor) {
+    setOpenedFor(targetKey);
+    const start = target ? openingState(target) : { mode: 'COUNT' as StockMode, byMode: { COUNT: {}, SALES: {} }, dirty: { COUNT: false, SALES: false }, extraIds: [] as string[] };
+    setMode(start.mode); setByMode(start.byMode); setDirty(start.dirty); setExtraIds(start.extraIds); setConfirmPartial(false); setQuery(''); setAdding('');
+  }
   const today = target?.dateAd || todayAd();
+  const visitId = target?.visitId;
+  const quantities = byMode[mode];
 
-  const { sheet, stock } = useMemo(() => {
-    if (!target) return { sheet: { rows: [], others: [], hiddenAtZero: 0 }, stock: new Map<string, number>() };
-    const orders = db.getSecondaryOrders({ allBrands: true });
-    const stockNow = currentStock({ storeId: target.storeId, dispatches: db.getDispatches(), secondaryOrders: orders, stockCounts: db.getStockCounts() });
-    const store = db.getUnifiedStoreById(target.storeId);
-    return { stock: stockNow, sheet: countSheet({ storeId: target.storeId, products: db.getProducts('ALL'), secondaryOrders: orders, stockCounts: db.getStockCounts(), todayAd: today, brandCodes: store?.brandCodes || null, stock: stockNow }) };
+  // A store visit keeps unsaved numbers on the phone: closing the form, the camera or a reload does not lose them.
+  useEffect(() => {
+    if (!visitId || targetKey !== openedFor) return;
+    const pending = { COUNT: dirty.COUNT ? byMode.COUNT : {}, SALES: dirty.SALES ? byMode.SALES : {} };
+    saveStockDraft(db.getCurrentUser().id, visitId, { mode, quantities: pending, extraIds });
+  }, [visitId, targetKey, openedFor, dirty, byMode, extraIds, mode]);
+
+  const { sheet, stock, existing } = useMemo(() => {
+    if (!target) return { sheet: { rows: [], others: [], hiddenAtZero: 0 }, stock: new Map<string, number>(), existing: undefined as StockCount | undefined };
+    return visitStockSheet({ id: target.visitId || '', entityId: target.storeId, dateAd: today }, mode);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [targetKey, today]);
+  }, [targetKey, today, mode]);
 
   if (!target) return null;
   const selling = mode === 'SALES';
 
-  const extraRows: SheetRow[] = extraIds.map((id) => {
-    const product = sheet.others.find((entry) => entry.id === id)!;
-    return { productId: id, label: productLabel(product), fullName: product.name, brandCode: product.brandCode, subBrandId: product.subBrandId,
-      lastQty: null, lastDateAd: null, deliveredSince: 0, perDay: null, expected: null };
-  });
-  const rows = [...sheet.rows, ...extraRows];
+  const rows: SheetRow[] = [...sheet.rows, ...extraRows(sheet.others, extraIds)];
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const shownRows = words.length ? rows.filter((row) => words.every((w) => `${row.label} ${row.fullName} ${row.brandCode}`.toLowerCase().includes(w))) : rows;
   const counted = rows.filter((row) => typeof quantities[row.productId] === 'number').length;
   const missing = rows.length - counted;
-  const set = (id: string, value: number | null) => { setConfirmPartial(false); setQuantities((q) => ({ ...q, [id]: value === null ? null : Math.max(0, value) })); };
+  const set = (id: string, value: number | null) => {
+    setConfirmPartial(false);
+    setByMode((all) => ({ ...all, [mode]: { ...all[mode], [id]: value === null ? null : Math.max(0, value) } }));
+    setDirty((all) => ({ ...all, [mode]: true }));
+  };
+  const addExtra = (id: string) => { setExtraIds((ids) => (ids.includes(id) ? ids : [...ids, id])); setDirty((all) => ({ ...all, [mode]: true })); };
 
-  const switchMode = (next: 'COUNT' | 'SALES') => { if (next === mode) return; setMode(next); setQuantities({}); setConfirmPartial(false); };
-  const saveSales = () => {
-    const items = buildSalesItems(rows.map((row) => ({ productId: row.productId, productName: row.fullName, brandCode: row.brandCode, subBrandId: row.subBrandId })), quantities, stock);
-    if (!items.length) { toast.error('Enter units sold for at least one product.'); return; }
-    const saved = db.recordStockCount({
-      storeName: target.storeName, entityType: target.entityType, entityId: target.storeId, visitId: target.visitId, items, mode: 'SALES',
-      dateAd: today, dateBs: target.dateBs || formatDualDate(today).split(' (')[0],
-    });
-    const units = items.reduce((sum, item) => sum + (item.soldQty || 0), 0);
-    toast.success(`Sales saved: ${units} ${units === 1 ? 'unit' : 'units'} taken off ${target.storeName}'s stock.`);
-    setQuantities({}); setExtraIds([]); setConfirmPartial(false);
+  const switchMode = (next: StockMode) => { if (next === mode) return; setMode(next); setConfirmPartial(false); };
+  const finishSave = (saved: StockCount, savedMode: StockMode) => {
+    setConfirmPartial(false);
+    // What was just saved is no longer waiting: only later changes are kept as unsaved.
+    setDirty((all) => ({ ...all, [savedMode]: false }));
+    if (visitId) {
+      const waiting = (kind: StockMode) => (kind !== savedMode && dirty[kind] ? byMode[kind] : {});
+      saveStockDraft(db.getCurrentUser().id, visitId, { mode, quantities: { COUNT: waiting('COUNT'), SALES: waiting('SALES') }, extraIds });
+    }
     onSaved?.(saved);
     onClose();
+  };
+  const dateBs = target.dateBs || formatDualDate(today).split(' (')[0];
+  const store = (items: ReturnType<typeof stockItems>, savedMode: StockMode) => {
+    const base = { storeName: target.storeName, entityType: target.entityType, entityId: target.storeId, items, mode: savedMode, dateAd: today, dateBs };
+    // On a visit the same entry is updated when saved again, so the rider can change it until check-out.
+    return visitId ? db.saveVisitStockCount({ ...base, visitId }) : db.recordStockCount({ ...base, visitId: target.visitId });
+  };
+  const saveSales = () => {
+    const items = stockItems(rows, quantities, 'SALES', stock);
+    if (!items.length) { toast.error('Enter units sold for at least one product.'); return; }
+    const saved = store(items, 'SALES');
+    const units = items.reduce((sum, item) => sum + (item.soldQty || 0), 0);
+    toast.success(`Sales saved: ${units} ${units === 1 ? 'unit' : 'units'} taken off ${target.storeName}'s stock.`);
+    finishSave(saved, 'SALES');
   };
 
   const save = (fillMissingWithZero = false) => {
@@ -96,15 +143,11 @@ export default function ShelfCountSheet({ target, onClose, onSaved }: { target: 
     if (!counted && !fillMissingWithZero) { toast.error('Count at least one product.'); return; }
     if (missing && !fillMissingWithZero && !confirmPartial) { setConfirmPartial(true); return; }
     const values = fillMissingWithZero ? Object.fromEntries(rows.map((row) => [row.productId, quantities[row.productId] ?? 0])) : quantities;
-    const items = buildCountItems(rows, values);
-    const saved = db.recordStockCount({
-      storeName: target.storeName, entityType: target.entityType, entityId: target.storeId, visitId: target.visitId, items, mode: 'COUNT',
-      dateAd: today, dateBs: target.dateBs || formatDualDate(today).split(' (')[0],
-    });
+    if (fillMissingWithZero) setByMode((all) => ({ ...all, COUNT: values }));
+    const items = stockItems(rows, values, 'COUNT', stock);
+    const saved = store(items, 'COUNT');
     toast.success(`Shelf count saved: ${items.length} ${items.length === 1 ? 'product' : 'products'} at ${target.storeName}.`);
-    setQuantities({}); setExtraIds([]); setConfirmPartial(false);
-    onSaved?.(saved);
-    onClose();
+    finishSave(saved, 'COUNT');
   };
 
   return (
@@ -195,7 +238,7 @@ export default function ShelfCountSheet({ target, onClose, onSaved }: { target: 
             <div className="flex items-end gap-2 border-t border-slate-100 px-5 py-3">
               <div className="min-w-0 flex-1"><SearchSelect id="count-add-product" options={sheet.others.filter((product) => !extraIds.includes(product.id)).map((product) => ({ value: product.id, label: productLabel(product), hint: product.sku || undefined }))}
                 value={adding} onChange={setAdding} placeholder="Another product on the shelf: type to search" /></div>
-              <button type="button" disabled={!adding} onClick={() => { setExtraIds((ids) => [...ids, adding]); setAdding(''); }}
+              <button type="button" disabled={!adding} onClick={() => { addExtra(adding); setAdding(''); }}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Plus className="h-3.5 w-3.5" /> Add</button>
             </div>
           )}
@@ -213,9 +256,14 @@ export default function ShelfCountSheet({ target, onClose, onSaved }: { target: 
             </div>
           ) : (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-slate-500">{selling ? `${counted} ${counted === 1 ? 'product' : 'products'} sold. Leave the rest empty.` : `${counted} of ${rows.length} counted. Empty means not counted.`}</span>
-              <div className="flex gap-2">
-                <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">Cancel</button>
+              <div className="min-w-0 text-xs text-slate-500">
+                <span className="block">{selling ? `${counted} ${counted === 1 ? 'product' : 'products'} sold. Leave the rest empty.` : `${counted} of ${rows.length} counted. Empty means not counted.`}</span>
+                {visitId && (dirty[mode]
+                  ? <span className="block font-semibold text-amber-700">Not saved yet. Your numbers stay here until you save or check out.</span>
+                  : existing ? <span className="block text-emerald-700">Saved. Change anything and save again until you check out.</span> : null)}
+              </div>
+              <div className="flex shrink-0 gap-2">
+                <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">{visitId ? 'Close' : 'Cancel'}</button>
                 <button type="button" onClick={() => save(false)} disabled={!counted} className="rounded-lg bg-blue-600 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50">{selling ? 'Save sales' : 'Save count'}</button>
               </div>
             </div>

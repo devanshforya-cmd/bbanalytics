@@ -330,6 +330,8 @@ export interface RecurringScheduleEntry {
   /** Optional window (AD). Without one it applies every week. */
   startDateAd?: string;
   endDateAd?: string;
+  /** Dates (AD) this standing stop is skipped: it was moved to another rider for that day. */
+  skipDatesAd?: string[];
 }
 
 export interface SecondaryOrderItem {

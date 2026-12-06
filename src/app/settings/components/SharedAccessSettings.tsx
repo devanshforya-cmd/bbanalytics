@@ -23,6 +23,7 @@ import {
   Lightbulb,
 } from 'lucide-react';
 import { toast } from '@/components/common/Toast';
+import { copyText } from '@/lib/clipboard';
 
 export default function SharedAccessSettings() {
   const [links, setLinks] = useState<SharedAccessLink[]>(db.getSharedAccessLinks());
@@ -64,7 +65,7 @@ export default function SharedAccessSettings() {
     setSaving(true);
     try {
       await ensureSaved(id);
-      await navigator.clipboard.writeText(`${window.location.origin}/shared/${token}`);
+      if (!(await copyText(`${window.location.origin}/shared/${token}`))) throw new Error('The link could not be copied. Select it and copy it by hand.');
       setCopiedId(id); toast.success('Link copied');
       setTimeout(() => setCopiedId(null), 2500);
     } catch (error) { toast.error(error instanceof Error ? error.message : 'The link could not be copied.'); }
@@ -404,8 +405,7 @@ export default function SharedAccessSettings() {
                   <span className="flex-1">{createdLinkUrl}</span>
                   <button
                     onClick={() => {
-                      navigator.clipboard.writeText(createdLinkUrl);
-                      toast.success('Link copied');
+                      void copyText(createdLinkUrl).then((copied) => (copied ? toast.success('Link copied') : toast.error('Could not copy. Select the link and copy it by hand.')));
                     }}
                     className="p-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 shrink-0"
                   >

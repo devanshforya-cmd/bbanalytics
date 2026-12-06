@@ -4,6 +4,8 @@ import '@fontsource/ibm-plex-mono/500.css';
 import './globals.css';
 import type { Metadata, Viewport } from 'next';
 import AppShell from '@/components/layout/AppShell';
+import DeviceSupport from '@/components/common/DeviceSupport';
+import { BOOT_GUARD_SCRIPT } from '@/lib/boot-guard';
 
 export const metadata: Metadata = {
   title: 'Brand Bucket',
@@ -22,6 +24,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: 'cover',
   themeColor: '#fafafa',
+  // The page shrinks when the keyboard opens, on every Chrome version, instead of the keyboard covering it
+  interactiveWidget: 'resizes-content',
 };
 
 export default function RootLayout({
@@ -32,6 +36,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <head>
+        <script dangerouslySetInnerHTML={{ __html: BOOT_GUARD_SCRIPT }} />
         <script
           dangerouslySetInnerHTML={{
             __html: `
@@ -61,6 +66,7 @@ export default function RootLayout({
         <meta name="apple-mobile-web-app-status-bar-style" content="default" />
       </head>
       <body className="antialiased">
+        <DeviceSupport />
         <AppShell>{children}</AppShell>
       </body>
     </html>

@@ -9,6 +9,7 @@ import { toast } from '@/components/common/Toast';
 import { rtoRows, ticketLinesOf, type GoodsCondition, type RtoRow } from '@/lib/order-tickets';
 import { displayDocumentId } from '@/lib/document-ids';
 import { formatDualDate, getTodayAd } from '@/lib/nepali-calendar';
+import { copyText } from '@/lib/clipboard';
 
 /** A parcel coming back that has not arrived after this many days is overdue: ask the courier. */
 const OVERDUE_DAYS = 7;
@@ -44,8 +45,8 @@ export default function RtoPendingPanel() {
   const shown = tab === 'PENDING' ? pending : back.slice(0, 50);
 
   const copy = async (row: RtoRow) => {
-    try { await navigator.clipboard.writeText(chaseMessage(row)); toast.success('Message copied. Paste it to the courier.'); }
-    catch { toast.error('Could not copy. Select the message and copy it.'); }
+    if (await copyText(chaseMessage(row))) toast.success('Message copied. Paste it to the courier.');
+    else toast.error('Could not copy. Select the message and copy it.');
   };
   const saveChase = (row: RtoRow) => {
     try { db.chaseRto(row.failureId, reply); setReply(''); setChasing(null); setVersion((n) => n + 1); toast.success('Saved what the courier said.'); }

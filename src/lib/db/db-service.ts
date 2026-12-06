@@ -23,6 +23,7 @@ import { brandPrefix, pendingDocumentId, validateBrandPrefix, RESERVED_PREFIXES 
 import { historyEntries } from '../order-history';
 import { phoneDigits } from '../customer-lookup';
 import { beatItemFromSchedule, dayPlan, schedulesOn, setStoreDays, sortDay, weeklyBeatId, type DayPlan, type StopPriority } from '../weekly-beat';
+import { findRouteConflicts, holderNames, type RouteConflict } from '../route-conflicts';
 import { buildRtoTicket, canClose, isCustomerReturn, legacyStatusFor, resolutionFromLegacy, returnRowsForMetrics, ticketLinesOf, ticketStageOf, ticketTypeOf, validateReceipt, validateTicketLines, OPEN_STAGES, RESOLUTION_LABEL, TICKET_STAGE_LABEL, TICKET_TYPE_LABEL, type GoodsCondition, type TicketEvent, type TicketFault, type TicketLine, type TicketResolutionType, type TicketStage, type TicketType } from '../order-tickets';
 import { DEFAULT_BANKS } from '../banks';
 import { DEFAULT_DOCUMENT_TYPES } from '../document-types';
@@ -2038,11 +2039,14 @@ export class DatabaseService {
    * Turn a weekday on or off for a rider and store. The stop stays every week until changed.
    * Today's stop is added or taken off straight away when today is the day being changed and the stop is untouched.
    */
-  public setWeeklyStop(input: { officerId: string; storeId: string; day: import('../types').Weekday; on: boolean; priority?: StopPriority; managerNote?: string }): RecurringScheduleEntry | null {
+  public setWeeklyStop(input: { officerId: string; storeId: string; day: import('../types').Weekday; on: boolean; priority?: StopPriority; managerNote?: string; shared?: boolean }): RecurringScheduleEntry | null {
     if (!canPerform(this.currentUser, 'beat_plans', 'EDIT') && !canPerform(this.currentUser, 'beat_plans', 'CREATE')) throw new Error('You do not have permission to change beat routes.');
     const store = this.getUnifiedStoreById(input.storeId);
     if (!store || store.type === 'DISTRIBUTOR') throw new Error('Choose a store or outlet that still exists.');
     if (!this.users.some((user) => user.id === input.officerId)) throw new Error('Choose a staff member who still exists.');
+    // One store, one rider: adding a day another rider already has needs an explicit choice (both, or move it).
+    const alreadyHeld = this.recurringSchedules.some((entry) => entry.officerId === input.officerId && entry.storeId === input.storeId && entry.active !== false && (entry.daysOfWeek || []).includes(input.day));
+    if (input.on && !input.shared && !alreadyHeld) this.assertNoRouteConflict({ officerId: input.officerId, storeIds: [input.storeId], days: [input.day] });
     const change = setStoreDays(this.recurringSchedules, { ...input, storeName: store.name, entityType: store.type === 'BRANCH' ? 'BRANCH' : 'RETAILER', newId: () => this.generateId('schedule') });
     if (change.remove) this.recurringSchedules = this.recurringSchedules.filter((entry) => entry.id !== change.remove);
     if (change.save) {
@@ -2143,15 +2147,65 @@ export class DatabaseService {
     return dayPlan({ officerId, dateAd, beats: this.getBeatItemsFor(officerId), tasks: this.tasks, cheques: this.cheques, documents: this.documents, dispatches: this.dispatches, ownStoreIds });
   }
 
+  /** Stores another rider already has on this day (or on these weekdays of a standing route), and who has them. */
+  public findRouteConflicts(input: { officerId: string; storeIds: readonly string[]; dateAd?: string; days?: readonly import('../types').Weekday[] }): RouteConflict[] {
+    return findRouteConflicts({
+      ...input, schedules: this.recurringSchedules, beats: this.beatItems,
+      officerName: (id) => this.users.find((user) => user.id === id)?.fullName || 'another rider',
+      storeName: (id) => this.getUnifiedStoreById(id)?.name || id,
+    });
+  }
+
+  private assertNoRouteConflict(input: { officerId: string; storeIds: readonly string[]; dateAd?: string; days?: readonly import('../types').Weekday[] }, allowed: readonly string[] = []) {
+    const conflicts = this.findRouteConflicts(input).filter((conflict) => !allowed.includes(conflict.storeId));
+    if (!conflicts.length) return;
+    const first = conflicts[0];
+    const when = input.dateAd ? 'that day' : 'those days';
+    throw new Error(conflicts.length === 1
+      ? `${first.storeName} is already on ${holderNames(first.holders)}'s route ${when}. Choose to give it to both riders, or move it to this rider.`
+      : `${conflicts.length} stores are already on another rider's route ${when} (${first.storeName} and others). Choose to give them to both riders, or move them to this rider.`);
+  }
+
+  /**
+   * The "move" choice: take a store off every other rider on a day (or weekdays) so it can go to
+   * `officerId` alone. A stop already visited cannot be taken back. Standing stops are skipped for
+   * that one date only, so the rest of their week is untouched.
+   */
+  public moveRouteToOfficer(input: { officerId: string; storeId: string; dateAd?: string; days?: readonly import('../types').Weekday[] }): number {
+    if (!canPerform(this.currentUser, 'beat_plans', 'EDIT') && !canPerform(this.currentUser, 'beat_plans', 'CREATE') && !isSuperAdmin(this.currentUser)) throw new Error('You do not have permission to change beat routes.');
+    const [conflict] = this.findRouteConflicts({ officerId: input.officerId, storeIds: [input.storeId], dateAd: input.dateAd, days: input.days });
+    if (!conflict) return 0;
+    const locked = conflict.holders.find((holder) => holder.locked);
+    if (locked) throw new Error(`${conflict.storeName} was already visited today by ${locked.officerName}, so it cannot be taken off them. Give it to both riders instead.`);
+    const mayDelete = isSuperAdmin(this.currentUser) || canPerform(this.currentUser, 'beat_plans', 'DELETE');
+    if (conflict.holders.some((holder) => holder.beatIds.length) && !mayDelete) throw new Error('Taking a stop off another rider needs permission to delete beat stops. Ask a manager, or give it to both riders.');
+    let moved = 0;
+    for (const holder of conflict.holders) {
+      if (input.dateAd) {
+        if (holder.beatIds.length) this.beatItems = this.beatItems.filter((beat) => !holder.beatIds.includes(beat.id));
+        const schedule = holder.scheduleId ? this.recurringSchedules.find((entry) => entry.id === holder.scheduleId) : undefined;
+        if (schedule && !(schedule.skipDatesAd || []).includes(input.dateAd)) schedule.skipDatesAd = [...(schedule.skipDatesAd || []), input.dateAd].sort();
+      } else {
+        for (const day of holder.days) this.setWeeklyStop({ officerId: holder.officerId, storeId: input.storeId, day, on: false });
+      }
+      moved++;
+    }
+    this.logActivity('BEAT_ROUTE_MOVED', 'BEAT', input.officerId, { storeId: input.storeId, store: conflict.storeName, from: conflict.holders.map((holder) => holder.officerName), dateAd: input.dateAd, days: input.days });
+    this.persistState();
+    return moved;
+  }
+
   public addOneTimeBeatOverride(
     officerId: string,
     storeId: string,
     dateAd: string,
     priority: 'HIGH' | 'MEDIUM' | 'ROUTINE' = 'HIGH',
-    managerNote?: string
+    managerNote?: string,
+    shared = false
   ): BeatItem {
     const store = this.getUnifiedStoreById(storeId);
     if (!store) throw new Error('Choose a store that still exists.');
+    if (!shared) this.assertNoRouteConflict({ officerId, storeIds: [storeId], dateAd });
     const storeName = store.name;
     const isBranch = store?.type === 'BRANCH';
     const newBeat: BeatItem = {
@@ -2188,9 +2242,12 @@ export class DatabaseService {
     storeIds: string[];
     priority?: 'HIGH' | 'MEDIUM' | 'ROUTINE';
     managerNotes?: string;
+    /** Stores the manager chose to give to this rider as well as the rider who already has them. */
+    sharedStoreIds?: readonly string[];
   }): BeatItem[] {
-    const { officerId, dateAd, storeIds, priority = 'HIGH', managerNotes } = params;
+    const { officerId, dateAd, storeIds, priority = 'HIGH', managerNotes, sharedStoreIds = [] } = params;
     if (storeIds.some(id => !this.getUnifiedStoreById(id))) throw new Error('One of the chosen stores no longer exists.');
+    this.assertNoRouteConflict({ officerId, storeIds, dateAd }, sharedStoreIds);
     const newItems: BeatItem[] = [];
     const dateBs = formatBsDateOnly(`${dateAd}T12:00:00`);
 
@@ -2558,6 +2615,31 @@ export class DatabaseService {
     });
     this.persistState();
     return item;
+  }
+
+  /** Shelf photos already saved for this visit, one record per rack section. */
+  public getVisitShelfPhotos(visitId: string, officerId?: string): ShelfPhoto[] {
+    const who = officerId || this.currentUser.id;
+    return this.shelfPhotos.filter((photo) => photo.visitId === visitId && photo.officerId === who);
+  }
+
+  /**
+   * Save a rack section's photos for a visit. Saving the same section again (more photos, or one
+   * removed) updates that record, so a rider can keep adding until they check out.
+   */
+  public saveVisitShelfPhotos(photos: Omit<ShelfPhoto, 'id' | 'createdAt' | 'officerId' | 'officerName'> & { visitId: string }): ShelfPhoto {
+    const section = (photos.rackSection || '').trim().toLowerCase();
+    const existing = this.getVisitShelfPhotos(photos.visitId).find((entry) => (entry.rackSection || '').trim().toLowerCase() === section);
+    if (!existing) return this.recordShelfPhotos(photos);
+    existing.beforePhotoUrls = limitShelfPhotos(photos.beforePhotoUrls);
+    existing.afterPhotoUrls = limitShelfPhotos(photos.afterPhotoUrls);
+    existing.rackSection = photos.rackSection;
+    existing.storeName = photos.storeName;
+    this.logActivity('UPLOADED_SHELF_PHOTOS', 'STORE', existing.entityId, {
+      store: existing.storeName, beforeCount: existing.beforePhotoUrls.length, afterCount: existing.afterPhotoUrls.length, updated: true,
+    });
+    this.persistState();
+    return existing;
   }
 
   public addShelfPhoto(payload: {
@@ -3045,6 +3127,27 @@ export class DatabaseService {
   // Stock counts
   public getStockCounts(): StockCount[] {
     return this.stockCounts;
+  }
+
+  /** This visit's saved count (or sales entry), if the rider already saved one. */
+  public getVisitStockCount(visitId: string, mode: 'COUNT' | 'SALES' = 'COUNT', officerId?: string): StockCount | undefined {
+    const who = officerId || this.currentUser.id;
+    return this.stockCounts.find((count) => count.visitId === visitId && (count.mode || 'COUNT') === mode && count.officerId === who);
+  }
+
+  /**
+   * Save a visit's stock count. A rider can save, come back and change the numbers until they check
+   * out, so a second save of the same visit and kind updates the one record instead of adding another.
+   */
+  public saveVisitStockCount(count: Omit<StockCount, 'id' | 'createdAt' | 'officerId' | 'officerName'> & { visitId: string }): StockCount {
+    const existing = this.getVisitStockCount(count.visitId, count.mode || 'COUNT');
+    if (!existing) return this.recordStockCount(count);
+    existing.items = count.items;
+    existing.storeName = count.storeName;
+    existing.dateAd = count.dateAd;
+    existing.dateBs = count.dateBs;
+    this.persistState();
+    return existing;
   }
 
   public recordStockCount(count: Omit<StockCount, 'id' | 'createdAt' | 'officerId' | 'officerName'>): StockCount {

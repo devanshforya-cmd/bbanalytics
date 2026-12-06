@@ -42,6 +42,7 @@ import { canPerform, getScope, hasAccess, isSuperAdmin } from '@/lib/permissions
 import { toast } from '@/components/common/Toast';
 import { SHELF_PHOTO_LIMIT, limitShelfPhotos } from '@/lib/shelf-photos';
 import { capturePhoto } from '@/lib/photo-capture';
+import { DEFAULT_RACK_SECTION, clearShelfDraft, flushVisitDrafts, loadShelfDraft, pendingDraftActions, saveShelfDraft, saveVisitShelf, type VisitStop } from '@/lib/visit-drafts';
 import { usePhotoUploads } from '@/hooks/usePhotoUploads';
 import { Loader2 } from 'lucide-react';
 
@@ -61,6 +62,9 @@ import { dayEndedKey } from '@/components/common/FieldGpsTracker';
 import { nepalClock } from '@/lib/work-hours';
 import { isFieldOfficer } from '@/lib/staff-roles';
 import { getTodayAd } from '@/lib/nepali-calendar';
+import { holderNames } from '@/lib/route-conflicts';
+import { applyRouteChoices, useRouteConflicts } from './components/RouteConflictDialog';
+import { WEEKDAY_SHORT } from '@/lib/weekly-beat';
 
 export default function BeatPlanPage() {
   const router = useRouter();
@@ -113,7 +117,12 @@ export default function BeatPlanPage() {
   const [chequeNotes, setChequeNotes] = useState('');
 
   // In-Store Shelf Photos Form State
-  const [shelfRackSection, setShelfRackSection] = useState('Main Eye-Level Rack');
+  const [shelfRackSection, setShelfRackSection] = useState(DEFAULT_RACK_SECTION);
+  // Which visit the shelf form belongs to, and whether it has photos not saved yet (kept on the phone until Save or check-out).
+  const [shelfFormVisit, setShelfFormVisit] = useState<string | null>(null);
+  const [shelfDirty, setShelfDirty] = useState(false);
+  const [shelfSavedTick, setShelfSavedTick] = useState(0);
+  const [draftActions, setDraftActions] = useState<ReadonlySet<string>>(new Set());
   const [beforePhotoUrls, setBeforePhotoUrls] = useState<string[]>([]);
   const shelfUploading = usePhotoUploads('shelf_photos');
   const chequeUploading = usePhotoUploads('cheque_tracker');
@@ -122,7 +131,7 @@ export default function BeatPlanPage() {
     if (!file) return;
     if ((side === 'before' ? beforePhotoUrls.length : afterPhotoUrls.length) + uploadingSide[side] >= SHELF_PHOTO_LIMIT) { toast.error(`You can add up to ${SHELF_PHOTO_LIMIT} ${side} photos.`); return; }
     setUploadingSide((c) => ({ ...c, [side]: c[side] + 1 }));
-    void capturePhoto(file, 'shelf_photos', (url) => (side === 'before' ? setBeforePhotoUrls : setAfterPhotoUrls)((prev) => limitShelfPhotos([...prev, url])))
+    void capturePhoto(file, 'shelf_photos', (url) => { setShelfDirty(true); (side === 'before' ? setBeforePhotoUrls : setAfterPhotoUrls)((prev) => limitShelfPhotos([...prev, url])); })
       .finally(() => setUploadingSide((c) => ({ ...c, [side]: Math.max(0, c[side] - 1) })));
   };
   const [afterPhotoUrls, setAfterPhotoUrls] = useState<string[]>([]);
@@ -162,6 +171,8 @@ export default function BeatPlanPage() {
   const [selectedStoreIds, setSelectedStoreIds] = useState<Set<string>>(new Set());
   const [storeSearchTerm, setStoreSearchTerm] = useState('');
   const [storeAreaFilter, setStoreAreaFilter] = useState('ALL');
+  // One store, one rider: asks what to do when a chosen store is already on another rider's route.
+  const { confirm: confirmRoute, dialog: routeDialog } = useRouteConflicts();
 
   // Staff Leave & Relief Coverage Modal State
   const [showLeaveModal, setShowLeaveModal] = useState(false);
@@ -222,6 +233,12 @@ export default function BeatPlanPage() {
     });
   }, [allStores, storeSearchTerm, storeAreaFilter]);
 
+  // Stores another rider already has on the chosen day, to highlight them in the list.
+  const heldByOthers = new Map<string, import('@/lib/route-conflicts').RouteHolder[]>(
+    showAssignRouteModal ? db.findRouteConflicts({ officerId: routeOfficerId, storeIds: filteredStoresForRoute.map((store) => store.id), dateAd: routeDate }).map((conflict) => [conflict.storeId, conflict.holders] as [string, import('@/lib/route-conflicts').RouteHolder[]]) : []
+  );
+  const selectedHeld = showAssignRouteModal && selectedStoreIds.size ? db.findRouteConflicts({ officerId: routeOfficerId, storeIds: [...selectedStoreIds], dateAd: routeDate }).length : 0;
+
   const reloadBeatData = (targetStaff?: string) => {
     const filter = targetStaff !== undefined ? targetStaff : selectedStaffFilter;
     if (isAdmin && filter !== 'ALL') {
@@ -231,19 +248,28 @@ export default function BeatPlanPage() {
     }
   };
 
-  const handleSaveOverride = (e: React.FormEvent) => {
+  const handleSaveOverride = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!overrideStoreId) {
       toast.error('Please select a target store.');
       return;
     }
     const today = getTodayAd();
+    let shared = false;
+    const conflicts = db.findRouteConflicts({ officerId: overrideOfficerId, storeIds: [overrideStoreId], dateAd: today });
+    if (conflicts.length) {
+      const choices = await confirmRoute({ conflicts, assignee: db.getUsers().find((u) => u.id === overrideOfficerId)?.fullName || 'this rider', when: 'today' });
+      if (!choices) return;
+      try { shared = applyRouteChoices(choices, (storeId) => db.moveRouteToOfficer({ officerId: overrideOfficerId, storeId, dateAd: today })).length > 0; }
+      catch (error) { toast.error(error instanceof Error ? error.message : 'The stop could not be moved.'); reloadBeatData(); return; }
+    }
     try { db.addOneTimeBeatOverride(
       overrideOfficerId,
       overrideStoreId,
       today,
       overridePriority,
-      overrideNote || undefined
+      overrideNote || undefined,
+      shared
     ); } catch (error) { toast.error(error instanceof Error ? error.message : 'Beat stop could not be assigned.'); return; }
     setShowOverrideModal(false);
     setOverrideNote('');
@@ -251,26 +277,39 @@ export default function BeatPlanPage() {
     toast.success('Store added to today’s beat plan as an admin priority stop.');
   };
 
-  const handleAssignBeatRoute = (e: React.FormEvent) => {
+  const handleAssignBeatRoute = async (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedStoreIds.size === 0) {
       toast.error('Please select at least 1 retail store for this beat route.');
       return;
     }
     const targetUser = db.getUsers().find((u) => u.id === routeOfficerId);
+    const storeIds = Array.from(selectedStoreIds);
+    // A store another rider already has that day: ask whether to give it to both or move it.
+    let sharedStoreIds: string[] = [];
+    const conflicts = db.findRouteConflicts({ officerId: routeOfficerId, storeIds, dateAd: routeDate });
+    if (conflicts.length) {
+      const choices = await confirmRoute({ conflicts, assignee: targetUser?.fullName || 'this rider', when: `on ${routeDate}` });
+      if (!choices) return;
+      try { sharedStoreIds = applyRouteChoices(choices, (storeId) => db.moveRouteToOfficer({ officerId: routeOfficerId, storeId, dateAd: routeDate })); }
+      catch (error) { toast.error(error instanceof Error ? error.message : 'The stop could not be moved.'); reloadBeatData(); return; }
+    }
     try { db.createAndAssignBeatRoute({
       officerId: routeOfficerId,
       dateAd: routeDate,
-      storeIds: Array.from(selectedStoreIds),
+      storeIds,
       priority: routePriority,
       managerNotes: routeNotes || undefined,
+      sharedStoreIds,
     }); } catch (error) { toast.error(error instanceof Error ? error.message : 'Beat route could not be assigned.'); return; }
     setShowAssignRouteModal(false);
     setSelectedStoreIds(new Set());
     setRouteNotes('');
     reloadBeatData();
+    const moved = conflicts.length - sharedStoreIds.length;
     toast.success(
-      `Assigned beat route with ${selectedStoreIds.size} stops to ${targetUser?.fullName || 'Sales Staff'}!`
+      `Assigned beat route with ${storeIds.length} stops to ${targetUser?.fullName || 'Sales Staff'}!`,
+      conflicts.length ? [sharedStoreIds.length ? `${sharedStoreIds.length} also stay${sharedStoreIds.length === 1 ? 's' : ''} with the other rider.` : '', moved ? `${moved} moved from the other rider.` : ''].filter(Boolean).join(' ') : undefined
     );
   };
 
@@ -365,6 +404,8 @@ export default function BeatPlanPage() {
   const gpsWatch = useRef<number | null>(null);
   const stopGpsWatch = () => { if (gpsWatch.current !== null && typeof navigator !== 'undefined') navigator.geolocation?.clearWatch(gpsWatch.current); gpsWatch.current = null; };
   useEffect(() => { if (!showCheckInModal) stopGpsWatch(); }, [showCheckInModal]);
+  // Opening a visit (or coming back to it after a reload) shows what is still waiting to be saved.
+  useEffect(() => { if (showStoreActionDashboard && targetBeat) setDraftActions(pendingDraftActions(currentUser.id, targetBeat.id)); }, [showStoreActionDashboard, targetBeat?.id, currentUser.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => stopGpsWatch(), []);
   const startGps = () => {
     stopGpsWatch();
@@ -520,30 +561,63 @@ export default function BeatPlanPage() {
     toast.success(`Cheque recorded for ${forChain ? `${chain!.name} (whole chain)` : targetBeat.storeName}. Handover to office pending.`);
   };
 
-  // Shelf Photos submit
+  // Shelf photos: one saved record per rack section, kept open for more photos until check-out.
+  const visitStop = (beat: BeatItem): VisitStop => ({ id: beat.id, entityId: beat.entityId, entityType: beat.entityType, storeName: beat.storeName, dateAd: beat.dateAd, dateBs: beat.dateBs });
+  const refreshDraftActions = (beat: BeatItem | null = targetBeat) => setDraftActions(beat ? pendingDraftActions(currentUser.id, beat.id) : new Set());
+
+  /** Fill the form from a saved section (or a blank one) and open it. */
+  const loadShelfSection = (beat: BeatItem, section?: string) => {
+    const saved = db.getVisitShelfPhotos(beat.id);
+    const pick = section === undefined ? undefined : saved.find((entry) => (entry.rackSection || '').trim().toLowerCase() === section.trim().toLowerCase());
+    setShelfFormVisit(beat.id);
+    if (pick) { setShelfRackSection(pick.rackSection || DEFAULT_RACK_SECTION); setBeforePhotoUrls(pick.beforePhotoUrls); setAfterPhotoUrls(pick.afterPhotoUrls); }
+    else { setShelfRackSection(section || (saved.length ? '' : DEFAULT_RACK_SECTION)); setBeforePhotoUrls([]); setAfterPhotoUrls([]); }
+    setShelfDirty(false);
+  };
+  const openShelfPhotos = (beat: BeatItem) => {
+    const draft = loadShelfDraft(currentUser.id, beat.id);
+    if (draft && (draft.before.length || draft.after.length)) {
+      setShelfFormVisit(beat.id); setShelfRackSection(draft.rackSection); setBeforePhotoUrls(draft.before); setAfterPhotoUrls(draft.after); setShelfDirty(true);
+    } else {
+      const saved = db.getVisitShelfPhotos(beat.id);
+      loadShelfSection(beat, saved[0]?.rackSection);
+    }
+    setActiveActionModal('SHELF_PHOTOS');
+  };
+  // Photos not saved yet stay on the phone, so closing the form, the camera or a reload does not lose them.
+  useEffect(() => {
+    if (!shelfFormVisit || !shelfDirty) return;
+    saveShelfDraft(currentUser.id, shelfFormVisit, { rackSection: shelfRackSection, before: beforePhotoUrls, after: afterPhotoUrls });
+  }, [shelfFormVisit, shelfDirty, shelfRackSection, beforePhotoUrls, afterPhotoUrls, currentUser.id]);
+
+  /** Save the form as it stands (a no-op when it holds no photos). */
+  const saveShelfForm = (beat: BeatItem): boolean => {
+    if (!beforePhotoUrls.length && !afterPhotoUrls.length) return false;
+    if (!shelfRackSection.trim()) setShelfRackSection(DEFAULT_RACK_SECTION);
+    saveVisitShelf(visitStop(beat), { rackSection: shelfRackSection, before: beforePhotoUrls, after: afterPhotoUrls });
+    clearShelfDraft(currentUser.id, beat.id);
+    setShelfDirty(false);
+    setShelfSavedTick((n) => n + 1);
+    return true;
+  };
+  const switchShelfSection = (section?: string) => {
+    if (!targetBeat) return;
+    if (shelfDirty) saveShelfForm(targetBeat);
+    loadShelfSection(targetBeat, section);
+  };
+  const closeShelfPhotos = () => { setActiveActionModal('NONE'); refreshDraftActions(); };
+
   const handleSaveShelfPhotos = () => {
     if (!targetBeat) return;
     if (beforePhotoUrls.length === 0 && afterPhotoUrls.length === 0) {
       toast.error('Please capture or upload at least one Before or After shelf photo.');
       return;
     }
-
-    db.recordShelfPhotos({
-      storeName: targetBeat.storeName,
-      entityType: targetBeat.entityType,
-      entityId: targetBeat.entityId,
-      rackSection: shelfRackSection,
-      beforePhotoUrls,
-      afterPhotoUrls,
-      dateAd: targetBeat.dateAd,
-      dateBs: targetBeat.dateBs,
-    });
-
+    saveShelfForm(targetBeat);
     setActiveActionModal('NONE');
-    setBeforePhotoUrls([]);
-    setAfterPhotoUrls([]);
     handleActionComplete('SHELF_PHOTOS');
-    toast.success(`Shelf photos saved for ${targetBeat.storeName}.`);
+    refreshDraftActions();
+    toast.success(`Shelf photos saved for ${targetBeat.storeName}.`, 'You can add more photos until you check out.');
   };
 
   // Route Optimization (Haversine heuristic)
@@ -569,6 +643,12 @@ export default function BeatPlanPage() {
     // Use requestAnimationFrame to let the loading overlay paint before running DB work
     requestAnimationFrame(() => {
       setTimeout(() => {
+        // Anything typed or photographed but not saved yet is saved now, so check-out never loses it.
+        let flushed = { stock: 0, shelf: 0 };
+        try { if (shelfDirty && shelfFormVisit === targetBeat.id) saveShelfForm(targetBeat); flushed = flushVisitDrafts(currentUser.id, visitStop(targetBeat)); } catch { /* the check-out still goes ahead */ }
+        if (flushed.stock) handleActionComplete('STOCK_COUNT');
+        if (flushed.shelf || (shelfDirty && shelfFormVisit === targetBeat.id)) handleActionComplete('SHELF_PHOTOS');
+        setShelfFormVisit(null); setShelfDirty(false); setDraftActions(new Set());
         db.checkOutBeat(
           targetBeat.id,
           undefined,
@@ -605,7 +685,10 @@ export default function BeatPlanPage() {
     });
 
     // A store left checked in is checked out now, so time in stores is not left open overnight.
-    beatItems.filter((b) => b.checkedInAt && !b.checkedOutAt).forEach((item) => db.checkOutBeat(item.id, 'Checked out at end of day'));
+    beatItems.filter((b) => b.checkedInAt && !b.checkedOutAt).forEach((item) => {
+      try { flushVisitDrafts(currentUser.id, visitStop(item)); } catch { /* the check-out still goes ahead */ }
+      db.checkOutBeat(item.id, 'Checked out at end of day');
+    });
 
     const summary = db.generateEndOfDaySummary(currentUser.id);
     setDailySummary(summary);
@@ -788,7 +871,8 @@ export default function BeatPlanPage() {
           completedActions={completedActions}
           onConfirmArrival={handleConfirmArrival}
           onDismissCheckIn={() => setShowCheckInModal(false)}
-          onOpenAction={(actionKey) => setActiveActionModal(actionKey)}
+          onOpenAction={(actionKey) => { if (actionKey === 'SHELF_PHOTOS' && targetBeat) openShelfPhotos(targetBeat); else setActiveActionModal(actionKey); }}
+          draftActions={draftActions}
           onConcludeStoreVisit={handleConcludeStoreVisit}
           onMinimize={() => { setShowStoreActionDashboard(false); reloadBeatData(); }}
           onNotDelivered={(dispatchId, reason) => { try { db.recordFailedDelivery(dispatchId, reason); } catch { /* the check-out still goes ahead */ } }}
@@ -802,6 +886,8 @@ export default function BeatPlanPage() {
             } catch (error) { toast.error(error instanceof Error ? error.message : 'Not saved.'); }
           }}
         />
+
+        {routeDialog}
 
         {/* Checkout loading overlay — covers the gap between dashboard close and summary open */}
         {checkingOut && (
@@ -824,9 +910,9 @@ export default function BeatPlanPage() {
         />
 
         <ShelfCountSheet
-          target={activeActionModal === 'STOCK_COUNT' && targetBeat ? { storeId: targetBeat.entityId, storeName: targetBeat.storeName, entityType: targetBeat.entityType, dateAd: targetBeat.dateAd, dateBs: targetBeat.dateBs } : null}
+          target={activeActionModal === 'STOCK_COUNT' && targetBeat ? { storeId: targetBeat.entityId, storeName: targetBeat.storeName, entityType: targetBeat.entityType, visitId: targetBeat.id, dateAd: targetBeat.dateAd, dateBs: targetBeat.dateBs } : null}
           onSaved={() => handleActionComplete('STOCK_COUNT')}
-          onClose={() => setActiveActionModal('NONE')}
+          onClose={() => { setActiveActionModal('NONE'); refreshDraftActions(); }}
         />
 
         <InlineOrderForm
@@ -996,7 +1082,7 @@ export default function BeatPlanPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setActiveActionModal('NONE')}
+                  onClick={closeShelfPhotos}
                   className="p-1.5 text-slate-500 hover:text-slate-600 rounded-lg"
                 >
                   <X className="w-5 h-5" />
@@ -1004,12 +1090,38 @@ export default function BeatPlanPage() {
               </div>
 
               <div className="p-5 space-y-4 text-xs overflow-y-auto">
+                {(() => {
+                  void shelfSavedTick;
+                  const saved = db.getVisitShelfPhotos(targetBeat.id);
+                  const current = shelfRackSection.trim().toLowerCase();
+                  return (
+                    <div className="space-y-2">
+                      <p className="rounded-xl bg-blue-50 p-2.5 text-[11px] text-blue-900">
+                        {shelfDirty ? 'Not saved yet. Your photos stay here until you save or check out.' : saved.length ? 'Saved. You can add or remove photos and save again until you check out.' : 'Photos stay here until you save or check out. A store can have several sections: save one, then add another.'}
+                      </p>
+                      {saved.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Sections saved on this visit">
+                          {saved.map((entry) => {
+                            const active = (entry.rackSection || '').trim().toLowerCase() === current;
+                            return (
+                              <button key={entry.id} type="button" aria-pressed={active} onClick={() => switchShelfSection(entry.rackSection)}
+                                className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold ${active ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-blue-400'}`}>
+                                {entry.rackSection || 'Shelf'} · {entry.beforePhotoUrls.length}+{entry.afterPhotoUrls.length}
+                              </button>
+                            );
+                          })}
+                          <button type="button" onClick={() => switchShelfSection('')} className="rounded-full border border-dashed border-slate-400 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:border-blue-400">+ Another section</button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
                 <div>
                   <label htmlFor="beat-plan-rack-gondola-section" className="block font-semibold text-slate-700 mb-1">Rack / gondola section</label>
                   <input id="beat-plan-rack-gondola-section"
                     type="text"
                     value={shelfRackSection}
-                    onChange={(e) => setShelfRackSection(e.target.value)}
+                    onChange={(e) => { setShelfRackSection(e.target.value); setShelfDirty(true); }}
                     placeholder="e.g. Main Eye-Level Rack, Cosmetic Bay, Countertop"
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
@@ -1024,7 +1136,7 @@ export default function BeatPlanPage() {
                         <StoredPhoto src={url} alt="Before shelf" imgClassName="w-full h-full object-cover" />
                         <button
                           type="button"
-                          onClick={() => setBeforePhotoUrls(beforePhotoUrls.filter((_, i) => i !== idx))}
+                          onClick={() => { setBeforePhotoUrls(beforePhotoUrls.filter((_, i) => i !== idx)); setShelfDirty(true); }}
                           className="absolute top-1 right-1 p-0.5 bg-black/60 rounded-full text-white"
                         >
                           <X className="w-3 h-3" />
@@ -1061,7 +1173,7 @@ export default function BeatPlanPage() {
                         <StoredPhoto src={url} alt="After shelf" imgClassName="w-full h-full object-cover" />
                         <button
                           type="button"
-                          onClick={() => setAfterPhotoUrls(afterPhotoUrls.filter((_, i) => i !== idx))}
+                          onClick={() => { setAfterPhotoUrls(afterPhotoUrls.filter((_, i) => i !== idx)); setShelfDirty(true); }}
                           className="absolute top-1 right-1 p-0.5 bg-black/60 rounded-full text-white"
                         >
                           <X className="w-3 h-3" />
@@ -1093,10 +1205,10 @@ export default function BeatPlanPage() {
               <div className="flex items-center justify-between px-5 py-3.5 border-t border-slate-200 bg-slate-50">
                 <button
                   type="button"
-                  onClick={() => setActiveActionModal('NONE')}
+                  onClick={closeShelfPhotos}
                   className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-200"
                 >
-                  Cancel
+                  Close
                 </button>
                 <button
                   type="button"
@@ -1344,11 +1456,12 @@ export default function BeatPlanPage() {
                     ) : (
                       filteredStoresForRoute.map((store) => {
                         const isChecked = selectedStoreIds.has(store.id);
+                        const heldBy = heldByOthers.get(store.id);
                         return (
                           <label
                             key={store.id}
                             className={`flex items-start gap-3 p-2.5 hover:bg-slate-50 cursor-pointer transition ${
-                              isChecked ? 'bg-blue-50/50' : ''
+                              heldBy ? 'bg-amber-50 border-l-4 border-amber-400' : isChecked ? 'bg-blue-50/50' : ''
                             }`}
                           >
                             <input
@@ -1370,6 +1483,11 @@ export default function BeatPlanPage() {
                               <p className="text-[11px] text-slate-500 truncate">
                                 {store.address} {store.area ? `• ${store.area}` : ''}
                               </p>
+                              {heldBy && (
+                                <p className="mt-0.5 text-[11px] font-semibold text-amber-800">
+                                  Already with {heldBy.map((holder, i) => `${i ? ', ' : ''}${holder.officerName}${holder.days.length ? ` (${holder.days.map((day) => WEEKDAY_SHORT[day]).join(', ')})` : ''}`).join('')}
+                                </p>
+                              )}
                             </div>
                             <span className="text-[11px] font-semibold text-slate-500 px-1.5 py-0.5 bg-slate-100 rounded-md">
                               {store.storeType === 'BRANCH' ? `Outlet · ${store.chainName}` : (store.storeType || 'STORE')}
@@ -1381,6 +1499,11 @@ export default function BeatPlanPage() {
                   </div>
                 </div>
 
+                {selectedHeld > 0 && (
+                  <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-[11px] font-medium text-amber-900">
+                    {selectedHeld} of the selected {selectedHeld === 1 ? 'store is' : 'stores are'} already on another rider’s route that day. When you assign, you will choose to give {selectedHeld === 1 ? 'it' : 'them'} to both riders or move {selectedHeld === 1 ? 'it' : 'them'} to {db.getUsers().find((u) => u.id === routeOfficerId)?.fullName || 'this rider'}.
+                  </p>
+                )}
                 <div className="flex items-center justify-between pt-3 border-t border-slate-100">
                   <span className="text-xs font-semibold text-slate-500">
                     {selectedStoreIds.size} outlet{selectedStoreIds.size === 1 ? '' : 's'} staged
