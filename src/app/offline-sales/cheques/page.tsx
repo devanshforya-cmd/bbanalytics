@@ -867,6 +867,7 @@ function ChequesContent() {
             {/* Photo Capture */}
             <CameraCapture
                 folder="cheque_tracker"
+              store={newTarget ? targetLabel(newTarget) : undefined}
               label="Photograph cheque leaf"
               sublabel="Capture front face of cheque showing cheque #, amount, and signature"
               maxFiles={1}

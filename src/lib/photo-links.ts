@@ -13,7 +13,8 @@ export function driveFileId(url?: string | null): string | null {
   return match ? match[1] : null;
 }
 
-export const isInlineFile = (url?: string | null) => /^data:(image\/[a-z0-9.+-]+|application\/pdf);base64,/i.test(String(url || ''));
+// The link may carry the store, time and person it was taken by (see photo-naming.ts) before ";base64,".
+export const isInlineFile = (url?: string | null) => /^data:(image\/[a-z0-9.+-]+|application\/pdf)(?:;[a-z]+=[^;,"]*)*;base64,/i.test(String(url || ''));
 
 /** A link that opens the photo: Drive for saved photos, a note for ones still waiting to upload. */
 export function photoLink(url?: string | null): string {

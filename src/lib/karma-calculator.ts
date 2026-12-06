@@ -85,3 +85,29 @@ export function applyKarmaEvent(
 
   return { updatedCustomer, event };
 }
+
+/**
+ * Undo what a deleted order did to its customer: the order count is recounted elsewhere, so this
+ * takes back the karma it earned (or the penalty it cost) and the delivered / cancelled counts.
+ * Mirrors addOrder and setOrderStatus, so deleting an order leaves the customer as if it never existed.
+ */
+export function reverseDeletedOrder(
+  customer: Customer,
+  order: { orderNumber?: string; status?: string; exchangeReturnId?: string; exchangeRequested?: boolean }
+): Customer {
+  const ref = `Order #${order.orderNumber || ''}`.trim();
+  let next = customer;
+  if (order.status === 'DELIVERED') {
+    next = { ...next, totalDelivered: Math.max(0, (next.totalDelivered || 0) - 1) };
+    next = applyKarmaEvent(next, 'CORRECTION', -KARMA_RULES.ORDER_DELIVERED, `Order deleted, delivery undone: ${ref}`).updatedCustomer;
+  }
+  if (order.status === 'CANCELLED') {
+    next = { ...next, totalCancellations: Math.max(0, (next.totalCancellations || 0) - 1) };
+    next = applyKarmaEvent(next, 'CORRECTION', -KARMA_RULES.ORDER_CANCELLATION, `Order deleted, cancellation undone: ${ref}`).updatedCustomer;
+  }
+  // A replacement for an exchange never earned order karma, so there is nothing to take back.
+  if (!order.exchangeReturnId && !order.exchangeRequested) {
+    next = applyKarmaEvent(next, 'CORRECTION', -KARMA_RULES.ORDER_PLACED, `Order deleted: ${ref}`).updatedCustomer;
+  }
+  return next;
+}

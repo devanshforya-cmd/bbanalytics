@@ -172,6 +172,11 @@ export async function stripExifAndCompress(file: File, maxSide: number = PHOTO_M
 export const compressImage = stripExifAndCompress;
 
 /** Where each kind of photo is filed in Drive (BB Analytics → Photos → …). Matches the server list. */
+import { trustedCaptureTime, withPhotoStamp } from './photo-naming';
+
+/** What a photo is of, so Drive can file and name it: the store (when there is one) and when it was taken. */
+export interface PhotoMeta { store?: string; capturedAt?: number }
+
 export const PHOTO_FEATURES = ['shelf_photos', 'document_handover', 'cheque_tracker', 'dispatches', 'beat_plans', 'call_tracker', 'reviews', 'orderflow'] as const;
 export type PhotoFeature = typeof PHOTO_FEATURES[number];
 
@@ -187,7 +192,7 @@ const readAsDataUrl = (file: Blob) => new Promise<string>((resolve, reject) => {
  * record keeps a link. With no signal (or Drive unreachable) the compressed photo is kept on
  * the record for now and the hourly job moves it to Drive, so nobody is ever blocked.
  */
-export async function uploadImage(file: File, folder: string = 'beat_plans', compress: boolean = true): Promise<UploadResult & { savedToDrive: boolean }> {
+export async function uploadImage(file: File, folder: string = 'beat_plans', compress: boolean = true, meta: PhotoMeta = {}): Promise<UploadResult & { savedToDrive: boolean }> {
   const originalSize = file.size;
   const verification = await validateFileSignature(file);
   if (!verification.valid) throw new Error(verification.error || 'File failed security validation.');
@@ -197,12 +202,16 @@ export async function uploadImage(file: File, folder: string = 'beat_plans', com
   const processedFile = (compress && isImage) ? await stripExifAndCompress(file) : file;
   if (processedFile.size > MAX_FILE_SIZE_BYTES) throw new Error(isImage ? 'This photo could not be made small enough. Try another photo.' : 'PDFs can be up to 4 MB.');
   const base = { filename: processedFile.name, size: processedFile.size, originalSize, mimeType: processedFile.type || verification.detectedType || file.type };
+  // The moment it was taken (a camera photo carries it), so a photo saved later is still named by when it was clicked.
+  const takenAt = meta.capturedAt ?? trustedCaptureTime(file.lastModified);
 
   if (typeof navigator === 'undefined' || navigator.onLine !== false) {
     try {
       const form = new FormData();
       form.set('file', processedFile);
       form.set('feature', folder);
+      form.set('capturedAt', String(takenAt));
+      if (meta.store) form.set('storeName', meta.store);
       const response = await fetch('/api/drive/upload', { method: 'POST', body: form });
       const result = await response.json().catch(() => ({}));
       if (response.ok && result.success && result.viewUrl) return { ...base, url: result.viewUrl, filename: result.fileName || base.filename, savedToDrive: true };
@@ -214,6 +223,9 @@ export async function uploadImage(file: File, folder: string = 'beat_plans', com
   }
   // Kept on the record until it reaches Drive, so it is made smaller still to keep syncing light.
   const offlineCopy = isImage ? await stripExifAndCompress(file, OFFLINE_MAX_SIDE, OFFLINE_TARGET_BYTES) : processedFile;
-  return { ...base, size: offlineCopy.size, url: await readAsDataUrl(offlineCopy), savedToDrive: false };
+  // The store, time and person travel inside the photo's link, so the hourly job can name and file it like an online one.
+  let by: string | undefined;
+  try { by = (await import('./db/db-service')).db.getCurrentUser()?.fullName; } catch { /* the record's creator is used instead */ }
+  return { ...base, size: offlineCopy.size, url: withPhotoStamp(await readAsDataUrl(offlineCopy), { store: meta.store, at: takenAt, by }), savedToDrive: false };
 }
 

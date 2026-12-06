@@ -35,6 +35,7 @@ import { findAddOnTarget, findChangeTarget, itemSummary, type ExtractedEntryKind
 import { priceTrail } from '@/lib/order-pricing';
 import { offerUsageFrom } from '@/lib/offers';
 import { phoneDigits } from '@/lib/customer-lookup';
+import { DUPLICATE_ORDER_CODE, type DuplicateHit } from '@/lib/extractor-duplicates';
 
 const DISCOUNT_REASONS = ['Loyal customer', 'Bulk order', 'Compensation', 'Friend or influencer', 'Staff', 'Other'];
 import { displayDocumentId } from '@/lib/document-ids';
@@ -121,6 +122,8 @@ export default function ExtractorPage() {
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [pushMode, setPushMode] = useState<'ALL' | 'SELECTED'>('ALL');
   const [pushedSummary, setPushedSummary] = useState<{ count: number; orderNumbers: string[] } | null>(null);
+  // Messages that look like orders already pushed: the person decides to skip them or create them again.
+  const [duplicatePrompt, setDuplicatePrompt] = useState<{ orders: ExtractedOrderResult[]; hits: DuplicateHit[] } | null>(null);
 
   // Extraction History
   const currentUser = db.getCurrentUser();
@@ -312,7 +315,7 @@ export default function ExtractorPage() {
     saveHistory([...discarded, ...history].slice(0, 20)); setExtractedOrders([]); setSelectedOrderIds(new Set()); toast.info('Discarded extracted orders.');
   };
 
-  const executePushOrders = (ordersToPush: ExtractedOrderResult[]) => {
+  const executePushOrders = (ordersToPush: ExtractedOrderResult[], confirmedNew: ReadonlySet<string> = new Set()) => {
     if (!ordersToPush.length) return;
     const invalid = ordersToPush.map(order => ({ order, errors: validateExtractedOrder(order) })).find(item => item.errors.length);
     if (invalid) { toast.error('Review the order before saving', invalid.errors[0]); return; }
@@ -325,7 +328,7 @@ export default function ExtractorPage() {
     void guardedSubmit(async () => {
       try {
         const response = await fetch('/api/extractor/orders', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workspace-User': currentUser.id }, body: JSON.stringify({ orders: ordersToPush.map(order => ({
-          clientId: order.id, entryKind: order.entryKind ?? 'ORDER', orderTime: order.orderTime, disabledOfferIds: order.disabledOfferIds || [], messageText: order.rawText.slice(0, 5000),
+          clientId: order.id, entryKind: order.entryKind ?? 'ORDER', ...(confirmedNew.has(order.id) ? { confirmNew: true } : {}), orderTime: order.orderTime, disabledOfferIds: order.disabledOfferIds || [], messageText: order.rawText.slice(0, 5000),
           expectedTotal: order.totalAmount.value, customerDiscountReason: order.customerDiscountReason || '', customerName: order.customerName.value, customerPhone: order.customerPhone.value, alternatePhone: order.alternatePhone.value,
           city: order.city.value, province: order.province.value, address: order.address.value, orderDateAd: order.orderDateAd.value,
           platform: order.salesChannel ?? sourceChannel, deliveryMethod: order.deliveryMethod.value || deliveryMethods[0], paymentTerms: order.paymentTerms.value, assignedToId: order.assignedToId || currentUser.id,
@@ -333,6 +336,11 @@ export default function ExtractorPage() {
           items: order.products.map(item => ({ productId: item.productId, quantity: item.quantity, expectedUnitPrice: item.unitPrice, ...(item.saleUnitPrice !== undefined ? { saleUnitPrice: item.saleUnitPrice } : {}) })),
         })) }) });
         const result = await response.json().catch(() => null);
+        if (response.status === 409 && result?.code === DUPLICATE_ORDER_CODE && Array.isArray(result.duplicates) && result.duplicates.length) {
+          // Nothing was saved. Ask first, so the same order is never created twice by accident.
+          setShowConfirmModal(false); setDuplicatePrompt({ orders: ordersToPush, hits: result.duplicates as DuplicateHit[] });
+          return;
+        }
         if (!response.ok || !result?.success || !Array.isArray(result.orderNumbers)) throw new Error(result?.error || 'Could not save orders. Your review stays here for retry.');
         const numbers = result.orderNumbers as string[];
         const addedTo = (Array.isArray(result.addedTo) ? result.addedTo : []) as (string | null)[];
@@ -351,6 +359,26 @@ export default function ExtractorPage() {
         if (!sync.success) toast.info('Orders were saved. Refresh the app to see the latest data.');
       } catch (error) { toast.error(error instanceof Error ? error.message : 'Orders could not be saved.'); }
     });
+  };
+
+  const createDuplicatesAnyway = () => {
+    if (!duplicatePrompt) return;
+    const { orders, hits } = duplicatePrompt;
+    setDuplicatePrompt(null);
+    executePushOrders(orders, new Set(hits.map(hit => hit.clientId)));
+  };
+  const skipDuplicates = () => {
+    if (!duplicatePrompt) return;
+    const skip = new Set(duplicatePrompt.hits.map(hit => hit.clientId));
+    const skipped = duplicatePrompt.orders.filter(order => skip.has(order.id));
+    const rest = duplicatePrompt.orders.filter(order => !skip.has(order.id));
+    saveHistory([...skipped.map((order, index): ExtractionHistoryItem => ({ id: `eh_${Date.now()}_${index}`, timestamp: 'Just now', customerName: order.customerName.value || 'Unidentified Customer',
+      customerPhone: order.customerPhone.value || 'No Phone', brandCode: order.brandCode.value, productSummary: order.products.map(item => `${item.name} (${item.quantity})`).join(', ') || 'No items',
+      totalAmount: order.totalAmount.value, status: 'DISCARDED' })), ...history].slice(0, 20));
+    setExtractedOrders(previous => previous.filter(order => !skip.has(order.id)));
+    setSelectedOrderIds(previous => { const next = new Set(previous); skip.forEach(id => next.delete(id)); return next; });
+    setDuplicatePrompt(null);
+    if (rest.length) executePushOrders(rest); else toast.info('Skipped', 'Nothing new to save.');
   };
 
   const renderConfidenceBadge = (confidence?: Confidence) => {
@@ -1097,6 +1125,36 @@ Platform: [Instagram / TikTok / WhatsApp / Website / Messenger]`}
                   )}
                   {isSubmitting ? <><ButtonRing estimateMs={2500} />Saving orders…</> : 'Confirm & Push Orders'}
                 </button>
+              </div>
+            </div>
+          </div></Portal>
+        )}
+        {duplicatePrompt && (
+          <Portal><div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
+            <div className="w-full max-w-lg bg-white rounded-2xl p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto" role="dialog" aria-modal="true" aria-label="Order already pushed">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-slate-900">{duplicatePrompt.hits.length === 1 ? 'This order looks already pushed' : `${duplicatePrompt.hits.length} orders look already pushed`}</h3>
+                <button onClick={() => setDuplicatePrompt(null)} className="text-slate-500 hover:text-slate-600" aria-label="Close"><X className="w-5 h-5" /></button>
+              </div>
+              <p className="text-xs text-slate-600">Nothing has been saved yet. Same customer, same day and same items already exist. Do you want to create a new order anyway?</p>
+              <ul className="space-y-2">
+                {duplicatePrompt.hits.map(hit => {
+                  const message = duplicatePrompt.orders.find(order => order.id === hit.clientId);
+                  return (
+                    <li key={hit.clientId} className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-slate-700">
+                      <p className="font-semibold text-slate-900">{message?.customerName.value || 'Customer'} · {message?.customerPhone.value}</p>
+                      <p className="mt-0.5">{hit.sameBatch
+                        ? <>Same as <strong>{hit.orderNumber}</strong>, which you are pushing together with it.</>
+                        : <>Already saved as <strong>{displayDocumentId(hit.orderNumber)}</strong> on {hit.orderDateAd} ({hit.status.toLowerCase()}), NPR {hit.totalAmount.toLocaleString()}.</>}</p>
+                      <p className="mt-0.5 text-slate-500">{hit.items}</p>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                <button onClick={() => setDuplicatePrompt(null)} className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50">Go back</button>
+                <button onClick={skipDuplicates} className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50">{duplicatePrompt.hits.length === 1 ? 'Skip this one' : 'Skip these'}</button>
+                <button onClick={createDuplicatesAnyway} disabled={isSubmitting} className="px-5 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold hover:bg-emerald-700 disabled:bg-emerald-300 shadow-xs">Create new order anyway</button>
               </div>
             </div>
           </div></Portal>

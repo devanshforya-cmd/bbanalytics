@@ -224,7 +224,7 @@ export default function InlineOrderForm({
   };
 
   const handlePhotoCapture = (e: React.ChangeEvent<HTMLInputElement>) => {
-    void capturePhoto(e.target.files?.[0], 'beat_plans', setOrderPhotoUrl);
+    void capturePhoto(e.target.files?.[0], 'beat_plans', setOrderPhotoUrl, { store: targetBeat?.storeName });
     e.target.value = '';
   };
 

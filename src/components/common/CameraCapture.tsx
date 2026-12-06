@@ -4,6 +4,7 @@ import StoredPhoto from '@/components/common/StoredPhoto';
 import PhotoLightbox from '@/components/common/PhotoLightbox';
 import React, { useState, useRef, useEffect } from 'react';
 import { compressImage, uploadImage, UploadResult, type PhotoFeature } from '@/lib/file-upload';
+import { trustedCaptureTime } from '@/lib/photo-naming';
 import { trackUpload } from '@/lib/photo-capture';
 import LiveCamera, { hasNativeCamera } from '@/components/common/LiveCamera';
 import {
@@ -34,6 +35,8 @@ export interface CameraCaptureProps {
   onBusyChange?: (busy: boolean) => void;
   /** Only a photo taken now: no choosing from the gallery or files. */
   cameraOnly?: boolean;
+  /** The store the photo is of: it is filed in that store's folder in Drive and its name starts with it. */
+  store?: string;
 }
 
 interface CapturedItem {
@@ -59,6 +62,7 @@ export default function CameraCapture({
   className = '',
   onBusyChange,
   cameraOnly = false,
+  store,
 }: CameraCaptureProps) {
   const [liveCamera, setLiveCamera] = useState(false);
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -135,7 +139,7 @@ export default function CameraCapture({
         processedFiles.pop();
         setPending((current) => current.map((entry) => entry.id === tile.id ? { ...entry, step: 'uploading' } : entry));
         try {
-          const res = await trackUpload(folder as PhotoFeature, () => uploadImage(finalFile, folder, false));
+          const res = await trackUpload(folder as PhotoFeature, () => uploadImage(finalFile, folder, false, { store, capturedAt: trustedCaptureTime(rawFile.lastModified) }));
           uploadResults.push(res);
           savedBytes.original += originalSize; savedBytes.final += res.size;
           if (!res.savedToDrive) savedBytes.offline += 1;

@@ -4,6 +4,8 @@ import { requireAuth } from '@/lib/auth-guard';
 import { getGoogleWorkspace, logGoogleFailure } from '@/lib/google-workspace';
 import { DRIVE_UPLOAD_LIMIT, detectGoogleUploadType, driveUploadFeature, isDriveFeature, isSameOriginGoogleMutation } from '@/lib/google-workspace-security';
 import { savePhotoToDrive } from '@/lib/drive-photos';
+import { folderName, photoFileName, trustedCaptureTime } from '@/lib/photo-naming';
+import { DRIVE_PHOTO_FOLDERS } from '@/lib/google-workspace-security';
 
 export async function POST(request: NextRequest) {
   const session = await requireAuth(request);
@@ -23,11 +25,14 @@ export async function POST(request: NextRequest) {
     if (!mimeType) return NextResponse.json({ error: 'Only valid JPEG, PNG, WebP and PDF files are supported.' }, { status: 400 });
     const workspace = await getGoogleWorkspace();
     if (!workspace.folderId) return NextResponse.json({ error: 'Google Drive folder is not configured. Ask an administrator to finish Google Workspace setup.' }, { status: 503 });
-    const stamp = new Date(Date.now() + 345 * 60_000).toISOString().slice(0, 16).replace(/[-:T]/g, '');
-    const name = `${stamp}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`.slice(-180) || 'upload';
+    // Named by store, the time it was taken (Nepal time) and who took it, e.g. Shree_Pharmacy_2026-12-06_14-35-07_Ramesh_Thapa.jpg.
+    // The person is always the signed-in account; the store and time are what the screen said.
+    const store = folderName(form.get('storeName'));
+    const ext = mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'pdf';
+    const name = photoFileName({ store, label: DRIVE_PHOTO_FOLDERS[feature], at: trustedCaptureTime(form.get('capturedAt')), exact: true, rider: session.user.fullName, ext });
     const drive = googleDrive({ version: 'v3', auth: workspace.auth });
-    // Filed under BB Analytics → Photos → <kind>, e.g. Photos → Cheques.
-    const result = await savePhotoToDrive(drive, workspace.folderId, feature, { name, mimeType, bytes, uploaderId: session.user.id });
+    // Filed under BB Analytics → Photos → <kind> → <store>, e.g. Photos → Shelf photos → Shree Pharmacy.
+    const result = await savePhotoToDrive(drive, workspace.folderId, feature, { name, mimeType, bytes, uploaderId: session.user.id, store });
     if (!result.data.id) throw new Error('Missing uploaded file id.');
     const url = `/api/drive/files/${encodeURIComponent(result.data.id)}`;
     return NextResponse.json({ success: true, fileId: result.data.id, fileName: result.data.name, viewUrl: url, downloadUrl: `${url}?download=1`, uploadedAt: new Date().toISOString() });

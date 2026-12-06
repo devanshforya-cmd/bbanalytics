@@ -5,7 +5,7 @@
  * moved to Drive automatically later; the person is told once, then carries on.
  */
 import { toast } from '@/components/common/Toast';
-import { uploadImage, type PhotoFeature } from './file-upload';
+import { uploadImage, type PhotoFeature, type PhotoMeta } from './file-upload';
 
 let toldOffline = false;
 
@@ -25,10 +25,10 @@ export async function trackUpload<T>(feature: PhotoFeature, run: () => Promise<T
   try { return await run(); } finally { inFlight = inFlight.filter((entry) => entry.id !== id); emit(); }
 }
 
-export async function capturePhoto(file: File | null | undefined, feature: PhotoFeature, apply: (url: string) => void): Promise<void> {
+export async function capturePhoto(file: File | null | undefined, feature: PhotoFeature, apply: (url: string) => void, meta?: PhotoMeta): Promise<void> {
   if (!file) return;
   try {
-    const saved = await trackUpload(feature, () => uploadImage(file, feature, true));
+    const saved = await trackUpload(feature, () => uploadImage(file, feature, true, meta));
     apply(saved.url);
     if (!saved.savedToDrive && !toldOffline) {
       toldOffline = true;
@@ -40,6 +40,6 @@ export async function capturePhoto(file: File | null | undefined, feature: Photo
 }
 
 /** Several photos at once (gallery picks). */
-export async function capturePhotos(files: FileList | File[] | null | undefined, feature: PhotoFeature, apply: (url: string) => void): Promise<void> {
-  for (const file of Array.from(files || [])) await capturePhoto(file, feature, apply);
+export async function capturePhotos(files: FileList | File[] | null | undefined, feature: PhotoFeature, apply: (url: string) => void, meta?: PhotoMeta): Promise<void> {
+  for (const file of Array.from(files || [])) await capturePhoto(file, feature, apply, meta);
 }

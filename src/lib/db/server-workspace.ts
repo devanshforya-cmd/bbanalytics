@@ -13,7 +13,7 @@ import { DatabaseService } from './db-service';
 import { supabaseAdmin } from './supabase-server';
 import { canManageSales, canPerform, getAssignedBrandCodes, getScope, hasAccess, isSuperAdmin } from '../permissions';
 import { validateCampaign } from '../offers';
-import type { Dispatch, Order } from '../types';
+import type { Customer, Dispatch, Order } from '../types';
 import type { Brand, User, SharedAccessLink } from '../types';
 import { WORKSPACE_COLLECTIONS, isWorkspaceCollection, isLookupCollection, type WorkspaceMutation, type WorkspaceSnapshot, type WorkspaceVersions, type WorkspaceRecord } from './workspace-types';
 import { RESERVED_PREFIXES, brandPrefix, isShortDocumentId, isPendingDocumentId, validateBrandPrefix } from '../document-ids';
@@ -23,6 +23,7 @@ import { validateWorkHours } from '../work-hours';
 import { sanitizeAttendanceRecord, validateOfficeLocation } from '../attendance';
 import { canMoveTo, dispatchFromOrder, dispatchStatus, linesChanged, orderFromDispatch, orderStatusFor, statusLabel, type StoreRef } from '../dispatch-flow';
 import { notifyEvent } from '../notify-server';
+import { reverseDeletedOrder } from '../karma-calculator';
 import { editNeedsReason, historyEntries } from '../order-history';
 import { isFullPhone, phoneDigits } from '../customer-lookup';
 import { sameName } from '../marketing';
@@ -196,7 +197,7 @@ export function validateWorkspaceMutation(value: unknown): asserts value is Work
     // Photos taken with no signal ride on the record until the hourly job moves them to Drive,
     // so they get extra room; everything else keeps the 512 KB limit.
     const text = JSON.stringify(m.data);
-    const withoutPhotos = text.replace(/"data:(?:image\/[a-z0-9.+-]+|application\/pdf);base64,[A-Za-z0-9+/=]*"/gi, '""');
+    const withoutPhotos = text.replace(/"data:(?:image\/[a-z0-9.+-]+|application\/pdf)(?:;[a-z]+=[^;,"]*)*;base64,[A-Za-z0-9+/=]*"/gi, '""');
     if (Buffer.byteLength(withoutPhotos) > 512 * 1024 || Buffer.byteLength(text) > 3 * 1024 * 1024) throw new WorkspaceError(413, 'This record is too large. Upload photos and documents to Drive first.');
   }
   if (m.data) {
@@ -658,7 +659,7 @@ async function readCollection(collection: string): Promise<StoredWorkspaceRecord
  * deleted. Runs on the server because only the server sees every order,
  * whatever the editor's own brand or team scope.
  */
-export async function syncCustomersForPhones(user: User, phones: string[], reference: string): Promise<void> {
+export async function syncCustomersForPhones(user: User, phones: string[], reference: string, deleted?: Record<string, any>): Promise<void> {
   const wanted = [...new Set(phones.map(phoneDigits).filter(Boolean))];
   if (!wanted.length) return;
   const [orders, customers, failures, returns, feedback] = await Promise.all(['orders', 'customers', 'deliveryFailures', 'returns', 'feedbackEntries'].map(readCollection));
@@ -679,7 +680,9 @@ export async function syncCustomersForPhones(user: User, phones: string[], refer
         if (removed.error) console.error('[Workspace] Stray customer could not be removed:', removed.error.code);
         continue;
       }
-      const data = { ...existing.data, ...stats, brandsPurchased: own.length ? stats.brandsPurchased : existing.data.brandsPurchased || [] };
+      let data: Record<string, any> = { ...existing.data, ...stats, brandsPurchased: own.length ? stats.brandsPurchased : existing.data.brandsPurchased || [] };
+      // A deleted order also takes back its karma, delivered / cancelled counts and the segment that followed from them.
+      if (deleted && phoneDigits(deleted.customerPhone) === digits && !deleted.isMarketing) data = reverseDeletedOrder(data as unknown as Customer, deleted);
       if (JSON.stringify(data) === JSON.stringify(existing.data)) continue;
       const updated = await supabaseAdmin.from('workspace_records').update({ data, version: existing.version + 1, last_mutation_id: mutationId, updated_at: new Date().toISOString() })
         .eq('collection', 'customers').eq('id', existing.id).eq('version', existing.version);
@@ -858,7 +861,7 @@ export async function saveWorkspaceMutation(user: User, input: unknown, supplied
     const now = mutation.operation === 'delete' ? '' : phoneDigits(mutation.data?.customerPhone);
     // Customer totals follow the order: both numbers are recounted from every saved order.
     if (before !== now) {
-      try { await syncCustomersForPhones(user, [before, now], mutation.mutationId); }
+      try { await syncCustomersForPhones(user, [before, now], mutation.mutationId, mutation.operation === 'delete' ? prior.data : undefined); }
       catch (error) { console.error('[Workspace] Customer totals were not refreshed:', error instanceof Error ? error.message : 'unknown'); }
     }
     if (overwrote?.id && overwrote.id !== user.id) {

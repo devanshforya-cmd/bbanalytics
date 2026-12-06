@@ -102,8 +102,9 @@ test('“order added” is refused when there is nothing open to add to, so it c
   ws.db.setOrderStatus(ws.db.getOrders()[0].id, 'DISPATCHED');
   await assert.rejects(saveExtractedOrders({ orders: [row(id(7), { entryKind: 'ADD_ON' })] }, ws), /already dispatched/);
   await assert.rejects(saveExtractedOrders({ orders: [row(id(8), { entryKind: 'ADD_ON', orderDateAd: '2026-11-17' })] }, ws), /No order for/);
-  // Without the words "order added", the same customer can place a second order the same day.
-  await saveExtractedOrders({ orders: [row(id(9))] }, ws); assert.equal(ws.db.getOrders().length, 2);
+  // Without the words "order added", the same customer can place a second order the same day. An identical one is asked about first.
+  await assert.rejects(saveExtractedOrders({ orders: [row(id(9))] }, ws), /looks like an order already saved/);
+  await saveExtractedOrders({ orders: [row(id(9), { confirmNew: true })] }, ws); assert.equal(ws.db.getOrders().length, 2);
 });
 
 test('the add-on target ignores other customers, other days, exchanges and marketing, and picks the latest open order', () => {

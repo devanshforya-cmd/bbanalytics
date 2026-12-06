@@ -557,7 +557,7 @@ export default function DispatchPage() {
                       <input type="date" value={sentDate} onChange={(e) => setSentDate(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                       <span className="ml-2 text-[11px] text-slate-500">{formatDualDate(sentDate).split(' (')[0]}</span>
                     </label>
-                    <CameraCapture folder="dispatches" label="Photo of the signed challan" sublabel="Optional." maxFiles={1} existingUrls={photo ? [photo] : []} onRemoveExisting={() => setPhoto('')} onUpload={(results) => setPhoto(results[0]?.url || '')} />
+                    <CameraCapture folder="dispatches" store={dest?.label} label="Photo of the signed challan" sublabel="Optional." maxFiles={1} existingUrls={photo ? [photo] : []} onRemoveExisting={() => setPhoto('')} onUpload={(results) => setPhoto(results[0]?.url || '')} />
                   </div>
                 )}
               </div>
@@ -608,7 +608,7 @@ export default function DispatchPage() {
                   <SearchSelect id="move-rider" options={riderOptions} value={moveRider} onChange={setMoveRider} allowClear clearLabel="No rider" placeholder="Search staff" /></div>
               )}
               {moving.to === 'DELIVERED' && (
-                <CameraCapture folder="dispatches" label="Photo of the challan signed by the store" sublabel="Optional." maxFiles={1} existingUrls={movePhoto ? [movePhoto] : []} onRemoveExisting={() => setMovePhoto('')} onUpload={(results) => setMovePhoto(results[0]?.url || '')} />
+                <CameraCapture folder="dispatches" store={destinationName(moving.dispatch)} label="Photo of the challan signed by the store" sublabel="Optional." maxFiles={1} existingUrls={movePhoto ? [movePhoto] : []} onRemoveExisting={() => setMovePhoto('')} onUpload={(results) => setMovePhoto(results[0]?.url || '')} />
               )}
               <label className="block"><span className="mb-1 block font-semibold text-slate-700">{moving.to === 'CANCELLED' ? 'Why is it cancelled? *' : 'Note'}</span>
                 <input value={moveNote} onChange={(e) => setMoveNote(e.target.value)} placeholder={moving.to === 'CANCELLED' ? 'e.g. Store changed its mind' : moving.to === 'DISPATCHED' ? 'e.g. Van BA 2 KHA 1234, driver Ram' : 'Optional'} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />

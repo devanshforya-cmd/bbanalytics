@@ -124,7 +124,7 @@ export default function CheckInFlow({
     e.target.value = '';
     if (!file) return;
     setSavingPhoto(true);
-    void capturePhoto(file, 'beat_plans', setPhotoUrl).finally(() => setSavingPhoto(false));
+    void capturePhoto(file, 'beat_plans', setPhotoUrl, { store: targetBeat?.storeName }).finally(() => setSavingPhoto(false));
   };
 
   // Check-in only records a genuine device position.
@@ -367,7 +367,7 @@ export default function CheckInFlow({
                       </div>
                       {!done && (
                         <div className="mt-2">
-                          <CameraCapture folder="dispatches" label="Signed challan" sublabel={`Optional. Photo of the challan the store signed. Up to ${DELIVERY_PHOTO_LIMIT} photos.`} maxFiles={DELIVERY_PHOTO_LIMIT}
+                          <CameraCapture folder="dispatches" store={targetBeat?.storeName} label="Signed challan" sublabel={`Optional. Photo of the challan the store signed. Up to ${DELIVERY_PHOTO_LIMIT} photos.`} maxFiles={DELIVERY_PHOTO_LIMIT}
                             existingUrls={challans[d.id] || []} onRemoveExisting={(index) => setChallans((c) => ({ ...c, [d.id]: (c[d.id] || []).filter((_, i) => i !== index) }))}
                             onUpload={(results) => setChallans((c) => ({ ...c, [d.id]: [...(c[d.id] || []), ...results.map((r) => r.url).filter(Boolean)].slice(0, DELIVERY_PHOTO_LIMIT) }))} />
                         </div>

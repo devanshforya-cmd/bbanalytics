@@ -131,7 +131,7 @@ export default function BeatPlanPage() {
     if (!file) return;
     if ((side === 'before' ? beforePhotoUrls.length : afterPhotoUrls.length) + uploadingSide[side] >= SHELF_PHOTO_LIMIT) { toast.error(`You can add up to ${SHELF_PHOTO_LIMIT} ${side} photos.`); return; }
     setUploadingSide((c) => ({ ...c, [side]: c[side] + 1 }));
-    void capturePhoto(file, 'shelf_photos', (url) => { setShelfDirty(true); (side === 'before' ? setBeforePhotoUrls : setAfterPhotoUrls)((prev) => limitShelfPhotos([...prev, url])); })
+    void capturePhoto(file, 'shelf_photos', (url) => { setShelfDirty(true); (side === 'before' ? setBeforePhotoUrls : setAfterPhotoUrls)((prev) => limitShelfPhotos([...prev, url])); }, { store: targetBeat?.storeName })
       .finally(() => setUploadingSide((c) => ({ ...c, [side]: Math.max(0, c[side] - 1) })));
   };
   const [afterPhotoUrls, setAfterPhotoUrls] = useState<string[]>([]);
@@ -1027,7 +1027,7 @@ export default function BeatPlanPage() {
                         accept="image/*"
                         capture="environment"
                         className="hidden"
-                        onChange={(e) => { void capturePhoto(e.target.files?.[0], 'cheque_tracker', setChequePhotoUrl); e.target.value = ''; }}
+                        onChange={(e) => { void capturePhoto(e.target.files?.[0], 'cheque_tracker', setChequePhotoUrl, { store: targetBeat?.storeName }); e.target.value = ''; }}
                       />
                     </label>
                   )}

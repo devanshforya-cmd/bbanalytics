@@ -273,7 +273,7 @@ test('generic free shipping and millilitres do not invent a fragrance-free item 
 
 test('two orders for one phone in a batch update one customer twice', async () => {
   const ws=workspace(); const first=row('ext_12345678-1234-1234-1234-123456789abc');
-  const second={...row('ext_87654321-1234-1234-1234-123456789abc'),customerPhone:'9841234567'};
+  const second={...row('ext_87654321-1234-1234-1234-123456789abc'),customerPhone:'9841234567',confirmNew:true}; // identical on purpose: a confirmed second order
   await saveExtractedOrders({orders:[first,second]},ws);
   assert.equal(ws.db.getOrders().length,2); assert.equal(ws.db.getCustomers().length,1); assert.equal(ws.db.getCustomers()[0].totalOrders,2); assert.equal(ws.commits,1);
 });
@@ -302,4 +302,39 @@ test('a written price on its own line wins over the catalogue and the percentage
   assert.equal(total.products[0].quantity, 2); assert.equal(extractedOrderTotal(total), 700); assert.deepEqual(validateExtractedOrder(total), []);
   // More than the items are worth is never guessed.
   assert.match(validateExtractedOrder(extractSingleOrder('Name: Sita\nPhone: 9841234567\nAddress: Thamel Kathmandu\nAqua rollon\n2 units\n5000', options)).join(' '), /Review the price/);
+});
+
+test('the same order pushed twice is caught: the server asks first, skip or confirm, and a retry is never mistaken for a duplicate', async () => {
+  const ws = workspace();
+  const first = { ...row('ext_aaaaaaaa-1111-1111-1111-123456789abc'), statedPrice: null, items: [{ productId: 'shampoo', quantity: 2, expectedUnitPrice: 799 }] };
+  const again = { ...first, clientId: 'ext_bbbbbbbb-2222-2222-2222-123456789abc' };
+  await saveExtractedOrders({ orders: [first] }, ws);
+  // Same customer, day, brand and items, extracted again: nothing is saved until the person confirms.
+  const refused = await saveExtractedOrders({ orders: [again] }, ws).catch(error => error);
+  assert.equal(refused.status, 409); assert.equal(refused.details.code, 'DUPLICATE_ORDER');
+  assert.equal(refused.details.duplicates.length, 1); assert.equal(refused.details.duplicates[0].clientId, again.clientId);
+  assert.equal(refused.details.duplicates[0].orderId, ws.db.getOrders()[0].id); assert.equal(ws.db.getOrders().length, 1); assert.equal(ws.commits, 1);
+  // A dropped connection retried with the same identifier is the same order, not a second one.
+  assert.equal((await saveExtractedOrders({ orders: [first] }, ws)).alreadySaved, 1);
+  // "Create a new order anyway": confirmed for that message only.
+  await saveExtractedOrders({ orders: [{ ...again, confirmNew: true }] }, ws);
+  assert.equal(ws.db.getOrders().length, 2);
+  // Different items, another day, or another customer are not duplicates.
+  await saveExtractedOrders({ orders: [{ ...first, clientId: 'ext_cccccccc-3333-3333-3333-123456789abc', items: [{ productId: 'shampoo', quantity: 3, expectedUnitPrice: 799 }] },
+    { ...first, clientId: 'ext_dddddddd-4444-4444-4444-123456789abc', orderDateAd: '2026-11-17' },
+    { ...first, clientId: 'ext_eeeeeeee-5555-5555-5555-123456789abc', customerPhone: '9841111111' }] }, ws);
+  assert.equal(ws.db.getOrders().length, 5);
+});
+
+test('duplicates inside one batch are caught, and a cancelled order does not block making it again', async () => {
+  const ws = workspace();
+  const one = { ...row('ext_11111111-aaaa-aaaa-aaaa-123456789abc'), statedPrice: null, items: [{ productId: 'serum', quantity: 1, expectedUnitPrice: 1119 }] };
+  const two = { ...one, clientId: 'ext_22222222-bbbb-bbbb-bbbb-123456789abc' };
+  const refused = await saveExtractedOrders({ orders: [one, two] }, ws).catch(error => error);
+  assert.equal(refused.details.duplicates.length, 1); assert.equal(refused.details.duplicates[0].clientId, two.clientId); assert.equal(refused.details.duplicates[0].sameBatch, true);
+  assert.equal(ws.db.getOrders().length, 0);
+  await saveExtractedOrders({ orders: [one] }, ws);
+  const saved = ws.db.getOrders()[0]; saved.status = 'CANCELLED';
+  await saveExtractedOrders({ orders: [two] }, ws);
+  assert.equal(ws.db.getOrders().length, 2);
 });

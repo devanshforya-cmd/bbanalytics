@@ -267,7 +267,7 @@ export default function DailyOrdersPage() {
     try {
       db.deleteOrder(orderToDelete.id);
       try { await syncManager.forceSyncNow(); } catch { /* The deletion stays in the sync queue. */ }
-      toast.info(`Deleted order ${displayDocumentId(orderToDelete.orderNumber)}`, 'Customer totals are recounted automatically.');
+      toast.info(`Deleted order ${displayDocumentId(orderToDelete.orderNumber)}`, 'Order count, karma and segment are updated for the customer.');
       setOrderToDelete(null);
       loadOrders();
     } finally { setDeleting(false); }

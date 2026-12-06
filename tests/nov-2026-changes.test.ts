@@ -272,6 +272,56 @@ test('changing the phone moves the order to the right customer and recounts both
   assert.equal(db.records('customers').find((entry) => entry.id === 'c_old')!.data.totalOrders, 1);
 });
 
+test('deleting an order takes back its karma, delivered and cancelled counts, and the segment that followed', async () => {
+  const db = database();
+  // A customer who ordered once, then a duplicate was added by mistake: karma 72 + 2 and a "Regular" label.
+  db.seed('customers', { id: 'c1', phone: '9841234567', name: 'Sita Gurung', totalOrders: 2, totalDelivered: 0, totalReturns: 0, totalDeliveryFailures: 0, totalCancellations: 0,
+    brandsPurchased: ['FORYA'], karmaScore: 74, segment: 'REGULAR', activeFlags: [] });
+  db.seed('orders', orderData('real', { orderNumber: 'FOR-0001', orderDateAd: '2026-11-17' }));
+  db.seed('orders', orderData('twin', { orderNumber: 'FOR-0002', orderDateAd: '2026-11-17' }));
+  const twin = db.records('orders').find((entry) => entry.id === 'twin')!;
+  await saveWorkspaceMutation(admin, mutation('orders', twin.data, twin.version, 'delete'));
+  let customer = db.records('customers')[0].data;
+  assert.equal(customer.totalOrders, 1); assert.equal(customer.karmaScore, 72); assert.equal(customer.segment, 'NEW');
+
+  // A delivered order gives back its +2 and +1, and the delivered count.
+  db.seed('customers', { id: 'c2', phone: '9800000002', name: 'Maya Rai', totalOrders: 3, totalDelivered: 2, totalReturns: 0, totalDeliveryFailures: 0, totalCancellations: 0,
+    brandsPurchased: ['FORYA'], karmaScore: 79, segment: 'REGULAR', activeFlags: [] });
+  db.seed('orders', orderData('m1', { orderNumber: 'FOR-0003', customerPhone: '9800000002', status: 'DELIVERED' }));
+  db.seed('orders', orderData('m2', { orderNumber: 'FOR-0004', customerPhone: '9800000002', status: 'DELIVERED' }));
+  db.seed('orders', orderData('m3', { orderNumber: 'FOR-0005', customerPhone: '9800000002', status: 'DELIVERED' }));
+  const delivered = db.records('orders').find((entry) => entry.id === 'm3')!;
+  await saveWorkspaceMutation(admin, mutation('orders', delivered.data, delivered.version, 'delete'));
+  customer = db.records('customers').find((entry) => entry.id === 'c2')!.data;
+  assert.equal(customer.totalOrders, 2); assert.equal(customer.totalDelivered, 1); assert.equal(customer.karmaScore, 76);
+
+  // A cancelled order gives back its -5 penalty as well as the +2, and the cancellation count.
+  db.seed('customers', { id: 'c3', phone: '9800000003', name: 'Hari', totalOrders: 1, totalDelivered: 0, totalReturns: 0, totalDeliveryFailures: 0, totalCancellations: 1,
+    brandsPurchased: ['FORYA'], karmaScore: 69, segment: 'NEW', activeFlags: [] });
+  db.seed('orders', orderData('h1', { orderNumber: 'FOR-0006', customerPhone: '9800000003', status: 'CANCELLED' }));
+  const cancelled = db.records('orders').find((entry) => entry.id === 'h1')!;
+  await saveWorkspaceMutation(admin, mutation('orders', cancelled.data, cancelled.version, 'delete'));
+  customer = db.records('customers').find((entry) => entry.id === 'c3')!;
+  assert.equal(customer, undefined, 'a customer with no order and no history left is removed');
+
+  // An exchange replacement never earned order karma, so deleting it takes none away.
+  db.seed('customers', { id: 'c4', phone: '9800000004', name: 'Ram', totalOrders: 2, totalDelivered: 1, totalReturns: 0, totalDeliveryFailures: 0, totalCancellations: 0,
+    brandsPurchased: ['FORYA'], karmaScore: 80, segment: 'REGULAR', activeFlags: [] });
+  db.seed('orders', orderData('r1', { orderNumber: 'FOR-0007', customerPhone: '9800000004', status: 'DELIVERED' }));
+  db.seed('orders', orderData('r2', { orderNumber: 'FOR-0008', customerPhone: '9800000004', status: 'PENDING', exchangeReturnId: 'ret_1' }));
+  const replacement = db.records('orders').find((entry) => entry.id === 'r2')!;
+  await saveWorkspaceMutation(admin, mutation('orders', replacement.data, replacement.version, 'delete'));
+  assert.equal(db.records('customers').find((entry) => entry.id === 'c4')!.data.karmaScore, 80);
+});
+
+test('cohorts and lifecycle counts drop the deleted duplicate order', () => {
+  const base = { brandCode: 'FORYA', status: 'DELIVERED', customerPhone: '9841234567', items: [], totalAmount: 500 } as any;
+  const orders = [{ ...base, id: 'a', orderDateAd: '2026-11-10' }, { ...base, id: 'b', orderDateAd: '2026-11-10' }];
+  const repeat = (list: any[]) => lifecycleMovements(list, '2026-11-20').find((move) => move.to === 'Repeat')!.count;
+  assert.equal(repeat(orders), 1); // the duplicate makes a first-time buyer look like a repeat buyer
+  assert.equal(repeat(orders.slice(0, 1)), 0);
+});
+
 test('two people editing the same order: the last save wins for its fields, both versions stay in history, and the other person is told', async () => {
   const db = database();
   db.tables.users.push(userRow({ ...admin, id: 'priya', fullName: 'Priya' }));

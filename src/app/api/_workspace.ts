@@ -13,7 +13,10 @@ export function apiFailure(error: unknown, fallback: string) {
     : typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : 500;
   const message = error instanceof SyntaxError ? 'Invalid JSON request body.'
     : error instanceof Error ? error.message : fallback;
-  return NextResponse.json({ success: false, error: message }, { status: status >= 400 && status <= 599 ? status : 500 });
+  // A few errors carry details the screen needs (for example the orders an extractor message duplicates).
+  const details = (error as { details?: unknown })?.details;
+  const extra = details && typeof details === 'object' && !Array.isArray(details) ? details as Record<string, unknown> : {};
+  return NextResponse.json({ ...extra, success: false, error: message }, { status: status >= 400 && status <= 599 ? status : 500 });
 }
 
 export async function readBody(request: Request): Promise<Record<string, any>> {

@@ -23,8 +23,9 @@ import { isSellableCombo } from '../product-catalog';
 import { activeOrderOptionNames } from '../order-options';
 import { adToBs } from '../nepali-calendar';
 import { allocateOrderTotal } from '../extractor-export';
+import { DUPLICATE_ORDER_CODE, findDuplicateOrders, type DuplicateCandidate } from '../extractor-duplicates';
 
-export class ExtractorInputError extends Error { constructor(message: string, public status = 400) { super(message); } }
+export class ExtractorInputError extends Error { constructor(message: string, public status = 400, public details?: Record<string, unknown>) { super(message); } }
 const required = (value: unknown, label: string, max = 200) => {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > max || /[\u0000-\u001f\u007f]/.test(value)) throw new ExtractorInputError(`${label} is required (maximum ${max} characters).`);
   return value.trim();
@@ -39,6 +40,30 @@ export async function saveExtractedOrders(input: any, workspace: { db: DatabaseS
   // Per message: the order it saved into (new, existing, or already saved earlier).
   const results: { orderId: string; orderNumber: string; alreadySaved: boolean; addedTo?: string; changed?: string }[] = [];
   const now = new Date().toISOString();
+  // The same order sent twice (a message extracted again, a second tap on another device) is caught before anything is saved.
+  // The person decides: skip it, or confirm it really is a second order, which sends "confirmNew" for that message.
+  {
+    const known = [...(workspace.allOrders?.() || db.getOrders('ALL'))];
+    const catalogue = [...db.getProducts(), ...db.getCombos()];
+    const candidates: DuplicateCandidate[] = [];
+    for (const [index, row] of (input.orders as any[]).entries()) {
+      if (row?.entryKind && row.entryKind !== 'ORDER') continue;
+      if (typeof row?.clientId !== 'string' || typeof row?.customerPhone !== 'string' || typeof row?.orderDateAd !== 'string' || !Array.isArray(row?.items)) continue;
+      const numbered = `BB-WA-${row.clientId.slice(4).toUpperCase()}`;
+      if (known.some(order => order.id === `ord_${row.clientId}` || order.legacyOrderNumber === numbered || order.orderNumber === numbered)) continue; // a retry: handled below as already saved
+      const lines = row.items.filter((item: any) => typeof item?.productId === 'string' && Number.isSafeInteger(item?.quantity));
+      const brandCode = catalogue.find(entry => entry.id === lines[0]?.productId)?.brandCode;
+      if (!brandCode || lines.length !== row.items.length) continue;
+      candidates.push({ index, clientId: row.clientId, phone: row.customerPhone, dateAd: row.orderDateAd, brandCode, items: lines.map((item: any) => ({ productId: item.productId, quantity: item.quantity })), confirmed: row.confirmNew === true });
+    }
+    const duplicates = findDuplicateOrders(candidates, known);
+    if (duplicates.length) {
+      const first = duplicates[0];
+      throw new ExtractorInputError(duplicates.length === 1
+        ? `This looks like an order already saved: ${first.orderNumber} (same customer, date and items). Confirm to create another.`
+        : `${duplicates.length} of these orders look like orders already saved (same customer, date and items). Confirm to create them again.`, 409, { code: DUPLICATE_ORDER_CODE, duplicates });
+    }
+  }
   for (const [index, row] of (input.orders as any[]).entries()) {
     const label = `Order ${index + 1}`;
     const kind: 'ORDER' | 'ADD_ON' | 'EXCHANGE' | 'CHANGE' = ['ADD_ON', 'EXCHANGE', 'CHANGE'].includes(row?.entryKind) ? row.entryKind : 'ORDER';

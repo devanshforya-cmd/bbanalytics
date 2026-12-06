@@ -535,6 +535,7 @@ export default function ShelfPhotosPage() {
               <div className="p-3 bg-amber-50/60 rounded-xl border border-amber-200">
                 <CameraCapture
                 folder="shelf_photos"
+                store={uploadStoreName || undefined}
                   label="Before arrangement photos"
                   sublabel={`Take photos of the shelf before you arrange it (up to ${SHELF_PHOTO_LIMIT}). Camera only.`}
                   cameraOnly
@@ -551,6 +552,7 @@ export default function ShelfPhotosPage() {
               <div className="p-3 bg-emerald-50/60 rounded-xl border border-emerald-200">
                 <CameraCapture
                 folder="shelf_photos"
+                store={uploadStoreName || undefined}
                   label="After arrangement photos"
                   sublabel={`Take photos of the shelf after you arrange it (up to ${SHELF_PHOTO_LIMIT}). Camera only.`}
                   cameraOnly

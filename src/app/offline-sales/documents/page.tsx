@@ -1483,6 +1483,7 @@ export default function DocumentsPage() {
             <div className="space-y-3">
               <CameraCapture
                 folder="document_handover"
+                store={formStoreBased && formTarget ? targetLabel(formTarget) : undefined}
                 label="Photograph document pages"
                 sublabel="Capture tax invoices, delivery challans, receipt vouchers, or stamped agreements"
                 maxFiles={8}

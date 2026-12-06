@@ -3,13 +3,14 @@
 import PagedList from '@/components/common/PagedList';
 import Money from '@/components/common/Money';
 import { failureReasonLabel } from '@/lib/failure-reason';
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { db } from '@/lib/db/db-service';
 import Breadcrumbs from '@/components/common/Breadcrumbs';
 import PageGuard from '@/components/common/PageGuard';
-import { BrandCode, Customer } from '@/lib/types';
+import { BrandCode, Customer, Order } from '@/lib/types';
+import OrderDetailSheet from '@/components/orders/OrderDetailSheet';
 import {
   ArrowLeft,
   Phone,
@@ -50,6 +51,13 @@ interface KarmaLedgerEvent {
 export default function CustomerDetailPage() {
   const params = useParams();
   const rawPhone = decodeURIComponent((params?.phone as string) || '');
+  // Orders, karma and totals change when another device syncs or an order is deleted: show them as they are now.
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    const update = () => refresh((count) => count + 1);
+    window.addEventListener('bb-db-updated', update);
+    return () => window.removeEventListener('bb-db-updated', update);
+  }, []);
   const customer = db.getCustomerByPhone(rawPhone);
 
   if (!customer) return <CustomerNotFound rawPhone={rawPhone} />;
@@ -88,6 +96,7 @@ function CustomerNotFound({ rawPhone }: { rawPhone: string }) {
 function CustomerDetailContent({ customer }: { customer: Customer }) {
   const [showKarmaBreakdown, setShowKarmaBreakdown] = useState(false);
   const [brandTimelineFilter, setBrandTimelineFilter] = useState<BrandCode | 'ALL'>('ALL');
+  const [openOrder, setOpenOrder] = useState<Order | null>(null);
 
   // Normalization helper for phone comparison
   const norm = (p: string) => p.replace(/\D/g, '');
@@ -710,7 +719,10 @@ function CustomerDetailContent({ customer }: { customer: Customer }) {
                   <div key={item.id} className="relative group">
                     <div className="absolute -left-[31px] top-1 flex h-5 w-5 items-center justify-center rounded-full bg-blue-600 text-white text-[11px] ring-4 ring-white shadow-xs">
                       </div>
-                    <div className="rounded-xl border border-blue-100 bg-blue-50/20 p-4 space-y-2 hover:border-blue-300 transition shadow-2xs">
+                    <div role="button" tabIndex={0} aria-label={`View details of order ${ord.orderNumber}`} data-testid="order-history-card"
+                      onClick={() => setOpenOrder(ord)}
+                      onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setOpenOrder(ord); } }}
+                      className="rounded-xl border border-blue-100 bg-blue-50/20 p-4 space-y-2 hover:border-blue-300 hover:bg-blue-50/40 transition shadow-2xs cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="font-bold text-slate-900 text-sm">
@@ -732,6 +744,7 @@ function CustomerDetailContent({ customer }: { customer: Customer }) {
                             {idx > 0 && ', '}
                             <Link
                               href={`/products/${i.productId || encodeURIComponent(i.productName)}`}
+                              onClick={(event) => event.stopPropagation()}
                               className="font-semibold text-slate-800 hover:text-blue-600 hover:underline"
                             >
                               {i.productName}
@@ -743,12 +756,16 @@ function CustomerDetailContent({ customer }: { customer: Customer }) {
 
                       <div className="flex items-center justify-between pt-1 text-[11px]">
                         <span className="text-slate-500 font-mono">{ord.legacyOrderNumber ? `Earlier ID ${ord.legacyOrderNumber}` : ''}</span>
-                        <Link
-                          href={`/orderflow/orders/${ord.id}`}
-                          className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-800 font-bold hover:underline"
-                        >
-                          Open or edit order <ExternalLink className="h-3 w-3" />
-                        </Link>
+                        <span className="inline-flex items-center gap-3">
+                          <span className="text-blue-600 font-bold">View details</span>
+                          <Link
+                            href={`/orderflow/orders/${ord.id}`}
+                            onClick={(event) => event.stopPropagation()}
+                            className="inline-flex items-center gap-1 text-slate-500 hover:text-blue-800 font-semibold hover:underline"
+                          >
+                            Open or edit order <ExternalLink className="h-3 w-3" />
+                          </Link>
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -909,6 +926,7 @@ function CustomerDetailContent({ customer }: { customer: Customer }) {
           </div>
         )}
       </div>
+      <OrderDetailSheet order={openOrder ? db.getOrderById(openOrder.id) ?? openOrder : null} onClose={() => setOpenOrder(null)} />
       </div>
     </PageGuard>
   );
