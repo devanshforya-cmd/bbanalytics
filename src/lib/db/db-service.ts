@@ -27,7 +27,7 @@ import { findRouteConflicts, holderNames, type RouteConflict } from '../route-co
 import { buildRtoTicket, canClose, isCustomerReturn, legacyStatusFor, resolutionFromLegacy, returnRowsForMetrics, ticketLinesOf, ticketStageOf, ticketTypeOf, validateReceipt, validateTicketLines, OPEN_STAGES, RESOLUTION_LABEL, TICKET_STAGE_LABEL, TICKET_TYPE_LABEL, type GoodsCondition, type TicketEvent, type TicketFault, type TicketLine, type TicketResolutionType, type TicketStage, type TicketType } from '../order-tickets';
 import { DEFAULT_BANKS } from '../banks';
 import { DEFAULT_DOCUMENT_TYPES } from '../document-types';
-import { DEFAULT_CONTENT_PLATFORMS, DEFAULT_FAILURE_REASONS, DEFAULT_REACH_OUT_PLATFORMS, lookupId, sameName } from '../marketing';
+import { DEFAULT_CONTENT_PLATFORMS, DEFAULT_FAILURE_REASONS, DEFAULT_REACH_OUT_PLATFORMS, collaborationProblem, lookupId, sameName } from '../marketing';
 
 const ANONYMOUS_USER: User = { id: '', fullName: '', email: '', phone: '', role: 'OFFICE_STAFF', active: false, isSuperAdmin: false, dutyStatus: 'OFFLINE', assignedBrands: [], permissions: {}, customPermissions: {} };
 
@@ -90,6 +90,7 @@ import {
   InfluencerNiche,
   MarketingOption,
   MarketingOptionList,
+  CollaborationType,
   MarketingSend,
   FailureReason,
   Bank,
@@ -5601,8 +5602,8 @@ export class DatabaseService {
   }
 
   /**
-   * The only way to create a send. It needs an existing influencer and carries
-   * no price, payment, total or order type.
+   * The only way to create a send. It needs an existing influencer and carries no customer price,
+   * payment, total or order type. A PAID send also records the fee paid to the creator.
    */
   public createMarketingSend(input: Omit<MarketingSend, 'id' | 'sendNumber' | 'createdAt' | 'status' | 'influencerName' | 'responsibleName'>): MarketingSend {
     const influencer = this.influencers.find((inf) => inf.id === input.influencerId);
@@ -5611,6 +5612,8 @@ export class DatabaseService {
     if (!input.items.length || input.items.some((item) => !Number.isSafeInteger(item.quantity) || item.quantity < 1)) throw new Error('Add at least one product with a whole-number quantity.');
     if (input.items.some((item) => !input.brandCodes.includes(item.brandCode))) throw new Error('Every product must belong to one of the selected brands.');
     if (input.expectedContentDateAd && input.expectedContentDateAd < input.sentDateAd) throw new Error('The expected content date cannot be earlier than the sent date.');
+    const collaboration = collaborationProblem(input.collaborationType, input.creatorFee);
+    if (collaboration) throw new Error(collaboration);
     const responsible = this.users.find((user) => user.id === input.responsibleId);
     const send: MarketingSend = {
       ...input,
@@ -5623,11 +5626,29 @@ export class DatabaseService {
       status: 'SENT',
       createdAt: new Date().toISOString(),
     };
+    // The fee belongs to PAID sends only, so a stray value never rides along on a PR package.
+    if (send.collaborationType !== 'PAID') delete send.creatorFee;
     this.marketingSends.unshift(send);
     if (canPerform(this.currentUser, 'marketing', 'EDIT')) {
       influencer.totalSends = this.marketingSends.filter((row) => row.influencerId === influencer.id && row.status !== 'CANCELLED').length;
       if (!influencer.lastSendDate || send.sentDateAd >= influencer.lastSendDate) { influencer.lastSendDate = send.sentDateAd; influencer.lastSendDateBs = send.sentDateBs; }
     }
+    this.persistState();
+    return send;
+  }
+
+  /**
+   * Mark a send as a PR package or as paid content, or correct that mark. This is how sends recorded
+   * before the type existed get their type. Paid needs the amount; PR clears any amount.
+   */
+  public setMarketingSendCollaboration(id: string, type: CollaborationType, fee?: number): MarketingSend | undefined {
+    const send = this.marketingSends.find((row) => row.id === id);
+    if (!send) return undefined;
+    if (send.status === 'CANCELLED') throw new Error('A cancelled send cannot be changed.');
+    const problem = collaborationProblem(type, fee);
+    if (problem) throw new Error(problem);
+    send.collaborationType = type;
+    if (type === 'PAID') send.creatorFee = fee; else delete send.creatorFee;
     this.persistState();
     return send;
   }

@@ -1596,8 +1596,15 @@ export interface MarketingSendItem {
 export type MarketingSendStatus = 'SENT' | 'CONTENT_RECEIVED' | 'CANCELLED';
 
 /**
+ * What the creator got for the content. PR: only the products, and the content is free.
+ * PAID: the products and a fee as well. A send recorded before this was asked has neither.
+ */
+export type CollaborationType = 'PR' | 'PAID';
+
+/**
  * A marketing send is NOT an order. It lives in its own collection and
- * deliberately has no price, payment, total or order-type fields.
+ * deliberately has no customer price, payment, total or order-type fields.
+ * The one amount it can carry is the fee paid to the creator on a PAID send.
  */
 export interface MarketingSend {
   id: string;
@@ -1618,6 +1625,10 @@ export interface MarketingSend {
   deliveryAddress?: string;
   deliveryPhone?: string;
   notes?: string;
+  /** PR package or paid content. Missing on sends recorded before this was added. */
+  collaborationType?: CollaborationType;
+  /** What we paid the creator, in rupees. Only on PAID sends. Hidden from roles without money. */
+  creatorFee?: number;
   status: MarketingSendStatus;
   /** Set by the overdue reminder so it is raised once. */
   overdueNotifiedAt?: string;

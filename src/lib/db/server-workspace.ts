@@ -26,7 +26,7 @@ import { notifyEvent } from '../notify-server';
 import { reverseDeletedOrder } from '../karma-calculator';
 import { editNeedsReason, historyEntries } from '../order-history';
 import { isFullPhone, phoneDigits } from '../customer-lookup';
-import { sameName } from '../marketing';
+import { collaborationProblem, isCollaborationType, MAX_CREATOR_FEE, sameName } from '../marketing';
 import { mergeRecord } from '../record-merge';
 import { canReadWorkspaceRecord, canWriteWorkspaceRecord, recordBrandCodes, teamMemberIds, type StoredWorkspaceRecord } from './workspace-policy';
 
@@ -213,7 +213,8 @@ export function validateWorkspaceMutation(value: unknown): asserts value is Work
   if (m.collection === 'tasks' && m.data && !String(m.data.title || '').trim()) throw new WorkspaceError(400, 'A task title is required.');
   if (m.collection === 'marketingSends' && m.data) {
     const d = m.data;
-    // A send is never a sale: money and order fields are refused outright.
+    // A send is never a sale: customer money and order fields are refused outright. The fee paid to a
+    // creator is the one amount a send may carry, in its own field (creatorFee).
     const money = ['totalAmount', 'amount', 'paymentTerms', 'paymentStatus', 'price', 'unitPrice', 'totalPrice', 'statedPrice', 'discountPercent', 'orderType', 'orderNumber'];
     if (money.some(field => d[field] !== undefined) || (Array.isArray(d.items) && d.items.some((item: any) => item && money.some(field => item[field] !== undefined)))) throw new WorkspaceError(400, 'Marketing sends cannot carry price, payment or order fields.');
     if (typeof d.influencerId !== 'string' || !d.influencerId) throw new WorkspaceError(400, 'Open an influencer profile to create a send.');
@@ -223,6 +224,11 @@ export function validateWorkspaceMutation(value: unknown): asserts value is Work
     if (d.expectedContentDateAd && (!/^\d{4}-\d{2}-\d{2}$/.test(d.expectedContentDateAd) || d.expectedContentDateAd < d.sentDateAd)) throw new WorkspaceError(400, 'The expected content date cannot be earlier than the sent date.');
     if (!String(d.reachOutPlatform || '').trim() || !String(d.deliveryChannel || '').trim()) throw new WorkspaceError(400, 'Choose the reach-out platform and delivery channel.');
     if (!['SENT', 'CONTENT_RECEIVED', 'CANCELLED'].includes(d.status)) throw new WorkspaceError(400, 'Invalid send status.');
+    // The fee is hidden from roles without money, so a PAID send arrives here with 0 for them. Whether Paid
+    // has an amount is checked after the stored value is put back (prepareRecordData).
+    if (d.collaborationType !== undefined && !isCollaborationType(d.collaborationType)) throw new WorkspaceError(400, 'Choose PR package or Paid content.');
+    if (d.creatorFee !== undefined && (typeof d.creatorFee !== 'number' || !Number.isFinite(d.creatorFee) || d.creatorFee < 0 || d.creatorFee > MAX_CREATOR_FEE)) throw new WorkspaceError(400, 'The fee must be a number from zero up.');
+    if (d.collaborationType !== 'PAID' && d.creatorFee > 0) throw new WorkspaceError(400, 'A fee can only be recorded on Paid content.');
   }
   if (m.collection === 'influencers' && m.data) {
     if (!String(m.data.name || '').trim()) throw new WorkspaceError(400, 'An influencer needs a name.');
@@ -427,6 +433,10 @@ export function prepareRecordData(user: User, mutation: WorkspaceMutation, prior
       if (!data.brandCodes.includes(brandCode)) throw new WorkspaceError(400, 'Every product must belong to one of the selected brands.');
       return { productId: item.productId, productName: product?.data.name || item.productName, brandCode, quantity: item.quantity };
     });
+    // After restoreRedacted, so someone whose role hides money can still cancel a paid send.
+    const collaboration = collaborationProblem(data.collaborationType, data.creatorFee);
+    if (collaboration) throw new WorkspaceError(400, collaboration);
+    if (data.collaborationType !== 'PAID') delete data.creatorFee;
     if (prior) { data.sendNumber = prior.data.sendNumber; if (prior.data.createdAt) data.createdAt = prior.data.createdAt; }
   }
   if (isLookupCollection(mutation.collection)) {

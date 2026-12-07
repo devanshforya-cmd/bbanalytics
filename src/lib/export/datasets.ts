@@ -20,6 +20,7 @@ import { channelLabel, channelOfDistributor, channelOfRetailer, missingDistribut
 import { destinationName, dispatchStatus, statusLabel } from '../dispatch-flow';
 import { buildStoreLedger, type LedgerStore } from '../store-ledger';
 import { outcomeInfo } from '../follow-ups';
+import { COLLABORATION_LABEL, collaborationCounts } from '../marketing';
 
 const outcomeLabel = (key: string) => outcomeInfo(key)?.label || key;
 
@@ -75,6 +76,11 @@ function lineMatches(source: ExportSource, f: ExportFilters, line: { productId: 
 const storeMatch = (f: ExportFilters, id?: string) => !f.storeId || id === f.storeId;
 const officerMatch = (f: ExportFilters, id?: string) => !f.officerId || id === f.officerId;
 const col = (header: string, type?: Column['type']): Column => ({ header, type });
+/** An influencer's PR / paid counts for the Influencers sheet: PR packages, paid collaborations, last paid date, fees paid. */
+const collaborationRow = (sends: MarketingSend[], influencerId: string): (string | number)[] => {
+  const counts = collaborationCounts(sends.filter((send) => send.influencerId === influencerId));
+  return [counts.pr, counts.paid, counts.lastPaidDateAd ? day(counts.lastPaidDateAd) : '', counts.paid ? counts.paidTotal : ''];
+};
 /** A clickable photo column, or several numbered ones. */
 const photoCol = (header: string) => col(header, 'link');
 const photoCols = (header: string, count = PHOTO_COLUMNS) => Array.from({ length: count }, (_, i) => col(`${header} ${i + 1}`, 'link'));
@@ -318,14 +324,14 @@ export const DATASETS: DatasetDefinition[] = [
   },
   {
     key: 'influencers', label: 'Influencers', group: 'Work & marketing', dated: false, page: 'p.influencers',
-    build: (s) => ({ name: 'Influencers', columns: [col('Name'), col('City'), col('Phone'), col('Platforms'), col('Followers', 'number'), col('Rating'), col('Sends', 'number'), col('Content pieces', 'number'), col('Last send (AD)'), col('Active')],
-      rows: s.influencers.map((i) => [i.name, i.city || '', i.phone || '', i.platforms.map((p) => `${p.platform} ${p.handle}`).join(', '), Math.max(0, ...i.platforms.map((p) => p.followers || 0)), i.qualityRating, i.totalSends, i.totalContent, day(i.lastSendDate), i.isActive ? 'Yes' : 'No']) }),
+    build: (s) => ({ name: 'Influencers', columns: [col('Name'), col('City'), col('Phone'), col('Platforms'), col('Followers', 'number'), col('Rating'), col('Sends', 'number'), col('Content pieces', 'number'), col('Last send (AD)'), col('Active'), col('PR packages', 'number'), col('Paid collaborations', 'number'), col('Last paid (AD)'), col('Paid so far (NPR)', 'money')],
+      rows: s.influencers.map((i) => [i.name, i.city || '', i.phone || '', i.platforms.map((p) => `${p.platform} ${p.handle}`).join(', '), Math.max(0, ...i.platforms.map((p) => p.followers || 0)), i.qualityRating, i.totalSends, i.totalContent, day(i.lastSendDate), i.isActive ? 'Yes' : 'No', ...collaborationRow(s.marketingSends, i.id)]) }),
   },
   {
     key: 'marketing_sends', label: 'Marketing sends', group: 'Work & marketing', dated: true, page: 'p.marketing_sends',
-    build: (s, f) => ({ name: 'Marketing sends', columns: [col('Send'), col('Date (AD)'), col('Date (BS)'), col('Influencer'), col('Brands'), col('Products'), col('Units', 'number'), col('Status'), col('Content due (AD)'), col('Responsible')],
+    build: (s, f) => ({ name: 'Marketing sends', columns: [col('Send'), col('Date (AD)'), col('Date (BS)'), col('Influencer'), col('Brands'), col('Products'), col('Units', 'number'), col('Status'), col('Content due (AD)'), col('Responsible'), col('Collaboration'), col('Fee paid (NPR)', 'money')],
       rows: s.marketingSends.filter((m) => inRange(m.sentDateAd, f) && (!f.brandCode || f.brandCode === 'ALL' || m.brandCodes.includes(f.brandCode)))
-        .map((m) => [m.sendNumber, day(m.sentDateAd), bs(m.sentDateAd, m.sentDateBs), m.influencerName, m.brandCodes.map((code) => brandOf(s, code)).join(', '), m.items.map((i) => `${i.quantity} × ${i.productName}`).join(', '), m.items.reduce((sum, i) => sum + i.quantity, 0), m.status, day(m.expectedContentDateAd), m.responsibleName]) }),
+        .map((m) => [m.sendNumber, day(m.sentDateAd), bs(m.sentDateAd, m.sentDateBs), m.influencerName, m.brandCodes.map((code) => brandOf(s, code)).join(', '), m.items.map((i) => `${i.quantity} × ${i.productName}`).join(', '), m.items.reduce((sum, i) => sum + i.quantity, 0), m.status, day(m.expectedContentDateAd), m.responsibleName, m.collaborationType ? COLLABORATION_LABEL[m.collaborationType] : 'Not marked', m.collaborationType === 'PAID' ? m.creatorFee ?? 0 : '']) }),
   },
 ];
 

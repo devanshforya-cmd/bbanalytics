@@ -5,7 +5,7 @@ import React, { useMemo, useState } from 'react';
 import { Check, Minus, PackagePlus, Plus, Search, Trash2 } from 'lucide-react';
 import { db } from '@/lib/db/db-service';
 import { canAccessBrand, canPerform } from '@/lib/permissions';
-import type { Influencer, MarketingSend } from '@/lib/types';
+import type { CollaborationType, Influencer, MarketingSend } from '@/lib/types';
 import { getTodayAd, getTodayBs } from '@/lib/nepali-calendar';
 import { activeOrderOptionNames } from '@/lib/order-options';
 import { useOrderOptions } from '@/hooks/useOrderOptions';
@@ -17,6 +17,9 @@ import CreatableSelect from '@/components/common/CreatableSelect';
 import DualDateField from '@/components/common/DualDateField';
 import { toast } from '@/components/common/Toast';
 import { displayDocumentId } from '@/lib/document-ids';
+import { COLLABORATION_LABEL, collaborationProblem } from '@/lib/marketing';
+import Money from '@/components/common/Money';
+import CollaborationTypeField from './CollaborationTypeField';
 
 interface CatalogueEntry { id: string; name: string; sku: string; brandCode: string; isCombo: boolean; contents: string }
 
@@ -35,8 +38,8 @@ const HAND_DELIVERY = 'Direct hand delivery';
 
 /**
  * The only place a marketing send is created. It opens from an influencer's
- * profile, so the influencer always exists first, and it has no payment,
- * price, total, COD or order-type field anywhere.
+ * profile, so the influencer always exists first. It has no customer payment,
+ * price, total, COD or order-type field; a Paid send records only the fee paid to the creator.
  */
 export default function SendProductsForm({ influencer, onClose, onSaved }: SendProductsFormProps) {
   const user = db.getCurrentUser();
@@ -48,6 +51,8 @@ export default function SendProductsForm({ influencer, onClose, onSaved }: SendP
   const deliveryChannels = [...new Set([...activeOrderOptionNames(orderOptions, 'deliveryMethods'), HAND_DELIVERY])];
 
   const [step, setStep] = useState<'FORM' | 'CONFIRM'>('FORM');
+  const [collab, setCollab] = useState<CollaborationType | ''>('');
+  const [fee, setFee] = useState('');
   const [brandCodes, setBrandCodes] = useState<string[]>(brands.length === 1 ? [brands[0].code] : []);
   const [reachOut, setReachOut] = useState<string[]>([]);
   const [responsibleId, setResponsibleId] = useState(staff.some((entry) => entry.id === user.id) ? user.id : staff[0]?.id || '');
@@ -95,6 +100,8 @@ export default function SendProductsForm({ influencer, onClose, onSaved }: SendP
 
   const review = () => {
     const next: Record<string, string> = {};
+    if (!collab) next.collab = 'Choose PR package or Paid content.';
+    else { const problem = collaborationProblem(collab, collab === 'PAID' ? Number(fee) : undefined); if (problem) next.fee = problem; }
     if (!brandCodes.length) next.brands = 'Choose at least one brand.';
     if (!reachOutName) next.reachOut = 'Choose where you contacted them.';
     if (!responsibleId) next.responsible = 'Choose the responsible person.';
@@ -110,6 +117,7 @@ export default function SendProductsForm({ influencer, onClose, onSaved }: SendP
     try {
       const send = db.createMarketingSend({
         influencerId: influencer.id, brandCodes, reachOutPlatform: reachOutName, responsibleId, sentDateAd: sentAd, sentDateBs: sentBs,
+        collaborationType: collab as CollaborationType, ...(collab === 'PAID' ? { creatorFee: Number(fee) } : {}),
         ...(expectedAd ? { expectedContentDateAd: expectedAd, expectedContentDateBs: expectedBs } : {}),
         items: items.map((row) => { const product = productOf(row.productId)!; return { productId: product.id, productName: product.name, brandCode: product.brandCode, quantity: row.quantity, ...(product.isCombo ? { isCombo: true } : {}) }; }),
         deliveryChannel: channel, ...(address.trim() ? { deliveryAddress: address.trim() } : {}), ...(phone.trim() ? { deliveryPhone: phone.trim() } : {}), ...(notes.trim() ? { notes: notes.trim() } : {}),
@@ -153,8 +161,9 @@ export default function SendProductsForm({ influencer, onClose, onSaved }: SendP
             <p className="text-slate-600">{[channel, address.trim(), phone.trim()].filter(Boolean).join(' · ')}</p>
           </div>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
-            {[['Brands', brandCodes.map(brandName).join(', ')], ['Reached out on', reachOutName], ['Responsible', responsible?.fullName || '—'], ['Sent', formatDate(sentAd, sentBs)],
-              ['Content expected', expectedAd ? formatDate(expectedAd, expectedBs) : 'No date agreed'], ['Delivery', channel]].map(([term, detail]) => (
+            {([['Collaboration', collab === 'PAID' ? <>{COLLABORATION_LABEL.PAID} · <Money>{Number(fee).toLocaleString('en-IN')}</Money></> : collab ? COLLABORATION_LABEL[collab] : '—'],
+              ['Brands', brandCodes.map(brandName).join(', ')], ['Reached out on', reachOutName], ['Responsible', responsible?.fullName || '—'], ['Sent', formatDate(sentAd, sentBs)],
+              ['Content expected', expectedAd ? formatDate(expectedAd, expectedBs) : 'No date agreed'], ['Delivery', channel]] as [string, React.ReactNode][]).map(([term, detail]) => (
               <div key={term}><dt className="text-[11px] font-semibold text-slate-500">{term}</dt><dd className="font-bold text-slate-900">{detail}</dd></div>
             ))}
           </dl>
@@ -174,8 +183,12 @@ export default function SendProductsForm({ influencer, onClose, onSaved }: SendP
         </div>
       ) : (
         <div className="space-y-5 p-5 text-xs">
+          <CollaborationTypeField idPrefix="send-collab" label={<>1. Type of collaboration <span className="text-rose-600">*</span></>} type={collab} fee={fee}
+            onType={(next) => { setCollab(next); setErrors((current) => ({ ...current, collab: '', fee: '' })); }}
+            onFee={(next) => { setFee(next); setErrors((current) => ({ ...current, fee: '' })); }} error={errors.collab} feeError={errors.fee} />
+
           <section>
-            <span className="mb-1.5 block font-bold text-slate-700">1. Brands <span className="text-rose-600">*</span></span>
+            <span className="mb-1.5 block font-bold text-slate-700">2. Brands <span className="text-rose-600">*</span></span>
             {!brands.length ? <p className="rounded-xl border border-dashed border-slate-200 p-3 text-slate-500">No active brand is assigned to your account.</p> : (
               <div className="flex flex-wrap gap-1.5" role="group" aria-label="Brands">
                 {brands.map((brand) => { const on = brandCodes.includes(brand.code); return (
@@ -190,12 +203,12 @@ export default function SendProductsForm({ influencer, onClose, onSaved }: SendP
           </section>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <CreatableSelect label="2. Reach-out platform" required noun="reach-out platform" value={reachOut} onChange={(ids) => { setReachOut(ids); setErrors((current) => ({ ...current, reachOut: '' })); }}
+            <CreatableSelect label="3. Reach-out platform" required noun="reach-out platform" value={reachOut} onChange={(ids) => { setReachOut(ids); setErrors((current) => ({ ...current, reachOut: '' })); }}
               options={reachOutOptions.map((option) => ({ id: option.id, name: option.name }))} error={errors.reachOut}
               onCreate={(text) => { const made = db.addMarketingOption('REACH_OUT', text); refresh((n) => n + 1); return { id: made.id, name: made.name }; }}
               placeholder="Where did we contact them?" helper="For example Instagram DM, WhatsApp or an agency." />
             <div>
-              <label htmlFor="send-responsible" className="mb-1 block font-bold text-slate-700">3. Responsible person <span className="text-rose-600">*</span></label>
+              <label htmlFor="send-responsible" className="mb-1 block font-bold text-slate-700">4. Responsible person <span className="text-rose-600">*</span></label>
               <select id="send-responsible" value={responsibleId} onChange={(event) => setResponsibleId(event.target.value)} className={field}>
                 {staff.map((entry) => <option key={entry.id} value={entry.id}>{entry.fullName}{entry.id === user.id ? ' (you)' : ''}</option>)}
               </select>
@@ -205,14 +218,14 @@ export default function SendProductsForm({ influencer, onClose, onSaved }: SendP
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <DualDateField id="send-sent" label="4. Sent date" required valueAd={sentAd} maxAd={getTodayAd()} error={errors.sent}
+            <DualDateField id="send-sent" label="5. Sent date" required valueAd={sentAd} maxAd={getTodayAd()} error={errors.sent}
               onChange={(ad, bs) => { setSentAd(ad); setSentBs(bs); }} />
-            <DualDateField id="send-expected" label="5. Expected content date" valueAd={expectedAd} minAd={sentAd} allowClear error={errors.expected}
+            <DualDateField id="send-expected" label="6. Expected content date" valueAd={expectedAd} minAd={sentAd} allowClear error={errors.expected}
               helper="Optional. Drives the Content overdue reminder." onChange={(ad, bs) => { setExpectedAd(ad); setExpectedBs(bs); setErrors((current) => ({ ...current, expected: '' })); }} />
           </div>
 
           <section>
-            <span className="mb-1.5 block font-bold text-slate-700">6. Products and combos <span className="text-rose-600">*</span></span>
+            <span className="mb-1.5 block font-bold text-slate-700">7. Products and combos <span className="text-rose-600">*</span></span>
             {items.length > 0 && (
               <ul className="mb-2 divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200">
                 {items.map((row) => { const product = productOf(row.productId); return (
@@ -263,7 +276,7 @@ export default function SendProductsForm({ influencer, onClose, onSaved }: SendP
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="send-channel" className="mb-1 block font-bold text-slate-700">7. Delivery channel</label>
+              <label htmlFor="send-channel" className="mb-1 block font-bold text-slate-700">8. Delivery channel</label>
               <select id="send-channel" value={channel} onChange={(event) => setChannel(event.target.value)} className={field}>
                 {deliveryChannels.map((option) => <option key={option} value={option}>{option}</option>)}
               </select>
@@ -274,12 +287,12 @@ export default function SendProductsForm({ influencer, onClose, onSaved }: SendP
             </div>
           </div>
           <div>
-            <label htmlFor="send-address" className="mb-1 block font-bold text-slate-700">8. Delivery address</label>
+            <label htmlFor="send-address" className="mb-1 block font-bold text-slate-700">9. Delivery address</label>
             <input id="send-address" value={address} maxLength={300} onChange={(event) => setAddress(event.target.value)} placeholder="Where the parcel goes" className={field} />
             <p className="mt-1 text-[11px] text-slate-500">Filled from the profile. Changes here apply to this send only.</p>
           </div>
           <div>
-            <label htmlFor="send-notes" className="mb-1 block font-bold text-slate-700">9. Notes</label>
+            <label htmlFor="send-notes" className="mb-1 block font-bold text-slate-700">10. Notes</label>
             <textarea id="send-notes" rows={2} value={notes} maxLength={1000} onChange={(event) => setNotes(event.target.value)} placeholder="Brief, deliverables agreed, anything to remember" className={field} />
           </div>
         </div>

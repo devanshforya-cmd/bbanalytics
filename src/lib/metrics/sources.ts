@@ -356,6 +356,7 @@ const marketingSends: SourceDef<MarketingSend> = {
     influencer: (s) => g(s.influencerId, s.influencerName), brand: (s, p) => (s.brandCodes?.length ? s.brandCodes.map((b) => brand(b, p)!) : g('NONE', 'No brand')),
     status: (s, p) => (s.status === 'SENT' && s.expectedContentDateAd && s.expectedContentDateAd < p.data.today ? g('LATE', 'Content late') : g(s.status, s.status === 'SENT' ? 'Waiting for content' : s.status === 'CONTENT_RECEIVED' ? 'Content received' : 'Cancelled')),
     staff: (s, p) => staff(s.responsibleId, p, s.responsibleName), channel: (s) => text(s.reachOutPlatform),
+    type: (s) => (s.collaborationType === 'PAID' ? g('PAID', 'Paid content') : s.collaborationType === 'PR' ? g('PR', 'PR package') : g('NONE', 'Not marked')),
   },
   describe: (s) => ({ id: s.id, date: s.sentDateAd, title: `${s.sendNumber} · ${s.influencerName}`, detail: s.items.map((i) => `${i.quantity}× ${i.productName}`).join(', '), href: '/marketing/sends' }),
 };

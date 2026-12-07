@@ -9,11 +9,12 @@ import { useRouter } from 'next/navigation';
 import { db } from '@/lib/db/db-service';
 import { isSuperAdmin } from '@/lib/permissions';
 import { getTodayAd } from '@/lib/nepali-calendar';
-import { sendStatusLabel } from '@/lib/marketing';
+import { COLLABORATION_LABEL, sendStatusLabel } from '@/lib/marketing';
 import { displayDocumentId, matchesDocumentId } from '@/lib/document-ids';
 import { useCalendarPreference } from '@/lib/hooks/useCalendarPreference';
 import Breadcrumbs from '@/components/common/Breadcrumbs';
 import PageGuard from '@/components/common/PageGuard';
+import CollaborationBadge from '../components/CollaborationBadge';
 import EmptyState from '@/components/common/EmptyState';
 import { ChevronRight, Gift, Info, Search, Users } from 'lucide-react';
 
@@ -37,6 +38,7 @@ export default function MarketingSendsPage() {
   const [influencerId, setInfluencerId] = useState('ALL');
   const [brand, setBrand] = useState('ALL');
   const [status, setStatus] = useState('ALL');
+  const [collab, setCollab] = useState('ALL');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
 
@@ -60,6 +62,7 @@ export default function MarketingSendsPage() {
     if (influencerId !== 'ALL' && send.influencerId !== influencerId) return false;
     if (brand !== 'ALL' && !send.brandCodes.includes(brand)) return false;
     if (status !== 'ALL' && label !== status) return false;
+    if (collab !== 'ALL' && (send.collaborationType || 'NONE') !== collab) return false;
     if (from && send.sentDateAd < from) return false;
     if (to && send.sentDateAd > to) return false;
     const term = search.trim().toLowerCase();
@@ -67,7 +70,7 @@ export default function MarketingSendsPage() {
       || send.items.some((item) => item.productName.toLowerCase().includes(term)) || (send.responsibleName || '').toLowerCase().includes(term))) return false;
     return true;
   });
-  const filtering = !!search.trim() || influencerId !== 'ALL' || brand !== 'ALL' || status !== 'ALL' || !!from || !!to;
+  const filtering = !!search.trim() || influencerId !== 'ALL' || brand !== 'ALL' || status !== 'ALL' || collab !== 'ALL' || !!from || !!to;
   const select = 'rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 outline-none focus:border-blue-500';
 
   return (
@@ -78,7 +81,7 @@ export default function MarketingSendsPage() {
         <div className="flex flex-col justify-between gap-3 border-b border-slate-200 pb-5 sm:flex-row sm:items-center">
           <div>
             <h1 className="flex items-center gap-1.5 text-2xl font-bold tracking-tight text-slate-900">Marketing sends
-<InfoTip label="About this page">History of products sent to influencers. Never counted in orders, sales or delivery numbers.</InfoTip></h1>
+<InfoTip label="About this page">History of products sent to influencers, marked PR package or Paid content. Never counted in orders, sales or delivery numbers.</InfoTip></h1>
             
           </div>
           <DownloadButton datasets={['marketing_sends']} records={{ marketingSends: filtered } as any} />
@@ -97,7 +100,7 @@ export default function MarketingSendsPage() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:grid-cols-2 lg:grid-cols-[1.6fr_1fr_1fr_1fr_auto_auto]">
+        <div className="grid grid-cols-1 gap-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:grid-cols-2 lg:grid-cols-[1.6fr_1fr_1fr_1fr_1fr_auto_auto]">
           <div className="relative">
             <Search className="pointer-events-none absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
             <input type="search" aria-label="Search sends" placeholder="Search MS number, influencer, product" value={search} onChange={(event) => setSearch(event.target.value)}
@@ -105,6 +108,7 @@ export default function MarketingSendsPage() {
           </div>
           <select aria-label="Influencer" value={influencerId} onChange={(event) => setInfluencerId(event.target.value)} className={select}><option value="ALL">All influencers</option>{influencers.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select>
           <select aria-label="Brand" value={brand} onChange={(event) => setBrand(event.target.value)} className={select}><option value="ALL">All brands</option>{brands.map((entry) => <option key={entry.code} value={entry.code}>{entry.name}</option>)}</select>
+          <select aria-label="PR or paid" value={collab} onChange={(event) => setCollab(event.target.value)} className={select}><option value="ALL">PR and paid</option><option value="PR">{COLLABORATION_LABEL.PR}</option><option value="PAID">{COLLABORATION_LABEL.PAID}</option><option value="NONE">Not marked yet</option></select>
           <select aria-label="Status" value={status} onChange={(event) => setStatus(event.target.value)} className={select}><option value="ALL">All statuses</option>{Object.keys(STATUS_STYLE).map((label) => <option key={label} value={label}>{label}</option>)}</select>
           <input aria-label="Sent from" type="date" value={from} onChange={(event) => setFrom(event.target.value)} className={select} />
           <input aria-label="Sent to" type="date" value={to} min={from || undefined} onChange={(event) => setTo(event.target.value)} className={select} />
@@ -124,7 +128,7 @@ export default function MarketingSendsPage() {
             <div className="overflow-x-auto" tabIndex={0}>
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 text-[11px] font-bold text-slate-500">
-                  <tr><th className="px-4 py-2.5">Send</th><th className="px-3 py-2.5">Sent</th><th className="px-3 py-2.5">Influencer</th><th className="px-3 py-2.5">Brands</th><th className="px-3 py-2.5">Products</th><th className="px-3 py-2.5">Responsible</th><th className="px-3 py-2.5">Content due</th><th className="px-3 py-2.5">Status</th><th className="px-3 py-2.5" /></tr>
+                  <tr><th className="px-4 py-2.5">Send</th><th className="px-3 py-2.5">Sent</th><th className="px-3 py-2.5">Influencer</th><th className="px-3 py-2.5">Brands</th><th className="px-3 py-2.5">Type</th><th className="px-3 py-2.5">Products</th><th className="px-3 py-2.5">Responsible</th><th className="px-3 py-2.5">Content due</th><th className="px-3 py-2.5">Status</th><th className="px-3 py-2.5" /></tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {<PagedList items={filtered} label="sends" asRow render={(pageRows) => pageRows.map((send) => {
@@ -136,6 +140,7 @@ export default function MarketingSendsPage() {
                         <td className="whitespace-nowrap px-3 py-3 text-slate-600">{formatDate(send.sentDateAd, send.sentDateBs)}</td>
                         <td className="px-3 py-3 font-bold text-blue-700">{send.influencerName}</td>
                         <td className="px-3 py-3"><span className="flex flex-wrap gap-1">{send.brandCodes.map((code) => <span key={code} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">{brandName(code)}</span>)}</span></td>
+                        <td className="whitespace-nowrap px-3 py-3"><CollaborationBadge send={send} /></td>
                         <td className="max-w-xs px-3 py-3 text-slate-700">{send.items.map((item) => `${item.quantity}× ${item.productName}${item.isCombo ? " (combo)" : ""}`).join(', ')}</td>
                         <td className="whitespace-nowrap px-3 py-3 text-slate-600">{send.responsibleName || '—'}</td>
                         <td className="whitespace-nowrap px-3 py-3 text-slate-600">{send.expectedContentDateAd ? formatDate(send.expectedContentDateAd, send.expectedContentDateBs) : '—'}</td>

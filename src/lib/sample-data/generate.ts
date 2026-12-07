@@ -633,7 +633,9 @@ export function generateSampleData(options: SampleOptions): SampleSet {
     sends.push(add<MarketingSend>('marketingSends', { id: sid('send', msNumber), sendNumber: `MS-${msNumber}`, influencerId: influencerIds[influencerIndex], influencerName: creators[influencerIndex][0], brandCodes,
       reachOutPlatform: 'Instagram', responsibleId: manager.id, responsibleName: manager.name, sentDateAd: sentAd, sentDateBs: bs(sentAd), expectedContentDateAd: expected, expectedContentDateBs: bs(expected),
       items: (items.length ? items : [products[0]]).map((p) => ({ productId: p.id, productName: p.name, brandCode: p.brandCode, quantity: 1 })), deliveryChannel: pick(['Pathao Parcel', 'Office pickup', 'Upaya']),
-      deliveryAddress: creators[influencerIndex][1], status, createdAt: at(sentAd, 12), createdById: manager.id }));
+      deliveryAddress: creators[influencerIndex][1], status, createdAt: at(sentAd, 12), createdById: manager.id,
+      // Mostly PR packages, with a paid collaboration every third send, so the directory filter has both to show.
+      ...(index % 3 === 1 ? { collaborationType: 'PAID' as const, creatorFee: 2000 + (index % 4) * 1500 } : { collaborationType: 'PR' as const }) }));
   }
   let contentIndex = 0;
   for (const send of sends.filter((s) => s.status === 'CONTENT_RECEIVED')) {

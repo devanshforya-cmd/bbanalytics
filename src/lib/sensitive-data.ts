@@ -31,7 +31,7 @@ const RULES: Record<string, Rule[]> = {
   customerCalls: [{ key: 's.customers', phones: ['customerPhone'] }],
   deliveryFailures: [{ key: 's.customers', phones: ['customerPhone'], texts: ['address'] }],
   influencers: [{ key: 's.influencers', phones: ['phone'], texts: ['email', 'address'] }],
-  marketingSends: [{ key: 's.influencers', phones: ['deliveryPhone'], texts: ['deliveryAddress'] }],
+  marketingSends: [{ key: 's.influencers', phones: ['deliveryPhone'], texts: ['deliveryAddress'] }, { key: 's.money', numbers: ['creatorFee'] }],
 };
 
 export function maskPhone(value: unknown): string {

@@ -8,7 +8,8 @@ import { db } from '@/lib/db/db-service';
 import { canPerform } from '@/lib/permissions';
 import type { Influencer, InfluencerContent, InfluencerQualityRating, MarketingSend } from '@/lib/types';
 import { getTodayAd } from '@/lib/nepali-calendar';
-import { contentBrandCodes, contentLinks, contentProductNames, influencerNicheNames, influencerSendStats, sendStatusLabel } from '@/lib/marketing';
+import { collaborationCounts, contentBrandCodes, contentLinks, contentProductNames, influencerNicheNames, influencerSendStats, sendStatusLabel } from '@/lib/marketing';
+import Money, { canSeeMoney } from '@/components/common/Money';
 import { displayDocumentId } from '@/lib/document-ids';
 import { useCalendarPreference } from '@/lib/hooks/useCalendarPreference';
 import { syncManager } from '@/lib/offline-sync';
@@ -19,6 +20,8 @@ import { toast } from '@/components/common/Toast';
 import InfluencerForm from '../../components/InfluencerForm';
 import SendProductsForm from '../../components/SendProductsForm';
 import ContentPieceForm from '../../components/ContentPieceForm';
+import CollaborationBadge from '../../components/CollaborationBadge';
+import CollaborationEditor from '../../components/CollaborationEditor';
 import { AlertCircle, AlertTriangle, ArrowLeft, Archive, ExternalLink, Gift, HardDrive, MapPin, Pencil, Phone, Plus, Send, Trash2, Video } from 'lucide-react';
 
 const STATUS_STYLE: Record<string, string> = {
@@ -44,6 +47,7 @@ export default function InfluencerDetailPage() {
   const [contentForm, setContentForm] = useState<{ content?: InfluencerContent; sendId?: string } | null>(null);
   const [contentToDelete, setContentToDelete] = useState<InfluencerContent | null>(null);
   const [sendToCancel, setSendToCancel] = useState<MarketingSend | null>(null);
+  const [sendToMark, setSendToMark] = useState<MarketingSend | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [notes, setNotes] = useState<string | null>(null);
 
@@ -83,6 +87,7 @@ export default function InfluencerDetailPage() {
   const content = allContent.filter((piece) => piece.influencerId === influencer.id).sort((a, b) => b.datePostedAd.localeCompare(a.datePostedAd));
   const sends = db.getMarketingSends({ influencerId: influencer.id });
   const stats = influencerSendStats(influencer.id, sends);
+  const collab = collaborationCounts(sends);
   const niches = influencerNicheNames(influencer, db.getInfluencerNiches(true));
   const overdueCount = sends.filter((send) => sendStatusLabel(send, allContent, today) === 'Content overdue').length;
   const receivedCount = sends.filter((send) => sendStatusLabel(send, allContent, today) === 'Content received').length;
@@ -161,6 +166,15 @@ export default function InfluencerDetailPage() {
               {overdueCount > 0 && <p className="text-[11px] font-bold text-amber-800">{overdueCount} overdue</p>}
             </div>
           </div>
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="PR and paid collaborations">
+            <div className="rounded-2xl border border-sky-100 bg-sky-50/60 p-3"><p className="text-[11px] font-medium text-slate-500">PR packages</p><p className="mt-0.5 text-xl font-black text-slate-900">{collab.pr}</p>
+              <p className="text-[11px] text-slate-500">{collab.lastPrDateAd ? `Last ${formatDate(collab.lastPrDateAd)}` : 'None yet'}</p></div>
+            <div className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-3"><p className="text-[11px] font-medium text-slate-500">Paid collaborations</p><p className="mt-0.5 text-xl font-black text-slate-900">{collab.paid}</p>
+              <p className="text-[11px] text-slate-500">{collab.lastPaidDateAd ? `Last ${formatDate(collab.lastPaidDateAd)}` : 'None yet'}</p></div>
+            <div className="rounded-2xl border border-slate-100 bg-slate-50 p-3"><p className="text-[11px] font-medium text-slate-500">Paid to them so far</p><p className="mt-1 text-sm font-black text-slate-900">{collab.paid ? <Money>{collab.paidTotal.toLocaleString('en-IN')}</Money> : '—'}</p></div>
+            {collab.unmarked > 0 && <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-3"><p className="text-[11px] font-medium text-slate-500">Not marked yet</p><p className="mt-0.5 text-xl font-black text-slate-900">{collab.unmarked}</p>
+              <p className="text-[11px] text-slate-500">Mark them below</p></div>}
+          </div>
         </div>
 
         {/* Products sent */}
@@ -189,6 +203,7 @@ export default function InfluencerDetailPage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-sm font-black text-slate-900">{displayDocumentId(send.sendNumber)}</span>
                         <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${STATUS_STYLE[status]}`}>{status}</span>
+                        <CollaborationBadge send={send} />
                         {send.brandCodes.map((code) => <span key={code} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">{brandName(code)}</span>)}
                       </div>
                       <span className="text-[11px] text-slate-500">Sent {formatDate(send.sentDateAd, send.sentDateBs)}</span>
@@ -205,6 +220,7 @@ export default function InfluencerDetailPage() {
                       <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
                         {linked.length > 0 && <span className="text-[11px] font-semibold text-emerald-700">{linked.length} content piece{linked.length === 1 ? '' : 's'} linked</span>}
                         {canCreate && <button type="button" onClick={() => setContentForm({ sendId: send.id })} className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-800 hover:bg-blue-100"><Plus className="h-3 w-3" /> Add content for this send</button>}
+                        {canEdit && (canSeeMoney() || send.collaborationType !== 'PAID') && <button type="button" onClick={() => setSendToMark(send)} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"><Pencil className="h-3 w-3" /> {send.collaborationType ? 'Change PR / Paid' : 'Mark PR or Paid'}</button>}
                         {canEdit && !linked.length && <button type="button" onClick={() => setSendToCancel(send)} className="rounded-lg px-2.5 py-1 text-[11px] font-bold text-slate-500 hover:bg-slate-100 hover:text-rose-600">Cancel send</button>}
                       </div>
                     )}
@@ -288,6 +304,7 @@ export default function InfluencerDetailPage() {
       </div>
 
       {showEdit && <InfluencerForm influencer={influencer} onClose={() => setShowEdit(false)} onSaved={() => setShowEdit(false)} />}
+      {sendToMark && <CollaborationEditor send={sendToMark} onClose={() => setSendToMark(null)} onSaved={() => setSendToMark(null)} />}
       {showSend && <SendProductsForm influencer={influencer} onClose={() => setShowSend(false)} onSaved={() => setShowSend(false)} />}
       {contentForm && <ContentPieceForm influencer={influencer} content={contentForm.content} sendId={contentForm.sendId} onClose={() => setContentForm(null)} onSaved={() => setContentForm(null)} />}
 

@@ -1,4 +1,4 @@
-import type { ContentPlatformLink, Influencer, InfluencerContent, InfluencerNiche, MarketingSend } from './types';
+import type { CollaborationType, ContentPlatformLink, Influencer, InfluencerContent, InfluencerNiche, MarketingSend } from './types';
 
 /** Pure helpers for the marketing module, shared by screens, the server and tests. */
 
@@ -74,4 +74,73 @@ export function influencerSendStats(influencerId: string, sends: MarketingSend[]
   const own = sends.filter((send) => send.influencerId === influencerId && send.status !== 'CANCELLED');
   const last = own.reduce<MarketingSend | null>((latest, send) => !latest || send.sentDateAd > latest.sentDateAd ? send : latest, null);
   return { totalSends: own.length, lastSendDate: last?.sentDateAd, lastSendDateBs: last?.sentDateBs };
+}
+
+
+// ---------------------------------------------------------------- PR packages and paid content
+
+export const COLLABORATION_LABEL: Record<CollaborationType, string> = { PR: 'PR package', PAID: 'Paid content' };
+export const COLLABORATION_HELP: Record<CollaborationType, string> = {
+  PR: 'We sent the products and they made the content for free.',
+  PAID: 'We sent the products and also paid them a fee for the content.',
+};
+/** The largest fee one send can carry. A typo (an extra zero or three) is caught here. */
+export const MAX_CREATOR_FEE = 10_000_000;
+
+export function isCollaborationType(value: unknown): value is CollaborationType {
+  return value === 'PR' || value === 'PAID';
+}
+
+/**
+ * Checks the type and fee that go together on a send. A send with no type at all is allowed (it was
+ * recorded before the type existed). Returns the message to show, or null when it is fine.
+ */
+export function collaborationProblem(type: unknown, fee: unknown): string | null {
+  if (type === undefined || type === null || type === '') return fee === undefined || fee === null || fee === 0 ? null : 'A fee can only be recorded together with Paid content.';
+  if (!isCollaborationType(type)) return 'Choose PR package or Paid content.';
+  if (type === 'PR') return fee === undefined || fee === null || fee === 0 ? null : 'A PR package has no fee. Choose Paid content if you paid them.';
+  if (typeof fee !== 'number' || !Number.isFinite(fee) || fee <= 0) return 'Enter the amount you paid, more than zero.';
+  if (fee > MAX_CREATOR_FEE) return 'That amount looks too large. Check the digits.';
+  return null;
+}
+
+export interface CollaborationCounts {
+  pr: number;
+  paid: number;
+  /** Sends recorded before the type existed, so they are in neither count. */
+  unmarked: number;
+  lastPrDateAd?: string;
+  lastPaidDateAd?: string;
+  /** Total of the fees paid, in rupees. */
+  paidTotal: number;
+}
+
+/** How many PR packages and paid collaborations an influencer has had. Cancelled sends do not count. */
+export function collaborationCounts(sends: MarketingSend[]): CollaborationCounts {
+  const counts: CollaborationCounts = { pr: 0, paid: 0, unmarked: 0, paidTotal: 0 };
+  for (const send of sends) {
+    if (send.status === 'CANCELLED') continue;
+    if (send.collaborationType === 'PR') {
+      counts.pr += 1;
+      if (!counts.lastPrDateAd || send.sentDateAd > counts.lastPrDateAd) counts.lastPrDateAd = send.sentDateAd;
+    } else if (send.collaborationType === 'PAID') {
+      counts.paid += 1;
+      counts.paidTotal += Number(send.creatorFee) || 0;
+      if (!counts.lastPaidDateAd || send.sentDateAd > counts.lastPaidDateAd) counts.lastPaidDateAd = send.sentDateAd;
+    } else counts.unmarked += 1;
+  }
+  return counts;
+}
+
+/** Any: no filter. Has: one or more. None: not even one. */
+export type CountFilter = 'ANY' | 'HAS' | 'NONE';
+
+export interface CollaborationFilter { paid: CountFilter; pr: CountFilter; unmarkedOnly?: boolean }
+
+const passes = (filter: CountFilter, count: number) => filter === 'ANY' || (filter === 'HAS' ? count > 0 : count === 0);
+
+/** Used by the influencer directory, for example Paid = None and PR = Has is "done PR, never paid". */
+export function matchesCollaborationFilter(counts: CollaborationCounts, filter: CollaborationFilter): boolean {
+  if (filter.unmarkedOnly && counts.unmarked === 0) return false;
+  return passes(filter.paid, counts.paid) && passes(filter.pr, counts.pr);
 }

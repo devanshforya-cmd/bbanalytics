@@ -204,6 +204,12 @@ export const METRICS: MetricDef[] = [
   m<MarketingSend>({ key: 'marketing_content_late', label: 'Content late', area: 'Marketing', unit: 'count', better: 'down', access: ['marketing'], snapshot: true, source: 'marketingSends', agg: 'count',
     where: (s, p) => s.status === 'SENT' && !!s.expectedContentDateAd && s.expectedContentDateAd < p.data.today,
     description: 'Sends still waiting for content after the expected date, right now.' }),
+  m<MarketingSend>({ key: 'marketing_pr_sends', label: 'PR packages sent', area: 'Marketing', unit: 'count', better: 'none', access: ['marketing'], source: 'marketingSends', agg: 'count', where: (s) => s.status !== 'CANCELLED' && s.collaborationType === 'PR',
+    description: 'Sends where we gave the products and the content was free (cancelled ones left out).' }),
+  m<MarketingSend>({ key: 'marketing_paid_sends', label: 'Paid collaborations', area: 'Marketing', unit: 'count', better: 'none', access: ['marketing'], source: 'marketingSends', agg: 'count', where: (s) => s.status !== 'CANCELLED' && s.collaborationType === 'PAID',
+    description: 'Sends where we gave the products and also paid the creator a fee (cancelled ones left out).' }),
+  m<MarketingSend>({ key: 'marketing_paid_fees', label: 'Paid to creators', area: 'Marketing', unit: 'npr', better: 'none', access: ['marketing'], money: true, source: 'marketingSends', agg: 'sum', where: (s) => s.status !== 'CANCELLED' && s.collaborationType === 'PAID', value: (s) => s.creatorFee || 0,
+    description: 'Fees paid to creators on paid collaborations. Not a sale and not part of any sales number.' }),
 
   // ---------------------------------------------------------------- Store sales
   m<SecondaryOrder>({ key: 'store_orders', label: 'Store orders', area: 'Store sales', unit: 'count', better: 'up', access: STORES, source: 'storeOrders', agg: 'count', where: (o) => o.status !== 'CANCELLED',
