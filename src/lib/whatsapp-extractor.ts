@@ -191,6 +191,55 @@ function qtyFor(lines: string[], match: Match, text: string): number {
   const qty = Number(suffix?.[1] || suffix?.[2] || suffix?.[3] || prefix?.[1] || later?.[1] || next?.[1] || each?.[1] || 1);
   return qty;
 }
+/** A line that only carries a small quantity ("1 pc", "x2") belongs to the line above it. */
+const QUANTITY_ONLY = /^[\s\-–—•*·.)]*(?:[x×]\s*)?(?:\d{1,2}|\d{1,4}\s*(?:units?|pcs?|pieces?|sets?|kits?|pairs?|combos?|bottles?))\s*$/i;
+const ORDER_LINE_LABEL = /^\s*(?:products?|items?|orders?)\s*[:=\-]/i;
+/**
+ * A kit named in the order already includes its products, so a message that goes on to list them is
+ * describing the kit, not ordering the products again:
+ *   Head to Toe kit            Head to Toe kit + Aqua roll on + Serum        Head to Toe kit | Aqua roll on, Serum
+ *   Aqua roll on 1 pc          Head to Toe kit (Aqua roll on, Serum)
+ *   Serum 1 pc
+ * The kit counts once, as the kit. Its products are dropped when they are written in brackets, when two or
+ * more of them (or all of them) are listed on the kit's line or on the lines under it, or when one stands
+ * beside the kit without being introduced by "+" or "and". A single product added with "+" ("Hair pair +
+ * shampoo 2 pcs") or written alone on a line of its own under the kit is kept, as an extra, and flagged so
+ * a description that was mistaken for an order is easy to remove.
+ */
+function dropKitContents(chosen: Match[], lines: string[], flags: string[]): void {
+  const kits = chosen.filter(match => match.combo).sort((a, b) => a.line - b.line || a.start - b.start);
+  for (const kit of kits) {
+    const combo = kit.item as Combo;
+    const parts = new Set(combo.items.map(part => part.productId));
+    const kitsOnLine = kits.filter(other => other.line === kit.line);
+    // The kit's own line: the nearest kit before the product, or the first kit on the line when it comes first.
+    const owner = (match: Match) => kitsOnLine.filter(other => other.start <= match.start).pop() || kitsOnLine[0];
+    const sameLine = chosen.filter(match => !match.combo && match.line === kit.line && parts.has(match.id) && owner(match) === kit);
+    // Under the kit: lines holding only its products (or a quantity), up to the first line that is anything else.
+    const under: Match[] = [];
+    for (let row = kit.line + 1; row < lines.length && row <= kit.line + 15; row++) {
+      if (!lines[row].trim() || QUANTITY_ONLY.test(lines[row])) continue;
+      const here = chosen.filter(match => match.line === row);
+      if (!here.length || ORDER_LINE_LABEL.test(lines[row]) || here.some(match => match.combo || !parts.has(match.id))) break;
+      under.push(...here);
+    }
+    const distinct = new Set([...sameLine, ...under].map(match => match.id));
+    const listsContents = distinct.size >= 2 || (distinct.size > 0 && distinct.size === parts.size);
+    for (const match of [...sameLine, ...under]) {
+      const after = match.line === kit.line && match.start >= kit.end;
+      const before = after ? lines[kit.line].slice(kit.end, match.start) : '';
+      const bracketed = Math.max(before.lastIndexOf('('), before.lastIndexOf('[')) > Math.max(before.lastIndexOf(')'), before.lastIndexOf(']'));
+      const addedWithPlus = after && /(?:\+|\bplus\b|\band\b|\balso\b)\s*(?:\d+\s*[x×]?\s*)?$/i.test(before);
+      const aloneOnOwnLine = match.line !== kit.line;
+      if (!bracketed && !listsContents && (addedWithPlus || aloneOnOwnLine)) {
+        const note = `${match.item.name} is also inside ${combo.name}. It is counted as an extra on top of the kit; remove it if it only describes what is in the kit.`;
+        if (!flags.includes(note)) flags.push(note);
+        continue;
+      }
+      chosen.splice(chosen.indexOf(match), 1);
+    }
+  }
+}
 function matchCatalog(text: string, products: Product[], combos: Combo[], flags: string[]): ExtractedProductItem[] {
   const lines = text.split(/\r?\n/);
   const candidates: Match[] = [];
@@ -223,16 +272,6 @@ function matchCatalog(text: string, products: Product[], combos: Combo[], flags:
     const group = candidates.filter(candidate => candidate.combo === combo).sort((a,b) => (b.end - b.start) - (a.end - a.start) || Number(!!a.typo) - Number(!!b.typo));
     for (const candidate of group) {
       if (chosen.some(c => c.id === candidate.id)) continue;
-      if (!combo) {
-        const namedCombo = chosen.find(c => c.combo && c.line === candidate.line);
-        if (namedCombo) {
-          const before = lines[candidate.line].slice(namedCombo.end, candidate.start);
-          const open = before.lastIndexOf('('), close = before.lastIndexOf(')');
-          if (open >= 0 && open > close) continue;
-          const component = (namedCombo.item as Combo).items.some(part => part.productId === candidate.id);
-          if (component && !/(?:\+|\bplus\b|\band\b|\balso\b)\s*(?:\d+\s*[x×]?\s*)?$/i.test(before)) continue;
-        }
-      }
       if (chosen.some(c => c.line === candidate.line && candidate.start < c.end && candidate.end > c.start)) continue;
       // Two items fitting the same words (exactly, or both by typo) is ambiguous; an exact fit beats a typo fit.
       const rivals = group.filter(other => other.id !== candidate.id && other.line === candidate.line && other.start === candidate.start && other.end === candidate.end && !!other.typo === !!candidate.typo);
@@ -241,6 +280,7 @@ function matchCatalog(text: string, products: Product[], combos: Combo[], flags:
       chosen.push(candidate);
     }
   }
+  dropKitContents(chosen, lines, flags);
   for (const match of ambiguous) if (!chosen.some(item => item.line === match.candidate.line && match.ids.includes(item.id))) {
     const flag = `“${match.candidate.keyword}” matches multiple catalogue items; select the correct item.`; if (!flags.includes(flag)) flags.push(flag);
   }

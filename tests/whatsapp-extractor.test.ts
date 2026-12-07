@@ -338,3 +338,81 @@ test('duplicates inside one batch are caught, and a cancelled order does not blo
   await saveExtractedOrders({ orders: [two] }, ws);
   assert.equal(ws.db.getOrders().length, 2);
 });
+
+// ── A kit counts once ─────────────────────────────────────────────────────────────────────────────
+// The Forya kits as saved. A message that names a kit and then lists what is in it (under it, after "+",
+// after "|", in brackets) describes the kit; it must never add the kit's products a second time.
+const forya = (id: string, name: string, mrp: number, extractorKeywords: string[]): Product => ({ ...product(id, name, mrp), extractorKeywords });
+const fAqua = forya('f-aqua', 'FORYA Underarm Roll On - 40ML - Aqua', 399, ['forya underarm roll on - 40ml - aqua', 'underarm roll on aqua', 'underarm', 'aqua', 'roll on', 'rollon', 'aqua roll on', 'aqua rollon']);
+const fSerum = forya('f-serum', 'FORYA Advanced Hair Growth Serum - 30ML', 1119, ['advanced hair growth serum', 'growth', 'serum', 'hair growth', 'growth serum']);
+const fAcne = forya('f-acne', 'FORYA Acne Control Body & Face Wash - 250ML', 719, ['acne control body face wash', 'acne', 'acne control', 'face wash', 'facewash']);
+const fExfo = forya('f-exfo', 'FORYA Exfoliating Body & Face Wash - 250ML', 719, ['exfoliating body face wash', 'exfoliating', 'exfoliate', 'face wash', 'exfo']);
+const fCond = forya('f-cond', 'FORYA Rosemary & Biotin Conditioner - 200ML', 799, ['rosemary biotin conditioner', 'rosemary', 'biotin', 'conditioner', 'rosemary conditioner']);
+const fPeach = forya('f-peach', 'FORYA Underarm Roll On - 40ML - Peach', 399, ['underarm roll on peach', 'peach', 'peach roll on', 'peach rollon']);
+const kitOf = (id: string, name: string, sku: string, parts: Product[], price: number, extractorKeywords: string[]): Combo => ({ id, brandCode: 'BRAND', name, sku, description: '', items: parts.map(part => ({ productId: part.id, productName: part.name, quantity: 1, mrp: part.mrp })), totalOriginalMrp: parts.reduce((sum, part) => sum + part.mrp, 0), comboPrice: price, comboMrp: price, savingsPct: 0, extractorKeywords, priceDetectionEnabled: true, active: true, createdAt: '2026-12-07' });
+const headToToe = kitOf('k-h2t', 'FORYA - Head to Toe Kit', 'BB-FOR-10010', [fCond, fAqua, fSerum, fAcne], 2732, ['head to toe kit', 'head to toe', 'head to toe set']);
+const revival = kitOf('k-rev', 'FORYA - Hair Revival Kit', 'BB-FOR-10009', [fCond, fSerum], 1726, ['hair revival kit', 'hair revival', 'revival kit']);
+const freshClear = kitOf('k-fc', 'FORYA - Fresh And Clear Kit', 'BB-FOR-10025', [fAcne, fExfo, fAqua], 1653, ['fresh and clear kit', 'fresh clear kit']);
+const foryaOptions = { products: [fAqua, fSerum, fAcne, fExfo, fCond, fPeach], combos: [headToToe, revival, freshClear], brands: [brand] };
+const customer = 'Name: Sita Rai\nPhone: 9841234567\nAddress: Thamel, Kathmandu\n';
+const shortName: Record<string, string> = { 'f-aqua': 'Aqua Roll On', 'f-serum': 'Hair Growth Serum', 'f-acne': 'Acne Control Body Wash', 'f-exfo': 'Exfoliating Body Wash', 'f-cond': 'Rosemary Conditioner' };
+const ordered = (text: string, extra = {}) => extractSingleOrder(customer + text, { ...foryaOptions, ...extra });
+const ids = (order: ReturnType<typeof extractSingleOrder>) => order.products.map(item => item.productId as string);
+
+test('a kit with its products written out is one kit, however the message lays them out', () => {
+  for (const kit of foryaOptions.combos) {
+    const parts = kit.items.map(item => item.productId), names = parts.map(id => shortName[id]), fullNames = kit.items.map(item => item.productName);
+    const layouts: Record<string, string> = {
+      'name only': `Product: ${kit.name}`,
+      'two kits': `Product: ${kit.name} 2 kits`,
+      'bulleted list': `Product: ${kit.name}\n${names.map(name => `- ${name}`).join('\n')}`,
+      'numbered list': `Product: ${kit.name}\n${names.map((name, index) => `${index + 1}. ${name}`).join('\n')}`,
+      'list with quantities': `Product: ${kit.name}\n${names.map(name => `${name} 1 pc`).join('\n')}`,
+      'products on one line under it': `Product: ${kit.name}\n${names.join(' + ')}`,
+      'products after a plus on its line': `Product: ${kit.name} ${names.join(' + ')}`,
+      'products after a dash': `Product: ${kit.name} - ${names.join(', ')}`,
+      'products after a pipe': `Product: ${kit.name} | ${names.join(', ')}`,
+      'products in brackets': `Product: ${kit.name} (${names.join(' + ')})`,
+      'products in square brackets': `Product: ${kit.name} [${names.join(', ')}]`,
+      'full product names under it': `Product: ${kit.name}\n${fullNames.join('\n')}`,
+      'includes line': `Product: ${kit.name}\nIncludes: ${names.join(', ')}`,
+      'list after a blank line': `Product: ${kit.name}\n\n${names.map(name => `• ${name}`).join('\n')}`,
+      'list under its code': `Product: ${kit.sku}\n${names.join('\n')}`,
+      'list and the kit price': `Product: ${kit.name}\n${names.join(' + ')}\nCOD ${kit.comboPrice}`,
+      'products first, kit last': `Product: ${names.join(' + ')} = ${kit.name}`,
+    };
+    for (const [layout, text] of Object.entries(layouts)) {
+      const found = ids(ordered(text));
+      assert.deepEqual(found.filter(id => id === kit.id || parts.includes(id)), [kit.id], `${kit.name}, ${layout}: ${found.join(', ')}`);
+    }
+  }
+});
+
+test('kit quantity applies to the kit only, and the list under it is not counted again', () => {
+  const order = ordered('Product: Hair Revival Kit 2 kits\nConditioner 2 pcs\nSerum 2 pcs');
+  assert.deepEqual(order.products.map(item => [item.productId, item.quantity]), [['k-rev', 2]]);
+  assert.equal(order.products[0].totalPrice, 1726 * 2);
+});
+
+test('two kits in one message each keep only their own list, and an unrelated product after them stays', () => {
+  const order = ordered('Product: Hair Revival Kit\nconditioner\nserum\nProduct: Fresh and Clear Kit\nacne wash\nexfoliating wash\naqua roll on\nPeach roll on 2 pcs');
+  assert.deepEqual(order.products.map(item => [item.productId, item.quantity]), [['k-rev', 1], ['k-fc', 1], ['f-peach', 2]]);
+});
+
+test('a real extra beside a kit is kept and flagged, so a description mistaken for an order is easy to remove', () => {
+  const plus = ordered('Product: Hair Revival Kit + serum 1 pc');
+  assert.deepEqual(ids(plus), ['k-rev', 'f-serum']); assert.ok(plus.flags.some(flag => /also inside FORYA - Hair Revival Kit/.test(flag)));
+  const alone = ordered('Product: Hair Revival Kit\nSerum');
+  assert.deepEqual(ids(alone), ['k-rev', 'f-serum']); assert.ok(alone.flags.some(flag => /counted as an extra/.test(flag)));
+  // A product that is not in the kit is an ordinary item, with no warning.
+  const other = ordered('Product: Head to Toe Kit + peach roll on 2 pcs');
+  assert.deepEqual(other.products.map(item => [item.productId, item.quantity]), [['k-h2t', 1], ['f-peach', 2]]);
+  assert.ok(!other.flags.some(flag => /also inside/.test(flag)));
+  // A list under the kit followed by another order line: the kit's products are dropped, the other line stays.
+  assert.deepEqual(ids(ordered('Product: Hair Revival Kit\nconditioner\nserum\nPeach roll on 2 pcs')), ['k-rev', 'f-peach']);
+});
+
+test('products with no kit named are never merged, and a kit is not assumed from its products', () => {
+  assert.deepEqual(ids(ordered('Product: conditioner + serum')), ['f-cond', 'f-serum']);
+  assert.deepEqual(ids(ordered('Product: conditioner 1\nserum 1\n1726')), ['f-cond', 'f-serum']);
+});
