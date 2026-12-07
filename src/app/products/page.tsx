@@ -50,6 +50,7 @@ import EmptyState from '@/components/common/EmptyState';
 import { suggestComboKeywords, suggestProductKeywords } from '@/lib/keyword-suggest';
 import { buildComboItems, comboLinesMrp, newComboLine, type ComboLine } from '@/lib/combo-form';
 import ComboLinesEditor from '@/components/products/ComboLinesEditor';
+import ShowMore from '@/components/products/ShowMore';
 
 /** Brand name for a code, so it is left out of suggested phrases. */
 const brandNameOf = (brandCode?: string) => db.getBrands().find(item => item.code === brandCode)?.name;
@@ -741,7 +742,7 @@ export default function ProductsPage() {
           />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {<PagedList items={filteredCombos} label="combos" pageSize={10} render={(pageRows) => pageRows.map((c) => {
+          {<PagedList items={filteredCombos} label="combos" pageSize={6} render={(pageRows) => pageRows.map((c) => {
             const kitsStock = c.stockQty;
             const currentMrp = c.items.reduce((sum, part) => sum + (products.find(product => product.id === part.productId)?.mrp ?? part.mrp) * part.quantity, 0);
             const currentSavings = currentMrp > 0 ? Math.max(0, Math.round((1 - c.comboPrice / currentMrp) * 1000) / 10) : 0;
@@ -784,8 +785,12 @@ export default function ProductsPage() {
                     <span className="text-[11px] font-bold text-slate-500 ">
                       Kit Contents ({c.items.length} Products):
                     </span>
-                    <div className="space-y-1.5">
-                      {c.items.map((item, idx) => (
+                    <ShowMore
+                      items={c.items}
+                      limit={3}
+                      noun="more products"
+                      className="space-y-1.5"
+                      render={(item, idx) => (
                         <div
                           key={idx}
                           className="flex items-center justify-between text-xs bg-slate-50 p-2 rounded-lg"
@@ -795,8 +800,8 @@ export default function ProductsPage() {
                           </span>
                           <span className="text-slate-500 font-mono">MRP {products.find(product => product.id === item.productId)?.mrp ?? item.mrp}</span>
                         </div>
-                      ))}
-                    </div>
+                      )}
+                    />
                   </div>
 
                   {/* Extractor Keywords & Price Collapse badge (Fix 72) */}
@@ -813,16 +818,20 @@ export default function ProductsPage() {
                         )}
                       </div>
                       {c.extractorKeywords && c.extractorKeywords.length > 0 && (
-                        <div className="flex flex-wrap gap-1">
-                          {c.extractorKeywords.map((k, ki) => (
+                        <ShowMore
+                          items={c.extractorKeywords}
+                          limit={6}
+                          noun="more phrases"
+                          className="flex flex-wrap gap-1"
+                          render={(k, ki) => (
                             <span
                               key={ki}
                               className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-mono"
                             >
                               #{k}
                             </span>
-                          ))}
-                        </div>
+                          )}
+                        />
                       )}
                     </div>
                   )}
