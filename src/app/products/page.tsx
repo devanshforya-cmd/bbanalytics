@@ -48,6 +48,8 @@ import PageGuard from '@/components/common/PageGuard';
 import { canPerform } from '@/lib/permissions';
 import EmptyState from '@/components/common/EmptyState';
 import { suggestComboKeywords, suggestProductKeywords } from '@/lib/keyword-suggest';
+import { buildComboItems, comboLinesMrp, newComboLine, type ComboLine } from '@/lib/combo-form';
+import ComboLinesEditor from '@/components/products/ComboLinesEditor';
 
 /** Brand name for a code, so it is left out of suggested phrases. */
 const brandNameOf = (brandCode?: string) => db.getBrands().find(item => item.code === brandCode)?.name;
@@ -110,12 +112,7 @@ export default function ProductsPage() {
     sku: '',
     brandCode: '' as BrandCode,
     description: '',
-    selectedProd1Id: '',
-    qty1: 1,
-    selectedProd2Id: '',
-    qty2: 1,
-    selectedProd3Id: '',
-    qty3: 1,
+    lines: [newComboLine()] as ComboLine[],
     comboPrice: 0,
     extractorKeywords: [] as string[],
     priceDetectionEnabled: true,
@@ -239,22 +236,7 @@ export default function ProductsPage() {
   };
 
   // Calculate Combo Kit Totals in Real-time for Add Combo Form
-  const dynamicComboOriginalMrp = useMemo(() => {
-    let total = 0;
-    if (newCombo.selectedProd1Id) {
-      const p1 = products.find((p) => p.id === newCombo.selectedProd1Id);
-      if (p1) total += p1.mrp * (newCombo.qty1 || 1);
-    }
-    if (newCombo.selectedProd2Id) {
-      const p2 = products.find((p) => p.id === newCombo.selectedProd2Id);
-      if (p2) total += p2.mrp * (newCombo.qty2 || 1);
-    }
-    if (newCombo.selectedProd3Id) {
-      const p3 = products.find((p) => p.id === newCombo.selectedProd3Id);
-      if (p3) total += p3.mrp * (newCombo.qty3 || 1);
-    }
-    return total;
-  }, [newCombo, products]);
+  const dynamicComboOriginalMrp = useMemo(() => comboLinesMrp(newCombo.lines, products), [newCombo.lines, products]);
 
   const dynamicComboSavingsPct = useMemo(() => {
     if (dynamicComboOriginalMrp <= 0) return 0;
@@ -317,53 +299,15 @@ export default function ProductsPage() {
 
   const handleCreateCombo = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCombo.name || !newCombo.sku || !newCombo.selectedProd1Id) {
-      toast.error('Please enter combo name, combo SKU, and at least 1 SKU item.');
+    if (!newCombo.name || !newCombo.sku) {
+      toast.error('Please enter the combo name and combo SKU.');
       return;
     }
 
     if (!activeBrandsList.some(brand => brand.code === newCombo.brandCode)) { toast.error('Select an active brand first.'); return; }
-    const selected = [newCombo.selectedProd1Id, newCombo.selectedProd2Id, newCombo.selectedProd3Id].filter(Boolean);
-    if (selected.some(id => !products.some(p => p.id === id && p.brandCode === newCombo.brandCode && p.active !== false))) { toast.error('Choose active products from the selected brand.'); return; }
-    const items = [];
-    const componentProductIds: string[] = [];
-    let originalMrp = 0;
-
-    const p1 = products.find((p) => p.id === newCombo.selectedProd1Id);
-    if (p1) {
-      items.push({
-        productId: p1.id,
-        productName: p1.name,
-        quantity: newCombo.qty1,
-        mrp: p1.mrp,
-      });
-      componentProductIds.push(p1.id);
-      originalMrp += p1.mrp * newCombo.qty1;
-    }
-
-    const p2 = products.find((p) => p.id === newCombo.selectedProd2Id);
-    if (p2) {
-      items.push({
-        productId: p2.id,
-        productName: p2.name,
-        quantity: newCombo.qty2,
-        mrp: p2.mrp,
-      });
-      componentProductIds.push(p2.id);
-      originalMrp += p2.mrp * newCombo.qty2;
-    }
-
-    const p3 = products.find((p) => p.id === newCombo.selectedProd3Id);
-    if (p3) {
-      items.push({
-        productId: p3.id,
-        productName: p3.name,
-        quantity: newCombo.qty3,
-        mrp: p3.mrp,
-      });
-      componentProductIds.push(p3.id);
-      originalMrp += p3.mrp * newCombo.qty3;
-    }
+    const built = buildComboItems(newCombo.lines, products, newCombo.brandCode);
+    if (!built.ok) { toast.error(built.error); return; }
+    const { items, componentProductIds, originalMrp } = built;
 
     const price = Number(newCombo.comboPrice);
     const savingsPct = originalMrp > 0 ? ((originalMrp - price) / originalMrp) * 100 : 0;
@@ -401,12 +345,7 @@ export default function ProductsPage() {
       sku: '',
       brandCode: '',
       description: '',
-      selectedProd1Id: '',
-      qty1: 1,
-      selectedProd2Id: '',
-      qty2: 1,
-      selectedProd3Id: '',
-      qty3: 1,
+      lines: [newComboLine()],
       comboPrice: 0,
       extractorKeywords: [],
       priceDetectionEnabled: true,
@@ -1468,7 +1407,7 @@ export default function ProductsPage() {
               <select id="products-brand-2"
                 value={newCombo.brandCode}
                 onChange={(e) =>
-                  setNewCombo({ ...newCombo, brandCode: e.target.value as BrandCode })
+                  setNewCombo({ ...newCombo, brandCode: e.target.value as BrandCode, lines: newCombo.lines.map((entry) => ({ ...entry, productId: '' })) })
                 }
                 className="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs font-medium bg-white"
               >
@@ -1485,88 +1424,7 @@ export default function ProductsPage() {
             </div>
           </div>
 
-          {/* Primary Item 1 */}
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-            <span className="text-[11px] font-bold text-slate-700 ">Item #1 (required):</span>
-            <div className="grid grid-cols-3 gap-2">
-              <select
-                value={newCombo.selectedProd1Id}
-                onChange={(e) => setNewCombo({ ...newCombo, selectedProd1Id: e.target.value })}
-                className="col-span-2 px-2.5 py-2 border border-slate-300 rounded-lg text-xs font-medium bg-white"
-                required
-              >
-                <option value="">Select SKU #1</option>
-                {products.filter(p => p.brandCode === newCombo.brandCode && p.active !== false).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} (MRP {p.mrp})
-                  </option>
-                ))}
-              </select>
-              <NumberInput
-                type="number"
-                min="1"
-                value={newCombo.qty1}
-                onChange={(e) => setNewCombo({ ...newCombo, qty1: Number(e.target.value) })}
-                className="px-2.5 py-2 border border-slate-300 rounded-lg text-xs font-mono text-center font-bold"
-                placeholder="Qty"
-                required
-              />
-            </div>
-          </div>
-
-          {/* Item 2 */}
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-            <span className="text-[11px] font-bold text-slate-700 ">Item #2 (optional):</span>
-            <div className="grid grid-cols-3 gap-2">
-              <select
-                value={newCombo.selectedProd2Id}
-                onChange={(e) => setNewCombo({ ...newCombo, selectedProd2Id: e.target.value })}
-                className="col-span-2 px-2.5 py-2 border border-slate-300 rounded-lg text-xs font-medium bg-white"
-              >
-                <option value="">Select SKU #2 (optional)</option>
-                {products.filter(p => p.brandCode === newCombo.brandCode && p.active !== false).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} (MRP {p.mrp})
-                  </option>
-                ))}
-              </select>
-              <NumberInput
-                type="number"
-                min="1"
-                value={newCombo.qty2}
-                onChange={(e) => setNewCombo({ ...newCombo, qty2: Number(e.target.value) })}
-                className="px-2.5 py-2 border border-slate-300 rounded-lg text-xs font-mono text-center font-bold"
-                placeholder="Qty"
-              />
-            </div>
-          </div>
-
-          {/* Item 3 */}
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-            <span className="text-[11px] font-bold text-slate-700 ">Item #3 (optional):</span>
-            <div className="grid grid-cols-3 gap-2">
-              <select
-                value={newCombo.selectedProd3Id}
-                onChange={(e) => setNewCombo({ ...newCombo, selectedProd3Id: e.target.value })}
-                className="col-span-2 px-2.5 py-2 border border-slate-300 rounded-lg text-xs font-medium bg-white"
-              >
-                <option value="">Select SKU #3 (optional)</option>
-                {products.filter(p => p.brandCode === newCombo.brandCode && p.active !== false).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} (MRP {p.mrp})
-                  </option>
-                ))}
-              </select>
-              <NumberInput
-                type="number"
-                min="1"
-                value={newCombo.qty3}
-                onChange={(e) => setNewCombo({ ...newCombo, qty3: Number(e.target.value) })}
-                className="px-2.5 py-2 border border-slate-300 rounded-lg text-xs font-mono text-center font-bold"
-                placeholder="Qty"
-              />
-            </div>
-          </div>
+          <ComboLinesEditor lines={newCombo.lines} onChange={(lines) => setNewCombo({ ...newCombo, lines })} products={products} brandCode={newCombo.brandCode} />
 
           {/* Dynamic Auto-Calculated Summary Box */}
           <div className="p-3.5 bg-purple-50 rounded-2xl border border-purple-200 space-y-2">
@@ -1614,7 +1472,7 @@ export default function ProductsPage() {
                     toast.error('Please enter a combo bundle name first.');
                     return;
                   }
-                  const suggested = autoSuggestComboKeywords(newCombo.name, newCombo.brandCode, [newCombo.selectedProd1Id, newCombo.selectedProd2Id, newCombo.selectedProd3Id].filter(Boolean));
+                  const suggested = autoSuggestComboKeywords(newCombo.name, newCombo.brandCode, newCombo.lines.map(line => line.productId).filter(Boolean));
                   const combined = Array.from(new Set([...newCombo.extractorKeywords, ...suggested]));
                   setNewCombo({ ...newCombo, extractorKeywords: combined });
                   toast.success(`${suggested.filter(word => !newCombo.extractorKeywords.includes(word)).length} phrases added`, 'Includes common misspellings. Remove any that could mean another combo.');
