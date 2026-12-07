@@ -741,7 +741,7 @@ export default function ProductsPage() {
             description="No combo bundles match your brand filter or search criteria."
           />
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 items-start">
           {<PagedList items={filteredCombos} label="combos" pageSize={6} render={(pageRows) => pageRows.map((c) => {
             const kitsStock = c.stockQty;
             const currentMrp = c.items.reduce((sum, part) => sum + (products.find(product => product.id === part.productId)?.mrp ?? part.mrp) * part.quantity, 0);
@@ -754,34 +754,34 @@ export default function ProductsPage() {
             return (
               <div
                 key={c.id}
-                className="bg-white rounded-2xl border border-purple-200 p-5 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between space-y-4"
+                className="bg-white rounded-2xl border border-purple-200 p-4 shadow-sm hover:shadow-md transition-shadow flex flex-col space-y-2.5"
               >
                 <div>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-purple-100 text-purple-800 font-bold">
                         {c.sku}
                       </span>
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
                         {brandName(c.brandCode)}
                       </span>
-                      <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-pink-100 text-pink-800 border border-pink-200">
+                      <span title="Sold online (Instagram, TikTok and the web), not to B2B customers" className="text-[11px] font-bold px-2 py-0.5 rounded bg-pink-100 text-pink-800 border border-pink-200">
                         D2C / social media
                       </span>
                     </div>
-                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    <span className="shrink-0 whitespace-nowrap text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
                       Save {currentSavings}%
                     </span>
                   </div>
 
-                  <h2 className="font-bold text-slate-900 text-base mt-2">
-                    <Link href={`/products/combo/${encodeURIComponent(c.id)}`} className="hover:text-purple-700 hover:underline">{c.name}</Link>
+                  <h2 className="font-bold text-slate-900 text-sm leading-snug mt-2 line-clamp-2">
+                    <Link href={`/products/combo/${encodeURIComponent(c.id)}`} title={c.name} className="hover:text-purple-700 hover:underline">{c.name}</Link>
                   </h2>
-                  <p className="text-xs text-slate-500 mt-1 line-clamp-2">{c.description}</p>
+                  {c.description && c.description !== 'Promotional combo bundle kit' && <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{c.description}</p>}
                   {!isSellableCombo(c, products) && <p className="mt-2 text-xs font-semibold text-amber-700">Unavailable for new orders: a component is missing or archived.</p>}
 
                   {/* Items included in Kit */}
-                  <div className="mt-4 pt-3 border-t border-slate-100 space-y-2">
+                  <div className="mt-2.5 pt-2 border-t border-slate-100 space-y-1.5">
                     <span className="text-[11px] font-bold text-slate-500 ">
                       Kit Contents ({c.items.length} Products):
                     </span>
@@ -789,13 +789,13 @@ export default function ProductsPage() {
                       items={c.items}
                       limit={3}
                       noun="more products"
-                      className="space-y-1.5"
+                      className="space-y-1"
                       render={(item, idx) => (
                         <div
                           key={idx}
-                          className="flex items-center justify-between text-xs bg-slate-50 p-2 rounded-lg"
+                          className="flex items-center justify-between gap-2 text-xs bg-slate-50 px-2 py-1 rounded-lg"
                         >
-                          <span className="font-medium text-slate-800 truncate max-w-[200px]">
+                          <span title={item.productName} className="font-medium text-slate-800 truncate min-w-0">
                             {item.quantity}x {item.productName}
                           </span>
                           <span className="text-slate-500 font-mono">MRP {products.find(product => product.id === item.productId)?.mrp ?? item.mrp}</span>
@@ -806,7 +806,7 @@ export default function ProductsPage() {
 
                   {/* Extractor Keywords & Price Collapse badge (Fix 72) */}
                   {((c.extractorKeywords && c.extractorKeywords.length > 0) || c.priceDetectionEnabled) && (
-                    <div className="mt-3 pt-2.5 border-t border-slate-100 space-y-1.5">
+                    <div className="mt-2.5 pt-2 border-t border-slate-100 space-y-1">
                       <div className="flex items-center justify-between text-[11px]">
                         <span className="font-bold text-slate-500 text-[11px]">
                           Extractor auto-match:
@@ -820,13 +820,14 @@ export default function ProductsPage() {
                       {c.extractorKeywords && c.extractorKeywords.length > 0 && (
                         <ShowMore
                           items={c.extractorKeywords}
-                          limit={6}
+                          limit={3}
                           noun="more phrases"
-                          className="flex flex-wrap gap-1"
+                          className="flex flex-col items-start gap-1"
                           render={(k, ki) => (
                             <span
                               key={ki}
-                              className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-mono"
+                              title={k}
+                              className="block max-w-full truncate px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-mono"
                             >
                               #{k}
                             </span>
@@ -837,49 +838,37 @@ export default function ProductsPage() {
                   )}
 
                   {/* Combo Performance Telemetry Strip */}
-                  <div className="mt-3 p-2.5 rounded-xl bg-purple-50/60 border border-purple-100 grid grid-cols-3 gap-2 text-center text-[11px]">
+                  <div className="mt-2.5 px-2 py-1.5 rounded-xl bg-purple-50/60 border border-purple-100 grid grid-cols-2 gap-2 text-center text-[11px]">
                     <div>
                       <span className="text-slate-500 text-[11px] font-semibold">
                         Stock kits
                       </span>
                       <div className="font-bold text-slate-800 mt-0.5 font-mono">{kitsStock === undefined ? 'Not recorded' : `${kitsStock} kits`}</div>
                     </div>
-                    <div className="border-x border-purple-200/60">
+                    <div className="border-l border-purple-200/60">
                       <span className="text-slate-500 text-[11px] font-semibold">
                         Kits sold
                       </span>
                       <div className="font-bold text-purple-700 mt-0.5 font-mono">{kitsSold}</div>
                     </div>
-                    <div>
-                      <span className="text-slate-500 text-[11px] font-semibold">
-                        Discount
-                      </span>
-                      <div className="font-bold text-emerald-700 mt-0.5 font-mono">
-                        Save {currentSavings}%
-                      </div>
-                    </div>
                   </div>
                 </div>
 
-                {/* Price & Channel Pill */}
-                <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
-                  <div>
-                    <span className="text-[11px] text-slate-500 line-through mr-2 font-mono">
+                {/* Price, and the ways in */}
+                <div className="pt-1 border-t border-slate-100 flex flex-wrap items-center justify-between gap-x-2">
+                  <div className="whitespace-nowrap">
+                    <span className="text-[11px] text-slate-500 line-through mr-1.5 font-mono">
                       <Money>{currentMrp.toFixed(2)}</Money>
                     </span>
-                    <span className="text-lg font-black text-slate-900 font-mono">
+                    <span className="text-base font-black text-slate-900 font-mono">
                       <Money>{c.comboPrice}</Money>
                     </span>
                   </div>
-                  <div className="text-right">
-                    <Link href={`/products/combo/${encodeURIComponent(c.id)}`} className="mr-2 text-xs font-bold text-purple-700 hover:underline">Full details</Link>
-                    <span className="inline-block text-[11px] text-purple-800 font-bold bg-purple-100 px-2.5 py-0.5 rounded-md border border-purple-200">
-                      D2C / online (not B2B)
-                    </span>
-                    <div className="text-[11px] text-slate-500">Instagram, TikTok &amp; web</div>
+                  <div className="flex items-center gap-3">
+                    <Link href={`/products/combo/${encodeURIComponent(c.id)}`} className="text-xs font-bold text-purple-700 hover:underline">Full details</Link>
+                    <CatalogEditor item={c} kind="combos" products={products} onChanged={loadCatalog} compact />
                   </div>
                 </div>
-                <CatalogEditor item={c} kind="combos" products={products} onChanged={loadCatalog} />
               </div>
             );
           })} />}

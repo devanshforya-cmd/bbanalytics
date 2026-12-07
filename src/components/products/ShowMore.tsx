@@ -4,7 +4,8 @@ import React, { useState } from 'react';
 
 /**
  * A list that shows its first few entries and the rest on request ("Show 8 more" / "Show less"), so a
- * card with a long list stays short until someone wants the lot. Nothing is hidden if it already fits.
+ * card with a long list stays short until someone wants the lot. Nothing is hidden if it already fits, and a
+ * single leftover entry is shown rather than hidden behind a button.
  */
 export default function ShowMore<T>({ items, limit, render, className, noun = 'more' }: {
   items: T[];
@@ -15,7 +16,8 @@ export default function ShowMore<T>({ items, limit, render, className, noun = 'm
   noun?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const hidden = Math.max(0, items.length - limit);
+  // A button that only reveals one more entry is no shorter than the entry itself, so just show it.
+  const hidden = items.length - limit >= 2 ? items.length - limit : 0;
   const shown = open || !hidden ? items : items.slice(0, limit);
   return (
     <>

@@ -16,7 +16,7 @@ const inputClass = 'mt-1 block w-full rounded-xl border border-slate-300 px-3 py
 const words = (text: string) => text.split(',').map(word => word.trim()).filter(Boolean);
 
 type Part = { productId: string; quantity: number };
-export default function CatalogEditor({ item, kind, products, onChanged }: { item: Product | Combo; kind: 'products' | 'combos'; products: Product[]; onChanged: () => void }) {
+export default function CatalogEditor({ item, kind, products, onChanged, compact = false }: { item: Product | Combo; kind: 'products' | 'combos'; products: Product[]; onChanged: () => void; /** A shorter button ('Edit') for a crowded card footer. */ compact?: boolean }) {
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [version, setVersion] = useState(0), [name, setName] = useState(''), [sku, setSku] = useState('');
   const [category, setCategory] = useState(''), [mrp, setMrp] = useState(''), [caseSize, setCaseSize] = useState(''), [threshold, setThreshold] = useState('0'), [unit, setUnit] = useState('BOTH');
@@ -64,7 +64,7 @@ export default function CatalogEditor({ item, kind, products, onChanged }: { ite
   };
   const field = (label: string, value: string, set: (value: string) => void, type = 'text', extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => <label className="block text-sm font-semibold text-slate-700">{label}<input className={inputClass} type={type} value={value} onChange={e => set(e.target.value)} {...extra} /></label>;
   return <>
-    <button type="button" onClick={inspect} className="inline-flex min-h-[44px] items-center gap-1 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"><Pencil className="h-3.5 w-3.5" />{kind === 'products' ? 'Edit product' : 'Edit / delete combo'}</button>
+    <button type="button" onClick={inspect} title={kind === 'products' ? 'Edit product' : 'Edit or delete this combo'} className="inline-flex min-h-[44px] items-center gap-1 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"><Pencil className="h-3.5 w-3.5" />{compact ? 'Edit' : kind === 'products' ? 'Edit product' : 'Edit / delete combo'}</button>
     <MobileBottomSheet isOpen={open} onClose={() => { if (!busy) setOpen(false); }} title={kind === 'products' ? 'Edit product' : 'Edit or delete combo'} subtitle={item.name}>
       <div className="space-y-4" aria-busy={busy}>
         {busy && <p role="status">Loading or saving…</p>}
