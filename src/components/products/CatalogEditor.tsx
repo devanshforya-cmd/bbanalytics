@@ -68,7 +68,7 @@ export default function CatalogEditor({ item, kind, products, onChanged, compact
     <MobileBottomSheet isOpen={open} onClose={() => { if (!busy) setOpen(false); }} title={kind === 'products' ? 'Edit product' : 'Edit or delete combo'} subtitle={item.name}>
       <div className="space-y-4" aria-busy={busy}>
         {busy && <p role="status">Loading or saving…</p>}
-        {error && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
+        {error && !version && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
         {!!version && <>
           {field('Name', name, setName)}
           {kind === 'products' && <>
@@ -113,6 +113,8 @@ export default function CatalogEditor({ item, kind, products, onChanged, compact
             toast.success(added.length ? `${added.length} phrases added` : 'No new phrases', added.length ? 'Includes common misspellings. Remove any that could mean another item, then save.' : undefined);
           }}>+ Suggest phrases and misspellings</button>
           <p className="text-xs text-slate-500">Existing orders keep their original items and prices. Use distinctive combo phrases to avoid accidental matches.</p>
+          {/* Next to the button, not at the top of a long form, so a refused save is seen where the person just tapped. */}
+          {error && <p role="alert" ref={node => node?.scrollIntoView({ block: 'nearest' })} className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-medium text-rose-800">Not saved. {error}</p>}
           <button type="button" disabled={busy} onClick={() => change('PATCH')} className="min-h-[44px] rounded-xl bg-blue-700 px-4 font-semibold text-white disabled:opacity-50">Save changes</button>
           {kind === 'combos' && <div className="space-y-2 border-t border-slate-200 pt-4"><p className="text-sm text-slate-700">Permanently delete this combo from the catalogue. Existing order history is preserved.</p>{field('Type DELETE to confirm', confirmation, setConfirmation)}<button type="button" disabled={busy || confirmation !== 'DELETE'} onClick={() => change('DELETE')} className="min-h-[44px] rounded-xl bg-rose-700 px-4 font-semibold text-white disabled:opacity-50">Delete combo</button></div>}
         </>}

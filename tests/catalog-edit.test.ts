@@ -26,3 +26,36 @@ test('combo editing uses current product prices, recalculates its discount and r
   assert.throws(() => editCombo(combo,comboUpdates,[{...first,active:false},second],[first,second,combo],'Admin'));
   assert.throws(() => editCombo(combo,comboUpdates,[{...first,brandCode:'OTHER'},second],[first,second,combo],'Admin'));
 });
+
+// Real shape of the combos made from pasted product titles: a 246-character name and a match phrase equal to
+// the whole name. The editor refused every save of these (name over 120, phrase over 100).
+const longName = 'FORYA - Essentials Kit / Bhai Tika Combo (Acne Control Body & Face Wash - 250ml [ Microbead Charcoal Cleanse ] + Exfoliating Body & Face Wash - 250ml [ Encapsulated Exfoliating Beads ] + Advanced Hair Growth Serum - 30ml (Triple Action Formula) )';
+const legacy: Combo = { ...combo, name: longName, extractorKeywords: [longName.toLowerCase(), 'essentials kit'], description: 'Imported combo' };
+const legacyUpdates = { ...comboUpdates, name: longName, comboPrice: 280, extractorKeywords: [longName.toLowerCase(), 'essentials kit'], description: 'Imported combo' };
+
+test('a combo saved with a long name and long phrase can still be edited, and keeps both', () => {
+  assert.ok(longName.length > 200);
+  const edited = editCombo(legacy, legacyUpdates, [first, second], [first, second, legacy], 'Admin');
+  assert.equal(edited.name, longName); assert.equal(edited.comboPrice, 280);
+  assert.deepEqual(edited.extractorKeywords, [longName.toLowerCase(), 'essentials kit']);
+  // Every product name is written onto the combo from the catalogue, not left to the form.
+  assert.deepEqual(edited.items.map(item => item.productName), ['Wash', 'Serum']);
+});
+
+test('a product renamed in the catalogue is saved under its new name when the combo is edited', () => {
+  const edited = editCombo(combo, comboUpdates, [{ ...first, name: 'Wash Renamed' }, second], [first, second, combo], 'Admin');
+  assert.deepEqual(edited.items.map(item => item.productName), ['Wash Renamed', 'Serum']);
+});
+
+test('a new or changed value is still limited, and the message says which field and how long', () => {
+  assert.throws(() => editCombo(legacy, { ...legacyUpdates, name: longName + 'x'.repeat(100) }, [first, second], [first, second, legacy], 'Admin'), /Combo name is too long: \d+ characters, and the most allowed is 300/);
+  assert.throws(() => editCombo(legacy, { ...legacyUpdates, extractorKeywords: ['y'.repeat(301)] }, [first, second], [first, second, legacy], 'Admin'), /Keyword “y{40}…” is too long/);
+  assert.throws(() => editCombo(legacy, { ...legacyUpdates, name: '   ' }, [first, second], [first, second, legacy], 'Admin'), /Combo name is required/);
+  assert.throws(() => editCombo(legacy, { ...legacyUpdates, name: 'Line\nbreak' }, [first, second], [first, second, legacy], 'Admin'), /line breaks/);
+});
+
+test('a product with a long saved name and phrase can be edited the same way', () => {
+  const old: Product = { ...first, name: longName, keywords: [longName.toLowerCase()], extractorKeywords: [longName.toLowerCase()] };
+  const saved = editProduct(old, { ...productUpdates, name: longName, mrp: 130, keywords: [longName.toLowerCase()], extractorKeywords: [longName.toLowerCase()] }, [old, second]);
+  assert.equal(saved.name, longName); assert.equal(saved.mrp, 130);
+});

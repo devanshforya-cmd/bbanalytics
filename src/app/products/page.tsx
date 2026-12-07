@@ -790,17 +790,21 @@ export default function ProductsPage() {
                       limit={3}
                       noun="more products"
                       className="space-y-1"
-                      render={(item, idx) => (
+                      render={(item, idx) => {
+                        // The product's current name, like the MRP beside it, so renaming a product shows here too.
+                        const kitName = products.find(product => product.id === item.productId)?.name ?? item.productName;
+                        return (
                         <div
                           key={idx}
                           className="flex items-center justify-between gap-2 text-xs bg-slate-50 px-2 py-1 rounded-lg"
                         >
-                          <span title={item.productName} className="font-medium text-slate-800 truncate min-w-0">
-                            {item.quantity}x {item.productName}
+                          <span title={kitName} className="font-medium text-slate-800 truncate min-w-0">
+                            {item.quantity}x {kitName}
                           </span>
                           <span className="text-slate-500 font-mono">MRP {products.find(product => product.id === item.productId)?.mrp ?? item.mrp}</span>
                         </div>
-                      )}
+                        );
+                      }}
                     />
                   </div>
 
