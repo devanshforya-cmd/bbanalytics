@@ -420,7 +420,7 @@ export default function StaffManagement() {
                   </div>
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">
-                      {editingUser ? 'Update Password (leave blank to keep current)' : 'Password * (min 8 characters)'}
+                      {editingUser ? 'Update Password (leave blank to keep current)' : 'Password * (at least 16 characters)'}
                     </label>
                     <div className="relative">
                       <input
@@ -428,7 +428,7 @@ export default function StaffManagement() {
                         value={staffPassword}
                         onChange={(e) => setStaffPassword(e.target.value)}
                         placeholder={editingUser ? 'Unchanged' : 'Minimum 16 characters'}
-                        minLength={editingUser ? undefined : 8}
+                        minLength={editingUser ? undefined : 16}
                         required={!editingUser}
                         className="w-full px-3 py-2 pr-10 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-sm"
                       />

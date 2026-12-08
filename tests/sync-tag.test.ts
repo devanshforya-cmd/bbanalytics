@@ -17,7 +17,7 @@ test('a refresh with nothing new is answered "unchanged"; any change sends every
   db.seed('tasks', { id: 't1', title: 'Count stock', status: 'PENDING' });
   setTestDatabaseClient(db as any);
   const { GET } = await import('../src/app/api/sync/route.ts');
-  const cookie = `${AUTH_SESSION_COOKIE}=${createSessionToken('admin', process.env.AUTH_SESSION_SECRET!)}`;
+  const cookie = `${AUTH_SESSION_COOKIE}=${createSessionToken('admin', process.env.AUTH_SESSION_SECRET!, Date.now(), '')}`;
   const get = async (tag?: string) => (await GET(new Request('http://localhost/api/sync', { headers: { cookie, 'x-workspace-epoch': 'initial', ...(tag ? { 'x-workspace-tag': tag } : {}) } }))).json();
 
   const first = await get();

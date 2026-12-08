@@ -5,6 +5,8 @@ import { NextResponse } from 'next/server';
 import { requireFeatureAccess } from '@/lib/auth-guard';
 import { isSuperAdmin } from '@/lib/permissions';
 import { hashPassword } from '@/lib/password-utils';
+import { passwordPolicyError } from '@/lib/password-policy';
+import { AUTH_SESSION_COOKIE, AUTH_SESSION_MAX_AGE_SECONDS, createSessionToken, getAuthSessionSecret, secureSessionCookie } from '@/lib/auth-session';
 import { supabaseAdmin } from '@/lib/db/supabase-server';
 import { mapStoredUser, readStoredUsers, recordAccessChange } from '@/lib/db/server-workspace';
 import { normalizeAccessMap, resolveAccess } from '@/lib/roles';
@@ -61,7 +63,11 @@ async function save(request: Request, creating: boolean) {
     const managers: string[] = patch.reports_to_ids || (patch.reports_to_id ? [patch.reports_to_id] : []);
     if (managers.some((managerId) => managerId === id || !users.some((user) => user.id === managerId && user.active !== false))) return failure('Choose active managers (not the person themselves).');
     if (managers.length && makesLoop(id, managers, users)) return failure('That would make someone their own manager further up the line. Choose different managers.');
-    if (body.password) patch.password_hash = await hashPassword(body.password);
+    if (body.password) {
+      const problem = passwordPolicyError(body.password, { email: patch.email ?? before?.email, phone: patch.phone ?? before?.phone, fullName: patch.full_name ?? before?.fullName });
+      if (problem) return failure(problem);
+      patch.password_hash = await hashPassword(body.password);
+    }
     const result = creating
       ? await supabaseAdmin.from('users').insert({ ...patch, id }).select('*').single()
       : await supabaseAdmin.rpc('update_staff_user', { p_actor: auth.user.id, p_id: id, p_patch: patch });
@@ -75,7 +81,15 @@ async function save(request: Request, creating: boolean) {
       name: patch.full_name || before?.fullName, role: patch.custom_permissions?._role?.name || (patch.is_super_admin ? 'Super Admin' : null),
       oneOffChanges: Object.keys(patch.custom_permissions?._overrides || {}).length,
     });
-    return NextResponse.json({ success: true, data: mapStoredUser(result.data) }, { status: creating ? 201 : 200 });
+    const response = NextResponse.json({ success: true, data: mapStoredUser(result.data) }, { status: creating ? 201 : 200 });
+    // A new password ends every session opened with the old one, including this admin's own when they change theirs; keep this one going.
+    const secret = getAuthSessionSecret();
+    if (!creating && id === auth.user.id && patch.password_hash && secret) {
+      response.cookies.set(AUTH_SESSION_COOKIE, createSessionToken(id, secret, Date.now(), patch.password_hash), {
+        httpOnly: true, secure: secureSessionCookie(request), sameSite: 'lax', path: '/', maxAge: AUTH_SESSION_MAX_AGE_SECONDS,
+      });
+    }
+    return response;
   } catch (error) {
     return failure(error instanceof SyntaxError ? 'Invalid JSON request.' : 'The staff account was not saved. Please retry.', error instanceof SyntaxError ? 400 : 503);
   }

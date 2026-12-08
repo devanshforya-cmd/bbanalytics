@@ -3,7 +3,7 @@ import { workspaceEpochMatches } from '@/lib/workspace-reset';
 import { NextResponse } from 'next/server';
 import { User, UserRole } from '@/lib/types';
 import { supabaseAdmin } from '@/lib/db/supabase-server';
-import { AUTH_SESSION_COOKIE, getAuthSessionSecret, verifySessionToken } from '@/lib/auth-session';
+import { AUTH_SESSION_COOKIE, getAuthSessionSecret, sessionMatchesPassword, verifySessionToken } from '@/lib/auth-session';
 import { canPerform, hasAccess, isSuperAdmin, type FeatureKey } from '@/lib/permissions';
 import type { PageKey } from '@/lib/access-catalog';
 import { isLocalPreviewAuthEnabled, LOCAL_PREVIEW_USER } from '@/lib/local-preview-auth';
@@ -101,6 +101,8 @@ export async function requireAuth(request: Request, allowedRoles?: UserRole[]): 
   }
 
   if (!row) return unauthorized();
+  // A new password signs the person out everywhere: sessions opened with the old one stop working.
+  if (!sessionMatchesPassword(claims, row.password_hash, secret)) return unauthorized();
   if (row.is_active === false || row.active === false) {
     return {
       error: 'Account is deactivated. Contact your administrator.',

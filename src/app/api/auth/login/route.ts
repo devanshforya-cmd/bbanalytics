@@ -131,7 +131,7 @@ export async function POST(request: NextRequest) {
 
     const user = mapUser(row);
     await clearLoginAttempts(throttleKey);
-    const token = createSessionToken(String(row.id), secret);
+    const token = createSessionToken(String(row.id), secret, Date.now(), row.password_hash ?? '');
     rateLimitReset(rateKey);
     const response = NextResponse.json({ success: true, user });
     response.cookies.set(AUTH_SESSION_COOKIE, token, {
