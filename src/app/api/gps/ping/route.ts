@@ -4,7 +4,8 @@ import { supabaseAdmin } from '@/lib/db/supabase-server';
 import { openServerWorkspace } from '@/lib/db/server-workspace';
 import { hasAccess } from '@/lib/permissions';
 import { freshGpsFix } from '@/lib/gps-validation';
-import { saveTrustedGps } from '@/lib/gps-server';
+import { saveTrustedGps, saveTrustedGpsBatch } from '@/lib/gps-server';
+import { parseBacklogBody } from '@/lib/gps-backlog';
 import type { DutyStatus, StaffLiveStatus } from '@/lib/types';
 import { ApiInputError, apiFailure, readBody, scopeOfficerIds } from '../../_workspace';
 
@@ -21,6 +22,16 @@ export async function POST(request: Request) {
     const body = await readBody(request);
     const { lat, lng } = body;
     if (body.officerId !== undefined && body.officerId !== auth.user.id) throw new ApiInputError('Account changed. Obtain a fresh device location.', 409);
+    // A batch: the positions a phone kept while it could not upload (weak signal), oldest first.
+    if (body.fixes !== undefined) {
+      const allowedBatchStatuses: StaffLiveStatus[] = ['IN_TRANSIT', 'AT_STORE', 'IDLE', 'DAY_ENDED'];
+      if (body.status !== undefined && !allowedBatchStatuses.includes(body.status)) throw new ApiInputError('Invalid live status.');
+      if (body.batteryLevel != null && (typeof body.batteryLevel !== 'number' || !Number.isFinite(body.batteryLevel) || body.batteryLevel < 0 || body.batteryLevel > 100)) throw new ApiInputError('Battery level must be between 0 and 100.');
+      const { fixes, rejected } = parseBacklogBody(body.fixes);
+      if (!fixes.length) throw new ApiInputError('No valid GPS fixes were sent.');
+      const saved = await saveTrustedGpsBatch(auth.user, fixes, body.status || 'IN_TRANSIT', typeof body.currentStoreName === 'string' ? body.currentStoreName : undefined, body.batteryLevel, { source: 'browser' });
+      return NextResponse.json({ success: true, data: { ...saved, rejected } });
+    }
     if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) throw new ApiInputError('A valid latitude and longitude are required.');
     const allowedStatuses: StaffLiveStatus[] = ['IN_TRANSIT', 'AT_STORE', 'IDLE', 'DAY_ENDED'];
     if (body.status !== undefined && !allowedStatuses.includes(body.status)) throw new ApiInputError('Invalid live status.');

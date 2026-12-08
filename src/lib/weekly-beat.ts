@@ -168,3 +168,76 @@ export function setStoreDays(schedules: RecurringScheduleEntry[], input: { offic
   if (!days.size) return { remove: existing.id };
   return { save: { ...existing, daysOfWeek: WEEKDAYS.filter((day) => days.has(day)), ...(input.on && input.priority ? { priority: input.priority } : {}), ...(input.on && input.managerNote !== undefined ? { managerNote: input.managerNote || undefined } : {}) } };
 }
+
+// ---- Catch-up day -------------------------------------------------------------------------------
+// A rider can have a catch-up day: stores on their route that they did not visit on their route days
+// are added to that weekday, so nothing quietly goes unvisited. The window is the 7 days before it.
+
+/** How many days back a catch-up day looks. Seven makes every day count in exactly one catch-up. */
+export const CATCH_UP_WINDOW_DAYS = 7;
+
+export const catchUpSettingId = (officerId: string) => `catchup_${officerId}`;
+/** One id per standing stop per catch-up date, so generating twice (or on two phones) never adds a second stop. */
+export const catchUpBeatId = (scheduleId: string, dateAd: string) => `beat_cu_${scheduleId}_${dateAd}`;
+
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "Mon 1 Dec" */
+export function shortDateAd(dateAd: string): string {
+  const [, month, day] = dateAd.slice(0, 10).split('-').map(Number);
+  return `${WEEKDAY_SHORT[weekdayOf(dateAd)]} ${day} ${MONTH_SHORT[month - 1]}`;
+}
+
+/** The first date on or after `fromAd` that falls on `day`. */
+export function nextDateOnWeekday(fromAd: string, day: Weekday): string {
+  const ahead = (WEEKDAYS.indexOf(day) - WEEKDAYS.indexOf(weekdayOf(fromAd)) + 7) % 7;
+  return addDaysAd(fromAd, ahead);
+}
+
+export interface MissedStop {
+  /** The rider's standing stop for this store. */
+  entry: RecurringScheduleEntry;
+  /** Dates (AD, oldest first) it was due and not visited. */
+  missedOn: string[];
+}
+
+/** A stop that is done with: visited, or skipped because the store had just been visited. */
+function handled(beat: BeatItem): boolean {
+  return beat.status === 'VISITED' || !!beat.checkedOutAt || (beat.status === 'SKIPPED' && beat.skipReason === 'Already visited yesterday');
+}
+
+/**
+ * The rider's standing stops that were due in the 7 days before `catchUpDate` (and are already over)
+ * and never visited. A store counts as visited when anyone visited it on or after the day it was due,
+ * so a store the rider got to a day late, or that a colleague covered, is not asked for again. A
+ * stop moved to another rider for a date (`skipDatesAd`) was never theirs that day.
+ */
+export function missedStops(input: { officerId: string; catchUpDate: string; todayAd: string; schedules: RecurringScheduleEntry[]; beats: readonly BeatItem[] }): MissedStop[] {
+  const { officerId, catchUpDate, todayAd, schedules, beats } = input;
+  const from = addDaysAd(catchUpDate, -CATCH_UP_WINDOW_DAYS);
+  // The latest day each store was visited (by anyone), from the window start.
+  const lastVisit = new Map<string, string>();
+  for (const beat of beats) {
+    if (!handled(beat) || beat.dateAd < from || beat.dateAd >= catchUpDate) continue;
+    if (beat.dateAd > (lastVisit.get(beat.entityId) || '')) lastVisit.set(beat.entityId, beat.dateAd);
+  }
+  const missed = new Map<string, MissedStop>();
+  for (let back = CATCH_UP_WINDOW_DAYS; back >= 1; back--) {
+    const date = addDaysAd(catchUpDate, -back);
+    if (date >= todayAd) continue; // that day is not over yet
+    for (const entry of schedulesOn(schedules, date, officerId)) {
+      if ((lastVisit.get(entry.storeId) || '') >= date) continue;
+      const found = missed.get(entry.storeId);
+      if (found) found.missedOn.push(date); else missed.set(entry.storeId, { entry, missedOn: [date] });
+    }
+  }
+  return [...missed.values()].sort((a, b) => PRIORITY_RANK[a.entry.priority] - PRIORITY_RANK[b.entry.priority] || a.entry.storeName.localeCompare(b.entry.storeName));
+}
+
+/** The beat stop that carries a missed store onto the catch-up day. */
+export function beatItemForCatchUp(missed: MissedStop, store: StoreForBeat | undefined, dateAd: string, dateBs: string, sequence: number): BeatItem {
+  const base = beatItemFromSchedule(missed.entry, store, dateAd, dateBs, sequence);
+  const { scheduleId: _standing, ...rest } = base;
+  void _standing;
+  const note = `Catch-up: missed ${missed.missedOn.map(shortDateAd).join(', ')}`;
+  return { ...rest, id: catchUpBeatId(missed.entry.id, dateAd), catchUpFor: missed.missedOn, managerNotes: missed.entry.managerNote ? `${note} · ${missed.entry.managerNote}` : note };
+}

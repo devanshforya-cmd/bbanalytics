@@ -1,6 +1,7 @@
 import { supabaseAdmin } from './db/supabase-server';
 import type { User, StaffLiveStatus } from './types';
 import type { GpsFix } from './gps-validation';
+import { withoutPhoneAppOverlap } from './gps-backlog';
 import { inWorkHours, nepalClock, validateWorkHours } from './work-hours';
 
 export interface GpsMeta {
@@ -34,7 +35,12 @@ export async function saveTrustedGps(user: User, fix: GpsFix, status: StaffLiveS
   }, { onConflict: 'officer_id,captured_at', ignoreDuplicates: true });
   if (track.error) { console.error('[GPS] Trail point not saved:', track.error.code); throw unavailable(); }
 
-  // 2. The live position.
+  return saveLivePosition(user, fix, status, currentStoreName, batteryLevel, meta);
+}
+
+/** The live position (gps_pings): replaced only when the fix is newer than the one it holds. */
+async function saveLivePosition(user: User, fix: GpsFix, status: StaffLiveStatus, currentStoreName: string | undefined, batteryLevel: number | undefined, meta: GpsMeta) {
+  const unavailable = () => Object.assign(new Error('GPS position could not be saved. Please retry.'), { status: 503 });
   const payload = { officer_id: user.id, officer_name: user.fullName, lat: fix.lat, lng: fix.lng, status,
     current_store_name: currentStoreName?.slice(0, 160) || null, battery_level: batteryLevel ?? null, created_at: fix.capturedAt,
     accuracy_m: fix.accuracy ?? null, speed_kmh: meta.speedKmh ?? null, source: meta.source ?? null };
@@ -50,6 +56,34 @@ export async function saveTrustedGps(user: User, fix: GpsFix, status: StaffLiveS
     if (result.data?.length) return { saved: true, capturedAt: result.data[0].created_at };
   }
   throw unavailable();
+}
+
+
+/**
+ * Many fixes at once: what a phone sends after it has been out of signal, or after a stretch where it
+ * could not upload. All go into the trail in a single write; the live position moves to the newest.
+ * Fixes from the browser that fall within two minutes of a phone-app report are left out.
+ */
+export async function saveTrustedGpsBatch(user: User, fixes: GpsFix[], status: StaffLiveStatus, currentStoreName?: string, batteryLevel?: number, meta: GpsMeta = {}) {
+  const unavailable = () => Object.assign(new Error('GPS position could not be saved. Please retry.'), { status: 503 });
+  if (!fixes.length) return { saved: 0, skipped: 0 };
+  const sorted = [...fixes].sort((a, b) => a.capturedAt.localeCompare(b.capturedAt));
+  let kept = sorted;
+  if (meta.source === 'browser') {
+    const from = new Date(Date.parse(sorted[0].capturedAt) - 120000).toISOString();
+    const to = new Date(Date.parse(sorted[sorted.length - 1].capturedAt) + 120000).toISOString();
+    const { data, error } = await supabaseAdmin.from('gps_track').select('captured_at').eq('officer_id', user.id).in('source', ['owntracks', 'traccar']).gte('captured_at', from).lte('captured_at', to).limit(5000);
+    if (error) throw unavailable();
+    kept = withoutPhoneAppOverlap(sorted, (data || []).map((row) => Date.parse(row.captured_at)).filter(Number.isFinite));
+  }
+  if (!kept.length) return { saved: 0, skipped: sorted.length };
+  const track = await supabaseAdmin.from('gps_track').upsert(kept.map((fix) => ({
+    officer_id: user.id, lat: fix.lat, lng: fix.lng, accuracy_m: fix.accuracy ?? null, captured_at: fix.capturedAt,
+    speed_kmh: meta.speedKmh ?? null, battery: batteryLevel ?? null, source: meta.source ?? null, trigger: meta.trigger ?? null, conn: meta.conn ?? null,
+  })), { onConflict: 'officer_id,captured_at', ignoreDuplicates: true });
+  if (track.error) { console.error('[GPS] Trail points not saved:', track.error.code); throw unavailable(); }
+  await saveLivePosition(user, kept[kept.length - 1], status, currentStoreName, batteryLevel, meta);
+  return { saved: kept.length, skipped: sorted.length - kept.length };
 }
 
 /**

@@ -42,7 +42,7 @@ function StopKindTag({ item }: { item: BeatItem }) {
   // Which orders this stop is for, so two deliveries to the same store are told apart.
   const orders = (item.dispatchIds || []).map((id) => db.getDispatches().find((d) => d.id === id)).filter((d): d is NonNullable<typeof d> => !!d);
   return (
-    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-violet-100 text-violet-800 border border-violet-200">
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
       <Truck className="h-3 w-3" />{kind === 'DELIVERY' ? 'Delivery' : 'Visit + delivery'}
       {orders.length ? `: ${orders.map((d) => `${d.dispatchNumber || d.orderNumber || 'order'}${d.status === 'DELIVERED' ? ' ✓' : ''}`).join(', ')}` : count > 1 ? ` (${count} orders)` : ''}
     </span>
@@ -197,6 +197,9 @@ export default function BeatRouteList({
                     {item.scheduleId && (
                       <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">Weekly</span>
                     )}
+                    {item.catchUpFor?.length ? (
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-purple-50 text-purple-800 border border-purple-200" title="This store was on the route earlier this week and was not visited">Catch-up</span>
+                    ) : null}
                     {(item.lat === undefined || item.lng === undefined) && (
                       <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200" title="No pinned location: check-in skips the distance check"><MapPinOff className="h-3 w-3" />No pin</span>
                     )}
@@ -237,7 +240,11 @@ export default function BeatRouteList({
                       ))}
                     </ul>
                   )}
-                  {item.managerNotes && (
+                  {item.catchUpFor?.length ? (
+                    <div className="mt-2.5 p-2.5 rounded-xl bg-purple-50/90 border border-purple-200 text-xs text-purple-900 font-medium">
+                      {item.managerNotes}
+                    </div>
+                  ) : item.managerNotes && (
                     <div className="mt-2.5 p-2.5 rounded-xl bg-amber-50/90 border border-amber-200 text-xs text-amber-900 font-medium">
                       <strong className="text-amber-800">Manager directive:</strong> &ldquo;{item.managerNotes}&rdquo;
                     </div>
@@ -258,7 +265,7 @@ export default function BeatRouteList({
                       e.stopPropagation();
                       if (item.checkedInAt) onResumeWorkspace(item); else onOpenCheckIn(item);
                     }}
-                    className={`flex items-center gap-2 px-5 py-3 rounded-xl text-white font-bold text-xs shadow-xs transition min-h-[48px] ${item.visitType === 'DELIVERY' ? 'bg-violet-600 hover:bg-violet-700' : 'bg-blue-600 hover:bg-blue-700'}`}
+                    className={`flex items-center gap-2 px-5 py-3 rounded-xl text-white font-bold text-xs shadow-xs transition min-h-[48px] ${item.visitType === 'DELIVERY' ? 'bg-purple-600 hover:bg-purple-700' : 'bg-blue-600 hover:bg-blue-700'}`}
                   >
                     {item.visitType === 'DELIVERY' ? <Truck className="w-4 h-4" /> : <MapPin className="w-4 h-4" />}
                     <span>{item.checkedInAt ? 'Continue' : item.visitType === 'DELIVERY' ? 'Check in to deliver' : 'Check in'}</span>

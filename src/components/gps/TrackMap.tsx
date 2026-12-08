@@ -43,7 +43,7 @@ export default function TrackMap({ markers = [], lines = [], circles = [], store
   // What the layers look like, as text: a layer is only redrawn when this changes, so the live page's
   // periodic refresh does not close a popup someone has open.
   const markerSig = useMemo(() => JSON.stringify(markers.map((m) => [m.id, m.lat, m.lng, m.html, m.popup, m.z, m.size, m.title])), [markers]);
-  const lineSig = useMemo(() => JSON.stringify(lines.map((l) => [l.id, l.color, l.weight, l.dash, l.opacity, l.points.length, l.points[0], l.points[l.points.length - 1]])), [lines]);
+  const lineSig = useMemo(() => JSON.stringify(lines.map((l) => [l.id, l.color, l.weight, l.dash, l.opacity, l.popup, l.points.length, l.points[0], l.points[l.points.length - 1]])), [lines]);
   const circleSig = useMemo(() => JSON.stringify(circles.map((c) => [c.id, c.lat, c.lng, c.radius, c.color, c.fill, c.dash])), [circles]);
   const storeSig = useMemo(() => JSON.stringify(stores.map((s) => [s.id, s.lat, s.lng, s.name, s.kind, s.state, s.number, s.showLabel, s.emphasis, s.popup, s.z])), [stores]);
   // Click handlers change identity on every render; keep the newest ones where Leaflet can reach them.
@@ -96,7 +96,8 @@ export default function TrackMap({ markers = [], lines = [], circles = [], store
     group.lines.clearLayers();
     for (const line of lines) {
       if (line.points.length < 2) continue;
-      L.polyline(line.points, { color: line.color, weight: line.weight ?? 4, opacity: line.opacity ?? 0.85, dashArray: line.dash, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(group.lines);
+      const drawn = L.polyline(line.points, { color: line.color, weight: line.weight ?? 4, opacity: line.opacity ?? 0.85, dashArray: line.dash, lineCap: 'round', lineJoin: 'round', interactive: !!line.popup }).addTo(group.lines);
+      if (line.popup) drawn.bindPopup(line.popup);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lineSig]);

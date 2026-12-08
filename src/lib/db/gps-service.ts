@@ -1,6 +1,7 @@
 import { StaffLiveLocation, StaffLiveStatus } from '../types';
 import { db } from './db-service';
-import { freshGpsFix, validGpsCoordinates } from '../gps-validation';
+import { freshGpsFix, validGpsCoordinates, type GpsFix } from '../gps-validation';
+import { addToBacklog, nextBatch, pruneBacklog, withoutSent } from '../gps-backlog';
 
 export interface GpsPingRecord {
   id?: string;
@@ -35,6 +36,66 @@ export async function retryPendingGps(userId: string): Promise<boolean> {
     if (latest?.capturedAt === pending.capturedAt) clearPendingGps(userId);
     return true;
   } catch { return false; }
+}
+
+// ---- The backlog: every fix kept on this phone until the server has confirmed it ----
+
+const backlogKey = (userId: string) => `bb_gps_backlog_v1_${userId}`;
+interface Backlog { fixes: GpsFix[]; status: StaffLiveStatus; currentStoreName?: string }
+
+function readBacklog(userId: string): Backlog {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(backlogKey(userId)) || 'null');
+    if (parsed && Array.isArray(parsed.fixes)) return { fixes: pruneBacklog(parsed.fixes), status: parsed.status || 'IN_TRANSIT', currentStoreName: parsed.currentStoreName };
+  } catch { /* unreadable: start again */ }
+  return { fixes: [], status: 'IN_TRANSIT' };
+}
+function writeBacklog(userId: string, backlog: Backlog): boolean {
+  try { if (backlog.fixes.length) localStorage.setItem(backlogKey(userId), JSON.stringify(backlog)); else localStorage.removeItem(backlogKey(userId)); return true; } catch { return false; }
+}
+
+export function clearGpsBacklog(userId: string) {
+  if (typeof window !== 'undefined') try { localStorage.removeItem(backlogKey(userId)); } catch { /* nothing to clear */ }
+}
+/** How many positions on this phone are waiting to be uploaded. */
+export function gpsBacklogSize(userId: string): number {
+  return typeof window === 'undefined' ? 0 : readBacklog(userId).fixes.length;
+}
+
+/** Keeps a fix for upload (spaced, capped, oldest dropped first). The live dot on this device moves at once. */
+export function queueGpsFix(userId: string, fix: GpsFix, status: StaffLiveStatus = 'IN_TRANSIT', currentStoreName?: string): boolean {
+  if (typeof window === 'undefined' || db.getCurrentUser().id !== userId || !validGpsCoordinates(fix.lat, fix.lng) || !freshGpsFix(fix)) return false;
+  db.updateStaffPing(userId, fix.lat, fix.lng, status, currentStoreName, undefined);
+  const backlog = readBacklog(userId);
+  return writeBacklog(userId, { fixes: addToBacklog(backlog.fixes, fix), status, currentStoreName });
+}
+
+const flushing = new Set<string>();
+/**
+ * Sends what this phone has kept, oldest first in batches, removing each batch only once the server
+ * confirms it. Resolves true when nothing is left waiting. Safe to call often: one upload runs at a time.
+ */
+export async function flushGpsBacklog(userId: string): Promise<boolean> {
+  if (typeof window === 'undefined' || db.getCurrentUser().id !== userId || flushing.has(userId)) return false;
+  flushing.add(userId);
+  try {
+    for (let round = 0; round < 30; round++) {
+      const backlog = readBacklog(userId);
+      if (!backlog.fixes.length) { writeBacklog(userId, backlog); return true; }
+      const batch = nextBatch(backlog.fixes);
+      let response: Response;
+      try {
+        response = await fetch('/api/gps/ping', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+          body: JSON.stringify({ fixes: batch, status: backlog.status, ...(backlog.currentStoreName ? { currentStoreName: backlog.currentStoreName } : {}) }) });
+      } catch { return false; }
+      if (db.getCurrentUser().id !== userId) return false;
+      // A batch the server calls invalid would block everything behind it: drop it. Any other failure (no signal, signed out, server busy) keeps it for the next try.
+      if (!response.ok && response.status !== 400) return false;
+      const latest = readBacklog(userId);
+      writeBacklog(userId, { ...latest, fixes: withoutSent(latest.fixes, batch) });
+    }
+    return readBacklog(userId).fixes.length === 0;
+  } finally { flushing.delete(userId); }
 }
 
 /** Retain only the latest genuine fix on the current user's device until confirmed. */

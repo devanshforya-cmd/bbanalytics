@@ -37,6 +37,7 @@ const FEATURES: Record<WorkspaceCollection, AccessKey[]> = {
   banks: ['cheque_tracker', 'beat_plans', 'p.settings_lists'],
   staffLeaves: ['beat_plans'],
   attendanceRecords: ['attendance'],
+  beatCatchUps: ['beat_plans'],
 };
 
 const GLOBAL_CATALOG = new Set<WorkspaceCollection>([

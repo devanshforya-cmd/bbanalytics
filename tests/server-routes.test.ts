@@ -105,6 +105,7 @@ import * as routeHelpers from '../src/app/api/_workspace.ts';
 import * as sharedProjection from '../src/app/api/shared/[token]/projection.ts';
 import * as crypto from 'node:crypto';
 import * as gpsValidation from '../src/lib/gps-validation.ts';
+import * as gpsBacklog from '../src/lib/gps-backlog.ts';
 import * as workHours from '../src/lib/work-hours.ts';
 function loadGpsServer(storage: unknown) {
   const source = readFileSync(new URL('../src/lib/gps-server.ts', import.meta.url), 'utf8');
@@ -113,6 +114,7 @@ function loadGpsServer(storage: unknown) {
   new Function('require', 'module', 'exports', compiled)((name: string) => {
     if (name === './db/supabase-server') return { supabaseAdmin: storage };
     if (name === './work-hours') return workHours;
+    if (name === './gps-backlog') return gpsBacklog;
     throw new Error(`Unexpected GPS dependency: ${name}`);
   }, routeModule, routeModule.exports);
   return routeModule.exports;
@@ -132,6 +134,7 @@ function loadHandlerRoute(route: string, workspace: Record<string, unknown>, sto
     '@/lib/db/supabase-server': { supabaseAdmin: storage },
     '@/lib/permissions': permissions,
     '@/lib/gps-validation': gpsValidation,
+    '@/lib/gps-backlog': gpsBacklog,
     '@/lib/gps-server': loadGpsServer(storage),
     '@/lib/nepali-calendar': calendar,
     '../_workspace': routeHelpers,
@@ -345,6 +348,81 @@ test('GPS POST writes only the authenticated officer, rejects null coordinates a
     assert.equal(trail.length, 1, 'the fix is also kept in the trail');
     assert.equal(trail[0].officer_id, user.id);
     assert.equal(trail[0].source, 'browser');
+  } finally {
+    if (previousUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL; else process.env.NEXT_PUBLIC_SUPABASE_URL = previousUrl;
+    if (previousKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY; else process.env.SUPABASE_SERVICE_ROLE_KEY = previousKey;
+  }
+});
+
+function batchStorage(options: { phoneAppAt?: string[]; trailError?: boolean; live?: { created_at: string } | null } = {}) {
+  const writes = { trail: [] as Record<string, any>[][], live: [] as Record<string, any>[] };
+  const live = options.live === undefined ? null : options.live;
+  const storage = { from: (table: string) => table === 'gps_track'
+    ? {
+        upsert: async (rows: Record<string, any>[]) => { writes.trail.push(rows); return { error: options.trailError ? { code: 'XX000' } : null }; },
+        select: () => ({ eq: () => ({ in: () => ({ gte: () => ({ lte: () => ({ limit: async () => ({ data: (options.phoneAppAt || []).map((captured_at) => ({ captured_at })), error: null }) }) }) }) }) }),
+      }
+    : {
+        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: live, error: null }) }) }),
+        update: (row: Record<string, any>) => { writes.live.push(row); return { eq: () => ({ eq: () => ({ select: async () => ({ data: [{ id: 1, created_at: row.created_at }], error: null }) }) }) }; },
+        insert: (row: Record<string, any>) => { writes.live.push(row); return { select: async () => ({ data: [{ id: 1, created_at: row.created_at }], error: null }) }; },
+      } };
+  return { storage, writes };
+}
+const backlogFix = (minute: number) => ({ lat: 27.7 + minute / 1000, lng: 85.3, capturedAt: new Date(Date.parse('2026-12-08T06:00:00Z') + minute * 60000).toISOString(), accuracy: 9 });
+
+test('a batch from the phone lands in the trail in one write and moves the live position to the newest fix only', async () => {
+  const { storage, writes } = batchStorage();
+  const gps = loadGpsServer(storage) as { saveTrustedGpsBatch: (...args: any[]) => Promise<{ saved: number; skipped: number }> };
+  const result = await gps.saveTrustedGpsBatch(user, [backlogFix(3), backlogFix(1), backlogFix(2)], 'IN_TRANSIT', undefined, undefined, { source: 'browser' });
+  assert.deepEqual(result, { saved: 3, skipped: 0 });
+  assert.equal(writes.trail.length, 1, 'one write for the whole batch');
+  assert.deepEqual(writes.trail[0].map((row) => row.captured_at), [backlogFix(1), backlogFix(2), backlogFix(3)].map((f) => f.capturedAt), 'oldest first');
+  assert.ok(writes.trail[0].every((row) => row.source === 'browser' && row.officer_id === user.id && row.accuracy_m === 9));
+  assert.equal(writes.live.length, 1);
+  assert.equal(writes.live[0].created_at, backlogFix(3).capturedAt);
+});
+
+test('a batch never moves the live position back, and browser fixes beside a phone-app report are left out', async () => {
+  const phoneAppAt = [backlogFix(10).capturedAt];
+  const { storage, writes } = batchStorage({ phoneAppAt, live: { created_at: backlogFix(30).capturedAt } });
+  const gps = loadGpsServer(storage) as { saveTrustedGpsBatch: (...args: any[]) => Promise<{ saved: number; skipped: number }> };
+  // Minutes 1 and 2 are far from the phone-app report at minute 10; minute 9 and 11 are within two minutes of it.
+  const result = await gps.saveTrustedGpsBatch(user, [backlogFix(1), backlogFix(2), backlogFix(9), backlogFix(11)], 'IN_TRANSIT', undefined, undefined, { source: 'browser' });
+  assert.deepEqual(result, { saved: 2, skipped: 2 });
+  assert.deepEqual(writes.trail[0].map((row) => row.captured_at), [backlogFix(1).capturedAt, backlogFix(2).capturedAt]);
+  assert.equal(writes.live.length, 0, 'the live row already holds something newer');
+});
+
+test('a batch whose trail write fails is not acknowledged, so the phone keeps it and retries', async () => {
+  const { storage } = batchStorage({ trailError: true });
+  const gps = loadGpsServer(storage) as { saveTrustedGpsBatch: (...args: any[]) => Promise<unknown> };
+  await assert.rejects(() => gps.saveTrustedGpsBatch(user, [backlogFix(1)], 'IN_TRANSIT', undefined, undefined, { source: 'browser' }), (error: any) => error.status === 503);
+});
+
+test('the ping route takes a batch of fixes and refuses one with none that are valid', async () => {
+  const previousUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const previousKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.supabase.co';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-key';
+  try {
+  const { storage, writes } = batchStorage();
+  const route = loadHandlerRoute('gps/ping', {}, storage, { ...user, isSuperAdmin: true });
+  const now = Date.now();
+  const recent = (secondsAgo: number) => ({ lat: 27.7, lng: 85.3, capturedAt: new Date(now - secondsAgo * 1000).toISOString(), accuracy: 12 });
+  const post = (body: unknown) => route.POST(new Request('http://localhost/api/gps/ping', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
+  const ok = await post({ fixes: [recent(600), recent(300), { lat: 'x', lng: 1, capturedAt: 'now' }], status: 'IN_TRANSIT' });
+  assert.equal(ok.status, 200);
+  const body = await ok.json();
+  assert.equal(body.success, true);
+  assert.deepEqual([body.data.saved, body.data.rejected], [2, 1]);
+  assert.equal(writes.trail[0].length, 2);
+  const bad = await post({ fixes: [{ lat: 200, lng: 1, capturedAt: new Date(now).toISOString() }] });
+  assert.equal(bad.status, 400);
+  const days = await post({ fixes: [recent(3 * 86400)] });
+  assert.equal(days.status, 400, 'older than a day is refused');
+  const status = await post({ fixes: [recent(10)], status: 'FLYING' });
+  assert.equal(status.status, 400);
   } finally {
     if (previousUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL; else process.env.NEXT_PUBLIC_SUPABASE_URL = previousUrl;
     if (previousKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY; else process.env.SUPABASE_SERVICE_ROLE_KEY = previousKey;

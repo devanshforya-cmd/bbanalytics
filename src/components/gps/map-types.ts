@@ -2,7 +2,7 @@
 import type { PlaceKind } from '@/lib/gps-analysis';
 
 export interface MapMarker { id: string; lat: number; lng: number; html: string; size?: number; popup?: string; title?: string; z?: number; onClick?: () => void }
-export interface MapLine { id: string; points: [number, number][]; color: string; weight?: number; dash?: string; opacity?: number }
+export interface MapLine { id: string; points: [number, number][]; color: string; weight?: number; dash?: string; opacity?: number; /** HTML shown when the line is tapped. */ popup?: string }
 export interface MapCircle { id: string; lat: number; lng: number; radius: number; color: string; fill?: number; dash?: string }
 /**
  * How a store stands for the day, shown as a small badge on its pin:

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { publishGpsSharing, registerGpsActions } from '@/lib/gps-sharing-store';
 import { db } from '@/lib/db/db-service';
-import { clearPendingGps, recordGpsPing, retryPendingGps } from '@/lib/db/gps-service';
+import { clearGpsBacklog, clearPendingGps, flushGpsBacklog, gpsBacklogSize, queueGpsFix, retryPendingGps } from '@/lib/db/gps-service';
 import { hasAccess } from '@/lib/permissions';
 import { geolocationMessage, freshGpsFix, type GpsFix } from '@/lib/gps-validation';
 import { nepalClock } from '@/lib/work-hours';
@@ -58,18 +58,24 @@ export default function FieldGpsTracker() {
       lastSent = Date.now();
       const active = db.getBeatItems().find(beat => beat.officerId === owner && beat.checkedInAt && !beat.checkedOutAt);
       const status = user.dutyStatus === 'ON_BREAK' ? 'IDLE' : active ? 'AT_STORE' : 'IN_TRANSIT';
-      void recordGpsPing(owner, user.fullName, fix.lat, fix.lng, status, active?.storeName, undefined, fix.capturedAt, fix.accuracy).then(saved => {
-        if (disposed) return;
-        if (saved) { setLastSaved(new Date().toLocaleTimeString()); setMessage(`Sharing device GPS · accuracy ±${Math.round(fix.accuracy)} m`); }
-        else setMessage('Latest GPS fix is pending on this device. It will retry while connected.');
-      });
+      // Kept on this phone until the server confirms it, so a stretch without signal is uploaded afterwards instead of lost.
+      queueGpsFix(owner, fix, status, active?.storeName);
+      void upload(fix.accuracy);
     };
+    const upload = (accuracy?: number) => flushGpsBacklog(owner).then(done => {
+      if (disposed) return;
+      if (done) { setLastSaved(new Date().toLocaleTimeString()); setMessage(accuracy != null ? `Sharing device GPS · accuracy ±${Math.round(accuracy)} m` : 'Sharing device GPS.'); }
+      else { const waiting = gpsBacklogSize(owner); setMessage(waiting ? `${waiting} GPS position${waiting === 1 ? '' : 's'} saved on this phone, waiting for signal. They upload by themselves.` : 'Latest GPS fix is pending on this device. It will retry while connected.'); }
+    });
     const failure = (error: GeolocationPositionError) => { if (!disposed) { blocked = error.code === 1; setMessage(geolocationMessage(error.code)); } };
     const options = { enableHighAccuracy: true, timeout: 20000, maximumAge: 10000 };
     setMessage('Finding your device GPS position…');
     const watch = navigator.geolocation.watchPosition(success, failure, options);
     const refresh = () => {
-      if (disposed || blocked || document.visibilityState !== 'visible') return;
+      if (disposed) return;
+      // Anything kept while there was no signal goes up as soon as there is (also from a page that was in the background).
+      if (gpsBacklogSize(owner)) void upload();
+      if (blocked || document.visibilityState !== 'visible') return;
       void retryPendingGps(owner);
       navigator.geolocation.getCurrentPosition(success, failure, options);
     };
@@ -77,6 +83,17 @@ export default function FieldGpsTracker() {
     window.addEventListener('online', refresh); document.addEventListener('visibilitychange', refresh);
     return () => { disposed = true; navigator.geolocation.clearWatch(watch); window.clearInterval(timer); window.removeEventListener('online', refresh); document.removeEventListener('visibilitychange', refresh); };
   }, [allowed, enabled, automatic, onDuty, user.id, user.fullName, user.dutyStatus, retry]);
+
+  // Positions kept on this phone while there was no signal go up when it is back, even after working hours end or the page was reopened.
+  useEffect(() => {
+    if (!allowed) return;
+    const owner = user.id;
+    const send = () => { if (gpsBacklogSize(owner)) void flushGpsBacklog(owner); };
+    send();
+    const timer = window.setInterval(send, 60000);
+    window.addEventListener('online', send);
+    return () => { window.clearInterval(timer); window.removeEventListener('online', send); };
+  }, [allowed, user.id]);
 
   // Publish what the profile drawer needs, and let it switch sharing on and off.
   useEffect(() => {
@@ -86,7 +103,7 @@ export default function FieldGpsTracker() {
     registerGpsActions({
       setEnabled: (on) => {
         localStorage.setItem(consentKey(user.id), on ? 'on' : 'off'); setEnabled(on);
-        if (!on) { clearPendingGps(user.id); lastFix.current = null; setLastSaved(''); }
+        if (!on) { clearPendingGps(user.id); clearGpsBacklog(user.id); lastFix.current = null; setLastSaved(''); }
       },
       retry: () => setRetry((value) => value + 1),
     });

@@ -21,6 +21,8 @@ export const WORKSPACE_COLLECTIONS = [
   'staffLeaves',
   // Attendance: clock-in / clock-out records with GPS.
   'attendanceRecords',
+  // Beat catch-up: per rider, the weekday that stores missed on their route days are added to.
+  'beatCatchUps',
 ] as const;
 
 /** Shared pick-lists that staff can extend inline and admins manage in Settings. */

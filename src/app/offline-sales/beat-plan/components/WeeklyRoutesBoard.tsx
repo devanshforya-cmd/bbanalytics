@@ -8,7 +8,7 @@ import { hasAccess } from '@/lib/permissions';
 import { getTodayAd } from '@/lib/nepali-calendar';
 import { pinnedLocation } from '@/lib/gps-validation';
 import type { RecurringScheduleEntry, Weekday } from '@/lib/types';
-import { PRIORITY_LABEL, PRIORITY_RANK, WEEKDAYS, WEEKDAY_LABEL, WEEKDAY_SHORT, weekdayOf, type StopPriority } from '@/lib/weekly-beat';
+import { PRIORITY_LABEL, PRIORITY_RANK, WEEKDAYS, WEEKDAY_LABEL, WEEKDAY_SHORT, nextDateOnWeekday, shortDateAd, weekdayOf, type StopPriority } from '@/lib/weekly-beat';
 import { priorityColor } from '@/lib/ui-utils';
 import SlideOverPanel from '@/components/common/SlideOverPanel';
 import { toast } from '@/components/common/Toast';
@@ -88,6 +88,19 @@ export default function WeeklyRoutesBoard({ initialOfficerId }: { initialOfficer
 
   const total = new Set(mine.map((entry) => entry.storeId)).size;
   const officer = staff.find((user) => user.id === officerId);
+  // The rider's catch-up day: stores they did not visit on their route days are added to it.
+  void schedules;
+  const catchUp = officerId ? db.getCatchUpDay(officerId) : null;
+  const waiting = catchUp ? db.getMissedStops(officerId) : [];
+  const chooseCatchUp = (value: string) => {
+    const day = (WEEKDAYS as string[]).includes(value) ? value as Weekday : null;
+    try {
+      db.setCatchUpDay(officerId, day);
+      setSchedules([...db.getRecurringSchedules()]);
+      toast.success(day ? `${officer?.fullName || 'Rider'}: catch-up on ${WEEKDAY_LABEL[day]}` : `${officer?.fullName || 'Rider'}: catch-up day switched off`,
+        day ? 'Stores they miss on their route days are added to that day.' : 'Missed stores now wait for their next route day.');
+    } catch (problem) { toast.error(problem instanceof Error ? problem.message : 'Not saved.'); }
+  };
 
   return (
     <section className="space-y-4" aria-labelledby="weekly-routes">
@@ -105,13 +118,35 @@ export default function WeeklyRoutesBoard({ initialOfficerId }: { initialOfficer
       {!officer ? <p className="rounded-xl border border-dashed p-6 text-center text-xs text-slate-500">No field staff with beat plan access yet.</p> : (
         <>
           <p className="text-xs text-slate-600"><strong className="text-slate-900">{officer.fullName}</strong> has <span className="tabular-nums">{total}</span> standing store{total === 1 ? '' : 's'} across the week.</p>
+          <div className="rounded-2xl border border-black/[0.08] bg-white p-3 text-xs" data-testid="catch-up">
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="block font-semibold text-slate-800">Catch-up day
+                <select value={catchUp || ''} onChange={(event) => chooseCatchUp(event.target.value)} className="mt-1 block h-9 rounded-lg border border-black/[0.08] bg-white px-3 font-normal text-slate-800">
+                  <option value="">Off</option>
+                  {WEEKDAYS.map((day) => <option key={day} value={day}>{WEEKDAY_LABEL[day]}</option>)}
+                </select>
+              </label>
+              <p className="min-w-0 flex-1 basis-64 text-slate-600">
+                {catchUp
+                  ? <>On {WEEKDAY_LABEL[catchUp]}, {officer.fullName}’s route also gets every store they were due to visit in the 7 days before and did not. A store they reached a day late, or a colleague covered, is not asked for again. You can change or switch this off any time, for each rider.</>
+                  : <>Off. A store {officer.fullName} does not visit on its route day stays missed until its next route day. Choose a day (for example Friday) to have those stores added to it automatically.</>}
+              </p>
+            </div>
+            {catchUp && (
+              <p className="mt-2 border-t border-black/[0.06] pt-2 text-slate-700" data-testid="catch-up-waiting">
+                {waiting.length === 0
+                  ? <>Nothing missed so far. Next catch-up: <strong>{shortDateAd(nextDateOnWeekday(getTodayAd(), catchUp))}</strong>.</>
+                  : <><strong className="tabular-nums">{waiting.length}</strong> store{waiting.length === 1 ? '' : 's'} missed so far, added on <strong>{shortDateAd(nextDateOnWeekday(getTodayAd(), catchUp))}</strong>: {waiting.slice(0, 6).map((item) => `${item.entry.storeName} (${item.missedOn.map(shortDateAd).join(', ')})`).join('; ')}{waiting.length > 6 ? `; and ${waiting.length - 6} more` : ''}.</>}
+              </p>
+            )}
+          </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7">
             {WEEKDAYS.map((day) => {
               const entries = mine.filter((entry) => entry.daysOfWeek.includes(day)).sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || a.storeName.localeCompare(b.storeName));
               return (
                 <div key={day} className={`flex flex-col rounded-2xl border bg-white ${day === today ? 'border-blue-300 ring-1 ring-blue-200' : 'border-black/[0.08]'}`}>
                   <div className="flex items-center justify-between border-b border-black/[0.06] px-3 py-2">
-                    <span className="text-[13px] font-semibold text-slate-900">{WEEKDAY_LABEL[day]}{day === today && <span className="ml-1.5 text-[11px] font-medium text-blue-700">today</span>}</span>
+                    <span className="text-[13px] font-semibold text-slate-900">{WEEKDAY_LABEL[day]}{day === today && <span className="ml-1.5 text-[11px] font-medium text-blue-700">today</span>}{day === catchUp && <span className="ml-1.5 rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800" title="Stores missed on this rider's other route days are added to this day">catch-up</span>}</span>
                     <span className="font-mono text-xs tabular-nums text-slate-500">{entries.length}</span>
                   </div>
                   <ul className="flex-1 divide-y divide-black/[0.04]">

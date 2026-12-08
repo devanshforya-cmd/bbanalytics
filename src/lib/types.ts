@@ -334,6 +334,18 @@ export interface RecurringScheduleEntry {
   skipDatesAd?: string[];
 }
 
+/**
+ * A rider's catch-up day: stores they did not visit on their route days (in the 7 days before it) are
+ * added to this weekday automatically. No record means the rider has no catch-up day.
+ */
+export interface BeatCatchUp {
+  /** `catchup_<officerId>`: one setting per rider. */
+  id: string;
+  officerId: string;
+  day: Weekday;
+  updatedAt?: string;
+}
+
 export interface SecondaryOrderItem {
   productId: string;
   productName: string;
@@ -447,6 +459,8 @@ export interface BeatItem {
   oneTimeOverride?: boolean;
   /** Made from this standing weekly stop. */
   scheduleId?: string;
+  /** A catch-up stop: the dates (AD) this store was on the rider's route but was not visited. */
+  catchUpFor?: string[];
   priority?: 'HIGH' | 'MEDIUM' | 'ROUTINE';
   managerNotes?: string;
   urgencySignals?: {

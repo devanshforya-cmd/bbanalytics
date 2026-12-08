@@ -22,7 +22,7 @@ import { defaultOrderOptions, validateOrderOptions, assertActiveOrderOption, typ
 import { brandPrefix, pendingDocumentId, validateBrandPrefix, RESERVED_PREFIXES } from '../document-ids';
 import { historyEntries } from '../order-history';
 import { phoneDigits } from '../customer-lookup';
-import { beatItemFromSchedule, dayPlan, schedulesOn, setStoreDays, sortDay, weeklyBeatId, type DayPlan, type StopPriority } from '../weekly-beat';
+import { beatItemForCatchUp, beatItemFromSchedule, catchUpBeatId, catchUpSettingId, dayPlan, missedStops, nextDateOnWeekday, schedulesOn, setStoreDays, sortDay, weekdayOf, weeklyBeatId, type DayPlan, type MissedStop, type StopPriority } from '../weekly-beat';
 import { findRouteConflicts, holderNames, type RouteConflict } from '../route-conflicts';
 import { buildRtoTicket, canClose, isCustomerReturn, legacyStatusFor, resolutionFromLegacy, returnRowsForMetrics, ticketLinesOf, ticketStageOf, ticketTypeOf, validateReceipt, validateTicketLines, OPEN_STAGES, RESOLUTION_LABEL, TICKET_STAGE_LABEL, TICKET_TYPE_LABEL, type GoodsCondition, type TicketEvent, type TicketFault, type TicketLine, type TicketResolutionType, type TicketStage, type TicketType } from '../order-tickets';
 import { DEFAULT_BANKS } from '../banks';
@@ -109,7 +109,7 @@ import {
 } from '../types';
 
 export type { RecurringScheduleEntry } from '../types';
-import type { RecurringScheduleEntry } from '../types';
+import type { BeatCatchUp, RecurringScheduleEntry } from '../types';
 
 import { syncManager } from '../offline-sync';
 import { applyKarmaEvent, KARMA_RULES } from '../karma-calculator';
@@ -201,6 +201,7 @@ export class DatabaseService {
   private alertRules: AlertRules = { ...DEFAULT_ALERT_RULES };
   private orderOptions: OrderOptions | null = null;
   private recurringSchedules: RecurringScheduleEntry[] = [];
+  private beatCatchUps: BeatCatchUp[] = [];
 
   private activeBrandFilter: BrandCode = 'ALL';
   /** Sub-brand inside the active brand ('' = whole brand). */
@@ -513,7 +514,7 @@ export class DatabaseService {
         if (parsed.comparisonMode) this.comparisonMode = parsed.comparisonMode;
         if (parsed.influencers) this.influencers = parsed.influencers;
         if (parsed.influencerContent) this.influencerContent = parsed.influencerContent;
-        for (const key of ['marketingSends', 'influencerNiches', 'marketingOptions', 'failureReasons', 'userPreferences', 'campaigns', 'customerCalls', 'banks', 'staffLeaves'] as const) if (Array.isArray(parsed[key])) (this as any)[key] = parsed[key];
+        for (const key of ['marketingSends', 'influencerNiches', 'marketingOptions', 'failureReasons', 'userPreferences', 'campaigns', 'customerCalls', 'banks', 'staffLeaves', 'beatCatchUps'] as const) if (Array.isArray(parsed[key])) (this as any)[key] = parsed[key];
         if (parsed.brandPrefixes && typeof parsed.brandPrefixes === 'object') this.brandPrefixes = parsed.brandPrefixes;
         if (parsed.followUpPlan) { try { this.followUpPlan = validateFollowUpPlan(parsed.followUpPlan); } catch { /* keep default */ } }
         if (Array.isArray(parsed.dashboardTemplates)) { try { this.dashboardTemplates = cleanTemplates(parsed.dashboardTemplates); } catch { /* ignore an old copy */ } }
@@ -682,6 +683,7 @@ export class DatabaseService {
         campaigns: this.campaigns,
         customerCalls: this.customerCalls,
         staffLeaves: this.staffLeaves,
+        beatCatchUps: this.beatCatchUps,
         followUpPlan: this.followUpPlan,
         dashboardTemplates: this.dashboardTemplates,
         brandPrefixes: this.brandPrefixes,
@@ -2091,8 +2093,69 @@ export class DatabaseService {
       this.beatItems.push(item);
       added.push(item);
     }
+    // A rider's catch-up day picks up the stores they missed on their route days.
+    if (dateAd === getTodayAd()) added.push(...this.ensureCatchUpStops(dateAd, officerIds, mayPlanOthers));
     if (added.length) this.persistState();
     return added;
+  }
+
+  /** Adds the day's catch-up stops for riders whose catch-up day this is. Once each: the stop id is fixed per store and date. */
+  private ensureCatchUpStops(dateAd: string, officerIds: string[] | undefined, mayPlanOthers: boolean): BeatItem[] {
+    const added: BeatItem[] = [];
+    const day = weekdayOf(dateAd);
+    const dateBs = formatBsDateOnly(`${dateAd}T12:00:00`);
+    for (const setting of this.beatCatchUps) {
+      if (setting.day !== day) continue;
+      if (officerIds && !officerIds.includes(setting.officerId)) continue;
+      if (!mayPlanOthers && setting.officerId !== this.currentUser.id) continue;
+      if (!this.users.some((user) => user.id === setting.officerId && user.active !== false)) continue;
+      // Away today: the catch-up waits for the next one.
+      if (this.leaveOn(setting.officerId, dateAd)) continue;
+      const own = this.beatItems.filter((beat) => beat.officerId === setting.officerId && beat.dateAd === dateAd).length;
+      for (const missed of missedStops({ officerId: setting.officerId, catchUpDate: dateAd, todayAd: dateAd, schedules: this.recurringSchedules, beats: this.beatItems })) {
+        const id = catchUpBeatId(missed.entry.id, dateAd);
+        if (this.beatItems.some((beat) => beat.id === id || (beat.officerId === setting.officerId && beat.entityId === missed.entry.storeId && beat.dateAd === dateAd))) continue;
+        const store = this.getUnifiedStoreById(missed.entry.storeId);
+        if (!store || store.type === 'DISTRIBUTOR') continue;
+        const item = beatItemForCatchUp(missed, { ...store, type: store.type === 'BRANCH' ? 'BRANCH' : 'RETAILER' }, dateAd, dateBs, own + added.length + 1);
+        this.beatItems.push(item);
+        added.push(item);
+      }
+    }
+    return added;
+  }
+
+  /** Every rider's catch-up day. */
+  public getCatchUps(): BeatCatchUp[] { return this.beatCatchUps; }
+  /** The weekday this rider's missed stops are added to, or null when they have no catch-up day. */
+  public getCatchUpDay(officerId: string): import('../types').Weekday | null {
+    return this.beatCatchUps.find((setting) => setting.officerId === officerId)?.day ?? null;
+  }
+  /**
+   * Choose (or clear, with null) the day a rider catches up on stores they did not visit. It can be
+   * changed any time and per rider. Today's catch-up stops appear straight away when today is the day,
+   * and an unvisited catch-up stop is taken off the route when the day is moved or switched off.
+   */
+  public setCatchUpDay(officerId: string, day: import('../types').Weekday | null): void {
+    if (!canPerform(this.currentUser, 'beat_plans', 'EDIT') && !canPerform(this.currentUser, 'beat_plans', 'CREATE') && !isSuperAdmin(this.currentUser)) throw new Error('You do not have permission to change beat routes.');
+    if (!this.users.some((user) => user.id === officerId)) throw new Error('Choose a staff member who still exists.');
+    const id = catchUpSettingId(officerId);
+    const today = getTodayAd();
+    this.beatCatchUps = this.beatCatchUps.filter((setting) => setting.id !== id);
+    if (day) this.beatCatchUps.push({ id, officerId, day, updatedAt: new Date().toISOString() });
+    // Stops already added for a day that is no longer the catch-up day go, unless they were started.
+    this.beatItems = this.beatItems.filter((beat) => !(beat.officerId === officerId && beat.catchUpFor && beat.status === 'PENDING' && !beat.checkedInAt && beat.dateAd >= today && (!day || weekdayOf(beat.dateAd) !== day)));
+    this.logActivity('BEAT_CATCH_UP_SET', 'BEAT', officerId, { day });
+    this.persistState();
+    if (day) this.ensureWeeklyBeats(today, [officerId]);
+  }
+  /** What a rider has missed so far and will be added on their next catch-up day. */
+  public getMissedStops(officerId: string): MissedStop[] {
+    const day = this.getCatchUpDay(officerId);
+    if (!day) return [];
+    const today = getTodayAd();
+    return missedStops({ officerId, catchUpDate: nextDateOnWeekday(today, day), todayAd: today, schedules: this.recurringSchedules, beats: this.beatItems })
+      .filter((missed) => !!this.getUnifiedStoreById(missed.entry.storeId));
   }
 
   /**

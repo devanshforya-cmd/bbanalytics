@@ -232,6 +232,9 @@ export default function DayReportView({ people, officerId, day, onChange, canDow
                 <p className="mt-3 text-xs text-slate-600"><strong className="text-slate-800">Stopped at stores that were not planned:</strong> {visits.unplanned.map((stop) => `${stop.place!.name} (${formatDuration(stop.seconds)})`).join(', ')}</p>
               )}
               <p className="mt-3 text-[11px] text-slate-500">A stop counts once the phone stays within about 50 m for 2 minutes at a pinned store, or 5 minutes anywhere else. Positions worse than ±100 m and impossible jumps are ignored. Time without signal is never counted as travel.</p>
+              {analysis.gaps.length > 0 && (
+                <p className="mt-2 text-[11px] text-slate-500" data-testid="gap-explainer"><strong className="text-slate-700">Why a red dotted line?</strong> The phone sent nothing for 20 minutes or more, and the app does not guess a route. It happens when the screen is off or the app is in the background (a browser stops reporting then), when there is no mobile data for a while, or when the phone’s battery saver stops the tracker. The phone app keeps reporting with the screen off. Positions a phone could not upload are kept on it and fill in once it is back online.</p>
+              )}
             </section>
           </div>
         </>
