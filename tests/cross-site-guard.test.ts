@@ -34,8 +34,13 @@ test('Phone tracking apps and scheduled jobs, which send no Origin, are unaffect
   assert.ok(passes(call('POST', {}, '/api/gps/native')));
 });
 
-test('The check only runs on API paths and only when the request names an origin', () => {
-  assert.deepEqual(config.matcher, [{ source: '/api/:path*', has: [{ type: 'header', key: 'origin' }] }]);
+test('The check only runs on API requests that name an origin; pages get their own matcher', () => {
+  assert.deepEqual(config.matcher[0], { source: '/api/:path*', has: [{ type: 'header', key: 'origin' }] });
+  const pages = config.matcher[1] as { source: string; missing: unknown[] };
+  const pattern = new RegExp(`^${pages.source.replace(/\\\\/g, '\\')}$`);
+  for (const path of ['/', '/login', '/dashboard', '/shared/bb_abc', '/offline-sales/dispatch/challan/x']) assert.ok(pattern.test(path), path);
+  for (const path of ['/api/orders', '/_next/static/chunks/a.js', '/sw.js', '/manifest.json', '/icon-192.png', '/brand/logo.svg', '/robots.txt']) assert.ok(!pattern.test(path), path);
+  assert.equal(pages.missing.length, 2, 'link prefetches are skipped');
 });
 
 test('The development server and other hosts are judged by the address the browser actually used', () => {

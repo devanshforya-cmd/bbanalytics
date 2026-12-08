@@ -10,6 +10,7 @@ import { canSeeMoney } from '@/components/common/Money';
 import { productLabel, subBrandName } from '@/lib/sub-brands';
 import { destinationName, dispatchStatus, statusLabel } from '@/lib/dispatch-flow';
 import { adToBs } from '@/lib/nepali-calendar';
+import './print.css';
 
 /**
  * Order challan: what the store ordered, laid out to pack from and to send with the goods.
@@ -20,6 +21,11 @@ export default function ChallanPage() {
   const params = useParams();
   const id = decodeURIComponent(String(params?.id || ''));
   const [, setVersion] = useState(0);
+  // The print rules in print.css only apply while this page is open.
+  useEffect(() => {
+    document.body.classList.add('challan-print');
+    return () => document.body.classList.remove('challan-print');
+  }, []);
   useEffect(() => {
     const refresh = () => setVersion((v) => v + 1);
     window.addEventListener('bb-db-updated', refresh);
@@ -57,15 +63,6 @@ export default function ChallanPage() {
 
   return (
     <PageGuard feature="dispatches">
-      <style>{`
-        @media print {
-          @page { size: A4; margin: 12mm; }
-          body * { visibility: hidden !important; }
-          #challan, #challan * { visibility: visible !important; }
-          #challan { position: absolute; inset: 0; padding: 0 !important; box-shadow: none !important; }
-          .no-print { display: none !important; }
-        }
-      `}</style>
       <Portal><div className="fixed inset-0 z-[80] overflow-y-auto bg-slate-100 print:bg-white">
         <div className="no-print sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3">
           <p className="text-sm font-semibold text-slate-800">Order challan {dispatch.dispatchNumber}</p>

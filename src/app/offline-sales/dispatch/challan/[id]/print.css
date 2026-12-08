@@ -1,0 +1,9 @@
+/* Order challan: when printing, show only the challan, on A4. Scoped by a class the page puts on <body>
+   so it never affects printing on any other page. */
+@page { size: A4; margin: 12mm; }
+@media print {
+  body.challan-print * { visibility: hidden !important; }
+  body.challan-print #challan, body.challan-print #challan * { visibility: visible !important; }
+  body.challan-print #challan { position: absolute; inset: 0; padding: 0 !important; box-shadow: none !important; }
+  body.challan-print .no-print { display: none !important; }
+}
