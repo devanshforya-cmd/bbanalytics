@@ -32,7 +32,7 @@ export function setAuthSession(user: User): void {
 export async function loginWithMobile(
   identifier: string,
   password: string
-): Promise<{ success: boolean; user?: User; error?: string }> {
+): Promise<{ success: boolean; user?: User; error?: string; locked?: boolean; retryAfterSeconds?: number }> {
   try {
     const response = await fetch('/api/auth/login', {
       method: 'POST',
@@ -41,9 +41,12 @@ export async function loginWithMobile(
     });
     const result = await response.json().catch(() => null);
     if (!response.ok || !result?.user) {
+      const locked = response.status === 429;
+      const retryAfterSeconds = locked ? Number(result?.retryAfterSeconds) || Number(response.headers.get('Retry-After')) || 900 : undefined;
       return {
         success: false,
         error: result?.error || 'Sign-in is temporarily unavailable. Please try again.',
+        ...(locked ? { locked: true, retryAfterSeconds } : {}),
       };
     }
 

@@ -3,8 +3,9 @@
 import BrandLogo from '@/components/layout/BrandLogo';
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, ArrowRight, Eye, EyeOff, Lock, Mail, Phone } from 'lucide-react';
+import { AlertCircle, ArrowRight, Eye, EyeOff, Lock, Mail, Phone, ShieldAlert } from 'lucide-react';
 import { loginWithMobile, getSessionUser, getRedirectPathForUser } from '@/lib/auth';
+import { LOGIN_WARN_AFTER_FAILURES, clearLoginGuard, formatCountdown, readLoginGuard, recordLoginFailure, recordLoginLock, secondsUntil, type LoginGuard } from '@/lib/login-lockout';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -13,6 +14,24 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [guard, setGuard] = useState<LoginGuard>({ failures: 0, firstFailureAt: 0, lockedUntil: 0 });
+  const [now, setNow] = useState(() => Date.now());
+
+  // Remember wrong attempts for this tab so the warning and countdown survive a reload.
+  useEffect(() => { setGuard(readLoginGuard(window.sessionStorage)); }, []);
+  useEffect(() => {
+    if (guard.lockedUntil <= Date.now()) return;
+    const timer = window.setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= guard.lockedUntil) { setGuard(readLoginGuard(window.sessionStorage, current)); window.clearInterval(timer); }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [guard.lockedUntil]);
+
+  const lockSeconds = secondsUntil(guard.lockedUntil, now);
+  const locked = lockSeconds > 0;
+  const showWarning = !locked && guard.failures >= LOGIN_WARN_AFTER_FAILURES;
 
   // If already logged in, redirect directly to role landing page
   useEffect(() => {
@@ -24,7 +43,7 @@ export default function LoginPage() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
+    if (loading || locked) return;
     if (!identifier.trim() || !password.trim()) {
       setError('Enter your email or mobile number, and your password.');
       return;
@@ -36,9 +55,17 @@ export default function LoginPage() {
     try {
       const res = await loginWithMobile(identifier, password);
       if (!res.success || !res.user) {
-        setError(res.error || 'That email or number and password don’t match. Check both and try again.');
+        if (res.locked) {
+          setNow(Date.now());
+          setGuard(recordLoginLock(window.sessionStorage, res.retryAfterSeconds ?? 900));
+          setError(null);
+        } else {
+          setGuard(recordLoginFailure(window.sessionStorage));
+          setError(res.error || 'That email or number and password don’t match. Check both and try again.');
+        }
         setLoading(false);
       } else {
+        clearLoginGuard(window.sessionStorage);
         const dest = getRedirectPathForUser(res.user);
         window.location.href = dest;
       }
@@ -60,7 +87,23 @@ export default function LoginPage() {
           <p className="mt-1.5 text-center text-[15px] text-slate-500">Use your work email or mobile number.</p>
 
           <form onSubmit={handleLogin} className="mt-7 w-full" noValidate>
-            {error && (
+            {locked && (
+              <div role="alert" className="mb-4 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-[13px] text-amber-900">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                <div>
+                  <p className="font-semibold">Sign-in is paused</p>
+                  <p className="mt-1">Too many wrong attempts. To keep the account safe, sign-in is paused for a few minutes. You can try again in <strong className="tabular-nums" aria-live="off">{formatCountdown(lockSeconds)}</strong>.</p>
+                  <p className="mt-1 text-amber-800">Forgotten your password? Ask your admin to set a new one for you.</p>
+                </div>
+              </div>
+            )}
+            {showWarning && (
+              <div className="mb-4 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-[13px] text-amber-900">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                <p>Several wrong attempts in a row will pause sign-in for 15 minutes to protect the account. Forgotten your password? Ask your admin to set a new one.</p>
+              </div>
+            )}
+            {error && !locked && (
               <p role="alert" className="mb-4 flex items-start gap-2 rounded-xl bg-rose-50 px-3.5 py-3 text-[13px] text-rose-700">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> <span>{error}</span>
               </p>
@@ -95,9 +138,9 @@ export default function LoginPage() {
               </label>
             </div>
 
-            <button type="submit" disabled={loading} aria-busy={loading}
+            <button type="submit" disabled={loading || locked} aria-busy={loading}
               className="btn btn-primary mt-5 h-12 w-full rounded-xl text-[15px] disabled:opacity-70">
-              {loading ? <><span className="bb-spinner" aria-hidden="true" /> Signing in…</> : <>Sign in <ArrowRight aria-hidden="true" /></>}
+              {loading ? <><span className="bb-spinner" aria-hidden="true" /> Signing in…</> : locked ? <>Try again in {formatCountdown(lockSeconds)}</> : <>Sign in <ArrowRight aria-hidden="true" /></>}
             </button>
             <p className="mt-4 text-center text-xs text-slate-500">You stay signed in for 24 hours on this device.</p>
           </form>

@@ -5,7 +5,7 @@ import { verifyPassword } from '@/lib/password-utils';
 import { createSessionToken, AUTH_SESSION_COOKIE, AUTH_SESSION_MAX_AGE_SECONDS, getAuthSessionSecret, secureSessionCookie } from '@/lib/auth-session';
 import { rateLimitCheck, rateLimitRecordFailure, rateLimitReset } from '@/lib/rate-limit';
 import { isLocalPreviewAuthEnabled, LOCAL_PREVIEW_USER, matchesLocalPreviewCredentials } from '@/lib/local-preview-auth';
-import { loginThrottleKey, takeLoginAttempt, clearLoginAttempts } from '@/lib/login-throttle';
+import { loginThrottleKey, takeLoginAttempt, clearLoginAttempts, accountFailureKey, ipFailureKey, failureLimitStatus, recordFailure, ACCOUNT_FAILURE_LIMIT, IP_FAILURE_LIMIT } from '@/lib/login-throttle';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,6 +28,15 @@ function mapUser(row: any) {
     active: row.is_active !== false && row.active !== false,
     calendarPreference: row.calendar_preference || 'BS',
   };
+}
+
+// Same answer for every kind of lockout, so the page can show one clear countdown.
+function tooManyAttempts(retryAfterSeconds: number) {
+  const seconds = Math.max(1, Math.ceil(retryAfterSeconds) || 900);
+  return NextResponse.json(
+    { success: false, locked: true, retryAfterSeconds: seconds, error: 'Too many sign-in attempts. Sign-in is paused for a few minutes to protect the account.' },
+    { status: 429, headers: { 'Retry-After': String(seconds) } }
+  );
 }
 
 export async function POST(request: NextRequest) {
@@ -60,10 +69,7 @@ export async function POST(request: NextRequest) {
   const rateKey = `login:${ip}`;
   const limit = rateLimitCheck(rateKey);
   if (!limit.allowed) {
-    return NextResponse.json(
-      { success: false, error: 'Too many sign-in attempts. Try again in 15 minutes.' },
-      { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds || 900) } }
-    );
+    return tooManyAttempts(limit.retryAfterSeconds || 900);
   }
 
 
@@ -86,9 +92,21 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const throttleKey = loginThrottleKey(validEmail ? email : phone, ip, secret);
+    const normalizedIdentifier = validEmail ? email : phone;
+    const throttleKey = loginThrottleKey(normalizedIdentifier, ip, secret);
     const durableLimit = await takeLoginAttempt(throttleKey);
-    if (!durableLimit.allowed) return NextResponse.json({ success: false, error: 'Too many sign-in attempts. Try again in 15 minutes.' }, { status: 429, headers: { 'Retry-After': String(durableLimit.retryAfterSeconds) } });
+    if (!durableLimit.allowed) return tooManyAttempts(durableLimit.retryAfterSeconds);
+    // Two wider nets than the per-address-and-account counter above: one account guessed from many addresses,
+    // and one address trying many accounts. Both count failures only, and apply to unknown identifiers too.
+    const accountKey = accountFailureKey(normalizedIdentifier, secret);
+    const addressKey = ipFailureKey(ip, secret);
+    const [accountStatus, addressStatus] = await Promise.all([
+      failureLimitStatus(accountKey, ACCOUNT_FAILURE_LIMIT),
+      failureLimitStatus(addressKey, IP_FAILURE_LIMIT),
+    ]);
+    if (!accountStatus.allowed || !addressStatus.allowed) {
+      return tooManyAttempts(Math.max(accountStatus.retryAfterSeconds, addressStatus.retryAfterSeconds));
+    }
     const query = supabaseAdmin.from('users').select('*');
     const { data, error } = validEmail
       ? await query.eq('email', email).limit(2)
@@ -103,8 +121,11 @@ export async function POST(request: NextRequest) {
       return active && identifierMatches;
     });
 
-    if (!row || !(await verifyPassword(password, row.password_hash))) {
+    // Always run the password check, even without a matching account, so timing does not reveal who is registered.
+    const passwordMatches = await verifyPassword(password, row?.password_hash);
+    if (!row || !passwordMatches) {
       rateLimitRecordFailure(rateKey);
+      await Promise.all([recordFailure(accountKey), recordFailure(addressKey)]);
       return NextResponse.json({ success: false, error: 'Invalid email/mobile number or password.' }, { status: 401 });
     }
 
