@@ -30,6 +30,11 @@ const securityHeaders = [
     value: 'camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), interest-cohort=()',
   },
   {
+    // Flash and PDF readers may not load data from this site.
+    key: 'X-Permitted-Cross-Domain-Policies',
+    value: 'none',
+  },
+  {
     // Another site opened in a popup can never reach back into this window.
     key: 'Cross-Origin-Opener-Policy',
     value: 'same-origin',
@@ -66,6 +71,11 @@ const nextConfig = {
       {
         source: '/(.*)',
         headers: securityHeaders,
+      },
+      {
+        // Data responses can only be read by pages from this site, not embedded by other sites' pages.
+        source: '/api/:path*',
+        headers: [{ key: 'Cross-Origin-Resource-Policy', value: 'same-origin' }],
       },
       {
         // Logo and app icons rarely change: let browsers keep them for a week.
