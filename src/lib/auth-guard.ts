@@ -3,6 +3,7 @@ import { workspaceEpochMatches } from '@/lib/workspace-reset';
 import { NextResponse } from 'next/server';
 import { User, UserRole } from '@/lib/types';
 import { supabaseAdmin } from '@/lib/db/supabase-server';
+import { leadsPeopleInDb } from '@/lib/db/team-lead';
 import { AUTH_SESSION_COOKIE, getAuthSessionSecret, sessionMatchesPassword, verifySessionToken } from '@/lib/auth-session';
 import { canPerform, hasAccess, isSuperAdmin, type FeatureKey } from '@/lib/permissions';
 import type { PageKey } from '@/lib/access-catalog';
@@ -114,6 +115,8 @@ export async function requireAuth(request: Request, allowedRoles?: UserRole[]): 
   }
 
   const user = mapUser(row);
+  // People reporting to them decide how much of the team they see (getScope). Administrators already see everything.
+  if (!isSuperAdmin(user)) user.leadsTeam = await leadsPeopleInDb(user.id);
   const hasAllowedRole = typeof user.role === 'string' && allowedRoles?.includes(user.role as UserRole);
   if (allowedRoles?.length && !isSuperAdmin(user) && !hasAllowedRole) {
     return {

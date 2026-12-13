@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/db/supabase-server';
 import { normalizePhoneNumber } from '@/lib/auth-utils';
 import { verifyPassword } from '@/lib/password-utils';
 import { createSessionToken, AUTH_SESSION_COOKIE, AUTH_SESSION_MAX_AGE_SECONDS, getAuthSessionSecret, secureSessionCookie } from '@/lib/auth-session';
+import { leadsPeopleInDb } from '@/lib/db/team-lead';
 import { rateLimitCheck, rateLimitRecordFailure, rateLimitReset } from '@/lib/rate-limit';
 import { isLocalPreviewAuthEnabled, LOCAL_PREVIEW_USER, matchesLocalPreviewCredentials } from '@/lib/local-preview-auth';
 import { loginThrottleKey, takeLoginAttempt, clearLoginAttempts, accountFailureKey, ipFailureKey, failureLimitStatus, recordFailure, ACCOUNT_FAILURE_LIMIT, IP_FAILURE_LIMIT } from '@/lib/login-throttle';
@@ -129,7 +130,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Invalid email/mobile number or password.' }, { status: 401 });
     }
 
-    const user = mapUser(row);
+    const user = { ...mapUser(row), leadsTeam: row.is_super_admin ? false : await leadsPeopleInDb(String(row.id)) };
     await clearLoginAttempts(throttleKey);
     const token = createSessionToken(String(row.id), secret, Date.now(), row.password_hash ?? '');
     rateLimitReset(rateKey);

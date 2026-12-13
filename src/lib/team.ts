@@ -104,6 +104,19 @@ export function reportingTeamOf(managerId: string, people: Person[]): Set<string
   return result;
 }
 
+type Leadable = Person & { active?: boolean | null; is_active?: boolean | null };
+
+/** Does at least one active person report to this person (directly)? That makes them a lead, and the reporting lines decide their team. */
+export function leadsPeople(personId: string, people: Leadable[]): boolean {
+  return people.some((member) => member.id !== personId && member.active !== false && member.is_active !== false && managerIdsOf(member).includes(personId));
+}
+
+/** The same person with `leadsTeam` set from the reporting lines. A value the server already sent is kept, since this list may show only part of the staff. */
+export function withTeamLead<T extends Leadable & { leadsTeam?: boolean }>(person: T, people: Leadable[]): T {
+  if (typeof person.leadsTeam === 'boolean') return person;
+  return { ...person, leadsTeam: leadsPeople(person.id, people) };
+}
+
 /**
  * Everyone whose records this person sees under "Their team's": their reporting-line team, plus every
  * member of each named team they are in.

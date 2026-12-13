@@ -697,15 +697,17 @@ export default function BeatPlanPage() {
   };
 
   // End Day submit
+  // "My day" is only this person's own stops, even when the list also shows the team's.
+  const myBeatItems = beatItems.filter((b) => !b.officerId || b.officerId === currentUser.id);
   const handleEndMyDay = () => {
-    const unvisited = beatItems.filter((b) => b.status === 'PENDING');
+    const unvisited = myBeatItems.filter((b) => b.status === 'PENDING');
     unvisited.forEach((item) => {
       const reason = skipReasons[item.id] || 'Other task assigned';
       db.skipBeatItem(item.id, 'Other task assigned', reason);
     });
 
     // A store left checked in is checked out now, so time in stores is not left open overnight.
-    beatItems.filter((b) => b.checkedInAt && !b.checkedOutAt).forEach((item) => {
+    myBeatItems.filter((b) => b.checkedInAt && !b.checkedOutAt).forEach((item) => {
       try { flushVisitDrafts(currentUser.id, visitStop(item)); } catch { /* the check-out still goes ahead */ }
       db.checkOutBeat(item.id, 'Checked out at end of day');
     });
@@ -1696,7 +1698,7 @@ export default function BeatPlanPage() {
 
         <EndOfDayModal
           isOpen={showEndDayModal}
-          beatItems={beatItems}
+          beatItems={myBeatItems}
           skipReasons={skipReasons}
           onSkipReasonChange={(storeId, reason) =>
             setSkipReasons((prev) => ({ ...prev, [storeId]: reason }))

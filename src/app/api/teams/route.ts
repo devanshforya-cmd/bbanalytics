@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { forgetTeamLeads } from '@/lib/db/team-lead';
 import { NextResponse } from 'next/server';
 import { requireAuth, requireFeatureAccess } from '@/lib/auth-guard';
 import { isSuperAdmin } from '@/lib/permissions';
@@ -95,6 +96,7 @@ async function save(request: Request, creating: boolean) {
     const { error: reportingError } = await supabaseAdmin.rpc('update_staff_user', { p_actor: auth.user.id, p_id: change.id, p_patch: { reports_to_ids: change.reportsToIds, reports_to_id: change.reportsToIds[0] ?? null } });
     if (reportingError) { reportingFailed += 1; console.error('[Teams] Reporting change failed:', reportingError.code); }
   }
+  if (reportingChanges.length) forgetTeamLeads();
   await recordAccessChange(auth.user, creating ? 'CREATE' : 'UPDATE', 'staffTeams', id, { name, people: team.memberIds.length, division, stores: storeAccess.mode === 'ALL' ? 'all' : storeAccess.ids.length, reportingChanges: reportingChanges.length - reportingFailed });
   if (reportingFailed) return failure(`The team was saved, but ${reportingFailed} reporting ${reportingFailed === 1 ? 'change was' : 'changes were'} not. Open the team and set ${reportingFailed === 1 ? 'it' : 'them'} again.`, 503);
   return NextResponse.json({ success: true, data: team }, { status: creating ? 201 : 200, headers: { 'Cache-Control': 'private, no-store' } });

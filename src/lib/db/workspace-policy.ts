@@ -1,4 +1,4 @@
-import { teamIdsOf } from '../team';
+import { teamIdsOf, withTeamLead } from '../team';
 import { adminDivisionOf } from '../admin-level';
 import { canPerform, getAssignedBrandCodes, getScope, hasAccess, isSuperAdmin, type FeatureKey } from '../permissions';
 import type { User } from '../types';
@@ -184,7 +184,9 @@ export function allowedByTeamStores(user: User, row: StoredWorkspaceRecord, user
   return !named || named.some((id) => limit.has(id));
 }
 
-export function canReadWorkspaceRecord(user: User, row: StoredWorkspaceRecord, users: User[], records: StoredWorkspaceRecord[]): boolean {
+export function canReadWorkspaceRecord(person: User, row: StoredWorkspaceRecord, users: User[], records: StoredWorkspaceRecord[]): boolean {
+  // Someone with people reporting to them covers their whole reporting line (see getScope).
+  const user = withTeamLead(person, users);
   // Personal preferences belong to one account, including for administrators.
   if (row.collection === 'userPreferences') return row.id === user.id;
   if (isSuperAdmin(user)) return true;
@@ -213,7 +215,8 @@ export function canReadWorkspaceRecord(user: User, row: StoredWorkspaceRecord, u
   });
 }
 
-export function canWriteWorkspaceRecord(user: User, row: StoredWorkspaceRecord, action: 'CREATE' | 'EDIT' | 'DELETE', users: User[], records: StoredWorkspaceRecord[]): boolean {
+export function canWriteWorkspaceRecord(person: User, row: StoredWorkspaceRecord, action: 'CREATE' | 'EDIT' | 'DELETE', users: User[], records: StoredWorkspaceRecord[]): boolean {
+  const user = withTeamLead(person, users);
   // Audit and GPS records have dedicated trusted server writers.
   if (row.collection === 'activityLogs' || row.collection === 'staffLiveLocations') return false;
   if (row.collection === 'userPreferences') return row.id === user.id && action !== 'DELETE';

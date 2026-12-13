@@ -176,7 +176,7 @@ export default function HierarchyView({ people, teams, onChanged }: { people: Us
             <Network className="mt-0.5 h-5 w-5 shrink-0 text-slate-500" aria-hidden="true" />
             <div>
               <h3 className="text-base font-semibold text-slate-900">Who reports to whom</h3>
-              <p className="mt-0.5 text-sm text-slate-600">{editing ? 'Drag a person onto the manager they now report to, or use their Move menu. Drop on “Top of the line” to take their manager away. Nothing is saved until you press Save.' : 'Each person sits under the manager they report to. Press Edit to change it by dragging people to their new manager.'}</p>
+              <p className="mt-0.5 text-sm text-slate-600">{editing ? 'Drag a person onto the manager they now report to, or use their Move menu. Drop on “Top of the line” to take their manager away. Nothing is saved until you press Save.' : 'Each person sits under the manager they report to. This also decides who sees and plans for whom: in Beat plans, routes, leave, live GPS, tasks, attendance and online orders, everyone covers the people under them, and a role set to see everyone still does. Press Edit to change it by dragging people to their new manager.'}</p>
             </div>
           </div>
           {editing ? (

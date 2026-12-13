@@ -29,7 +29,7 @@ import { isFullPhone, phoneDigits } from '../customer-lookup';
 import { collaborationProblem, isCollaborationType, MAX_CREATOR_FEE, sameName } from '../marketing';
 import { mergeRecord } from '../record-merge';
 import { canReadWorkspaceRecord, canWriteWorkspaceRecord, recordBrandCodes, teamMemberIds, type StoredWorkspaceRecord } from './workspace-policy';
-import { storeLimitFor, teamIdsByPerson, withAdmins, type StaffTeam } from '../team';
+import { leadsPeople, storeLimitFor, teamIdsByPerson, withAdmins, withTeamLead, type StaffTeam } from '../team';
 
 export class WorkspaceError extends Error {
   constructor(public status: number, message: string, public currentVersion?: number, public details?: Record<string, unknown>) { super(message); }
@@ -182,7 +182,9 @@ async function readMutationContext(mutation: WorkspaceMutation, prior: StoredWor
   return { users, brands, records: [...(prior ? [prior] : []), ...stores, ...products, ...components, ...config, ...influencer, ...send, ...calledOrder, ...exchangeReturn, ...lookups.filter(row => !(prior && row.collection === prior.collection && row.id === prior.id))] };
 }
 
-export function visibleWorkspace(user: User, context: WorkspaceContext) {
+export function visibleWorkspace(person: User, context: WorkspaceContext) {
+  // Someone with people reporting to them sees and plans for their whole line (see getScope).
+  const user = withTeamLead(person, context.users);
   const snapshot: WorkspaceSnapshot = {};
   const versions: WorkspaceVersions = {};
   for (const collection of WORKSPACE_COLLECTIONS) { snapshot[collection] = []; versions[collection] = {}; }
@@ -195,12 +197,13 @@ export function visibleWorkspace(user: User, context: WorkspaceContext) {
   const rosterFeatures = ['settings', 'staff_scorecards', 'tasks', 'gps_tracking', 'beat_plans', 'orderflow', 'attendance'].filter((feature) => hasAccess(user, feature));
   const allRoster = isSuperAdmin(user) || rosterFeatures.some((feature) => getScope(user, feature) === 'ALL');
   const teamRoster = rosterFeatures.some((feature) => getScope(user, feature) === 'TEAM');
-  const usersWithFlags = context.users.map((entry) => ({ ...entry, fieldOfficer: isFieldOfficer(entry) }));
+  const usersWithFlags = context.users.map((entry) => { const lead = { ...entry, leadsTeam: leadsPeople(entry.id, context.users) }; return { ...lead, fieldOfficer: isFieldOfficer(lead) }; });
   const users = usersWithFlags.filter((entry) => entry.id === user.id || allRoster || teamRoster && team.has(entry.id));
   const safeUsers = hasAccess(user, 'settings') ? users : users.map((entry) => entry.id === user.id ? entry : ({
     id: entry.id, fullName: entry.fullName, role: entry.role, active: entry.active, dutyStatus: entry.dutyStatus,
     reportsToId: entry.reportsToId, reportsToIds: entry.reportsToIds, teamIds: entry.teamIds, jobTitle: entry.jobTitle, customPermissions: { _role: entry.customPermissions?._role }, email: '', phone: '', assignedBrands: [],
-    fieldOfficer: isFieldOfficer(entry),
+    fieldOfficer: entry.fieldOfficer,
+    leadsTeam: entry.leadsTeam,
     orderflowAssignable: entry.active !== false && hasAccess(entry, 'orderflow'),
     orderflowBrands: getAssignedBrandCodes(entry).includes('ALL') ? getAssignedBrandCodes(user) : getAssignedBrandCodes(entry).filter(code => getAssignedBrandCodes(user).includes('ALL') || getAssignedBrandCodes(user).includes(code)),
   }));
@@ -358,7 +361,8 @@ async function appendAudit(user: User, mutation: WorkspaceMutation, created: boo
   if (error) console.error('[Workspace] Audit record could not be saved:', error.code);
 }
 
-export function prepareRecordData(user: User, mutation: WorkspaceMutation, prior: StoredWorkspaceRecord | undefined | null, context: WorkspaceContext) {
+export function prepareRecordData(person: User, mutation: WorkspaceMutation, prior: StoredWorkspaceRecord | undefined | null, context: WorkspaceContext) {
+  const user = withTeamLead(person, context.users);
   if (!mutation.data) return;
   // Someone who could not see a detail cannot change it: put the stored value back first.
   mutation.data = { ...restoreRedacted(mutation.collection, mutation.data, prior?.data, user), createdById: prior?.created_by || user.id };
@@ -744,7 +748,8 @@ export async function syncCustomersForPhones(user: User, phones: string[], refer
 }
 
 
-export async function saveWorkspaceMutation(user: User, input: unknown, suppliedContext?: WorkspaceContext): Promise<{ version: number; assigned?: Record<string, string | undefined> }> {
+export async function saveWorkspaceMutation(person: User, input: unknown, suppliedContext?: WorkspaceContext): Promise<{ version: number; assigned?: Record<string, string | undefined> }> {
+  let user = person;
   validateWorkspaceMutation(input);
   const mutation = input;
   const { data: previous, error: readError } = await supabaseAdmin.from('workspace_records').select('*').eq('collection', mutation.collection).eq('id', mutation.id).maybeSingle();
@@ -757,6 +762,7 @@ export async function saveWorkspaceMutation(user: User, input: unknown, supplied
   }
   const storeCollection = (STORE_COLLECTIONS as readonly string[]).includes(mutation.collection);
   const context = suppliedContext || (storeCollection && mutation.operation === 'delete' ? await readWorkspaceContext() : await readMutationContext(mutation, prior));
+  user = withTeamLead(person, context.users);
   if (storeCollection && mutation.operation === 'upsert') {
     const deleted = await supabaseAdmin.from('workspace_records').select('id').eq('collection', 'deletedStores').eq('id', mutation.id).maybeSingle();
     if (deleted.error) throw new WorkspaceError(503, 'Store deletion status could not be checked.');

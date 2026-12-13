@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { forgetTeamLeads } from '@/lib/db/team-lead';
 import { requireAuth } from '@/lib/auth-guard';
 import { isSuperAdmin } from '@/lib/permissions';
 import { isSameOriginRequest } from '@/lib/request-origin';
@@ -37,6 +38,7 @@ export async function PATCH(request: Request) {
     if (error) { console.error('[Hierarchy] Change failed:', error.code); continue; }
     saved.push(change);
   }
+  if (saved.length) forgetTeamLeads();
   if (saved.length) await recordAccessChange(auth.user, 'UPDATE', 'users', 'hierarchy', { reportingChanges: saved.length, people: saved.slice(0, 20).map((change) => people.find((person) => person.id === change.id)?.fullName) });
   if (saved.length < changes.length) return failure(`${saved.length} of ${changes.length} changes were saved. Refresh and set the rest again.`, 503);
   return NextResponse.json({ success: true, data: saved }, { headers: { 'Cache-Control': 'private, no-store' } });

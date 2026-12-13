@@ -1,4 +1,5 @@
 import { makesLoop } from '@/lib/team';
+import { forgetTeamLeads } from '@/lib/db/team-lead';
 import { isSameOriginRequest } from '@/lib/request-origin';
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
@@ -99,6 +100,7 @@ async function save(request: Request, creating: boolean) {
       name: patch.full_name || before?.fullName, role: patch.custom_permissions?._role?.name || (patch.is_super_admin ? 'Super Admin' : null),
       oneOffChanges: Object.keys(patch.custom_permissions?._overrides || {}).length,
     });
+    forgetTeamLeads();
     const response = NextResponse.json({ success: true, data: mapStoredUser(result.data) }, { status: creating ? 201 : 200 });
     // A new password ends every session opened with the old one, including this admin's own when they change theirs; keep this one going.
     const secret = getAuthSessionSecret();

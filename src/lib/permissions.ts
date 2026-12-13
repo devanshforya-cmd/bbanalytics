@@ -420,6 +420,8 @@ export function getScope(user: UserWithPermissions | null | undefined, feature: 
   if (!user) return 'OWN';
   if (isSuperAdmin(user)) return 'ALL';
   const perm = getEffectivePermission(user, feature);
+  // A lead (someone with people reporting to them) covers their reporting line wherever the role would show only their own records.
+  if (perm?.scope === 'OWN' && perm.access !== 'HIDDEN' && (user as { leadsTeam?: boolean }).leadsTeam === true) return 'TEAM';
   if (perm?.scope) return perm.scope as 'OWN' | 'TEAM' | 'ALL';
   // Pages with no "whose records" choice (Settings tabs, catalogue lists) cover everything once granted.
   return perm && perm.access !== 'HIDDEN' && isPageKey(feature) ? 'ALL' : 'OWN';

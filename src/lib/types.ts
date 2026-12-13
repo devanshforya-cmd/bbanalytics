@@ -66,6 +66,11 @@ export interface User {
   jobTitle?: string;
   /** Sent by the server: does this person work stores on beat routes? */
   fieldOfficer?: boolean;
+  /**
+   * Worked out from the reporting lines, never saved: does at least one active person report to this person?
+   * Someone who does sees and plans for their whole line wherever their role would otherwise show only their own records.
+   */
+  leadsTeam?: boolean;
 }
 
 export type BrandCategory =
