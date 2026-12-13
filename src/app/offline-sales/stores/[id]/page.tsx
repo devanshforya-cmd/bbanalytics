@@ -1,5 +1,6 @@
 'use client';
 
+import { cleanContactPhone } from '@/lib/phone';
 import { hasCreditLimit } from '@/lib/payment-terms';
 import StoredPhoto from '@/components/common/StoredPhoto';
 import PhotoLightbox from '@/components/common/PhotoLightbox';
@@ -106,7 +107,7 @@ export default function StoreDetailPage() {
   const [showAddContactModal, setShowAddContactModal] = useState(false);
   const [newContactName, setNewContactName] = useState('');
   const [newContactRole, setNewContactRole] = useState<any>('Store Manager');
-  const [newContactPhone, setNewContactPhone] = useState('+977-98');
+  const [newContactPhone, setNewContactPhone] = useState('');
 
   // Lightbox for shelf photos
   const [lightboxPhoto, setLightboxPhoto] = useState<string | null>(null);
@@ -546,7 +547,7 @@ export default function StoreDetailPage() {
                 );
                 setShowAddContactModal(false);
                 setNewContactName('');
-                setNewContactPhone('+977-98');
+                setNewContactPhone('');
                 toast.success(`Contact ${newContactName} added.`);
               }}
               className="space-y-4 pt-4 text-xs"
@@ -585,7 +586,8 @@ export default function StoreDetailPage() {
                   required
                   value={newContactPhone}
                   onChange={(e) => setNewContactPhone(e.target.value)}
-                  placeholder="+977-98XXXXXXXX"
+                  onBlur={() => setNewContactPhone(cleanContactPhone(newContactPhone))}
+                  placeholder="98XXXXXXXX"
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                 />
               </div>

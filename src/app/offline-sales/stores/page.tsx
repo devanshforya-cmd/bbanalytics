@@ -1,4 +1,5 @@
 'use client';
+import { cleanContactPhone } from '@/lib/phone';
 import { dispatchAsStoreOrder } from '@/lib/store-records';
 
 import NumberInput from '@/components/common/NumberInput';
@@ -104,7 +105,7 @@ export default function StoresPage() {
   } | null>(null);
   const [newContactName, setNewContactName] = useState('');
   const [newContactRole, setNewContactRole] = useState<ContactRole>('Accounts / Cheque');
-  const [newContactPhone, setNewContactPhone] = useState('+977-98');
+  const [newContactPhone, setNewContactPhone] = useState('');
 
   // Add Store Modals
   const [showFieldAddModal, setShowFieldAddModal] = useState(false);
@@ -1091,6 +1092,7 @@ export default function StoresPage() {
                             updated[idx].phone = e.target.value;
                             setFieldContacts(updated);
                           }}
+                          onBlur={() => setFieldContacts((list) => list.map((entry, at) => (at === idx ? { ...entry, phone: cleanContactPhone(entry.phone) } : entry)))}
                           className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
                         />
                       </div>
@@ -1324,6 +1326,7 @@ export default function StoresPage() {
                       placeholder="98XXXXXXXX"
                       value={adminContactPhone}
                       onChange={(e) => setAdminContactPhone(e.target.value)}
+                      onBlur={() => setAdminContactPhone(cleanContactPhone(adminContactPhone))}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200"
                     />
                   </div>
@@ -1675,7 +1678,9 @@ export default function StoresPage() {
                     type="tel"
                     required
                     value={newContactPhone}
+                    placeholder="98XXXXXXXX"
                     onChange={(e) => setNewContactPhone(e.target.value)}
+                    onBlur={() => setNewContactPhone(cleanContactPhone(newContactPhone))}
                     className="w-full rounded-xl border border-slate-200 px-3 py-2"
                   />
                 </div>

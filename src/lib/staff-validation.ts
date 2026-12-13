@@ -48,6 +48,13 @@ export function staffPatch(body: Record<string, any>, creating: boolean): Record
     patch.reports_to_id = body.reportsToId || null;
     patch.reports_to_ids = body.reportsToId ? [body.reportsToId] : [];
   }
+  if (body.storeAccess !== undefined) {
+    const access = body.storeAccess;
+    if (access && access.mode === 'ALL') patch.store_access = { mode: 'ALL' };
+    else if (access && access.mode === 'SELECTED' && Array.isArray(access.ids) && access.ids.length >= 1 && access.ids.length <= 3000
+      && access.ids.every((id: unknown) => typeof id === 'string' && /^[A-Za-z0-9_:.-]{1,180}$/.test(id))) patch.store_access = { mode: 'SELECTED', ids: [...new Set(access.ids as string[])] };
+    else throw new Error('Pick at least one store or branch, or choose all stores.');
+  }
   if (body.jobTitle !== undefined) {
     if (body.jobTitle !== null && typeof body.jobTitle !== 'string') throw new Error('Enter a valid job title.');
     patch.job_title = String(body.jobTitle || '').trim().replace(/\s+/g, ' ').slice(0, 60) || null;

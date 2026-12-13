@@ -4,50 +4,34 @@ import React, { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { db } from '@/lib/db/db-service';
 import type { StoreAccess } from '@/lib/team';
+import { buildStoreTree, descendantIds, type StoreNode, type StoreTree } from '@/lib/store-tree';
 
-interface Node { id: string; name: string; sub: string; kind: 'chain' | 'outlet' | 'store'; children: Node[] }
+type Node = StoreNode;
 
 const KIND_LABEL: Record<Node['kind'], string> = { chain: 'Distributor / chain', outlet: 'Branch', store: 'Store' };
 
-function buildTree(): { chains: Node[]; independent: Node[]; total: number } {
-  const distributors = db.getDistributors();
-  const chains = new Map<string, Node>();
-  for (const d of distributors) chains.set(d.id, { id: d.id, name: d.name, sub: [d.type, d.city].filter(Boolean).join(' · '), kind: 'chain', children: [] });
-  const roots: Node[] = [];
-  for (const d of distributors) {
-    const node = chains.get(d.id)!;
-    const parent = d.parentDistributorId ? chains.get(d.parentDistributorId) : undefined;
-    if (parent && parent !== node) parent.children.push(node); else roots.push(node);
-  }
-  let total = chains.size;
-  for (const b of db.getBranches()) {
-    const parent = chains.get(b.distributorId);
-    const node: Node = { id: b.id, name: b.name, sub: [b.area, b.city].filter(Boolean).join(', '), kind: 'outlet', children: [] };
-    total += 1;
-    if (parent) parent.children.push(node); else roots.push(node);
-  }
-  const independent: Node[] = [];
-  for (const r of db.getRetailers()) {
-    const parent = r.distributorId ? chains.get(r.distributorId) : undefined;
-    const node: Node = { id: r.id, name: r.name, sub: [r.area, r.city].filter(Boolean).join(', '), kind: 'store', children: [] };
-    total += 1;
-    if (parent) parent.children.push(node); else independent.push(node);
-  }
-  const byName = (a: Node, b: Node) => a.name.localeCompare(b.name);
-  const sortAll = (nodes: Node[]) => { nodes.sort(byName); nodes.forEach((n) => sortAll(n.children)); };
-  sortAll(roots); independent.sort(byName);
-  return { chains: roots, independent, total };
-}
+function buildTree(): StoreTree { return buildStoreTree(db.getDistributors(), db.getBranches(), db.getRetailers()); }
 
-function descendantIds(node: Node, out: string[] = []): string[] {
-  for (const child of node.children) { out.push(child.id); descendantIds(child, out); }
-  return out;
-}
 const matches = (node: Node, q: string): boolean => node.name.toLowerCase().includes(q) || node.sub.toLowerCase().includes(q) || node.children.some((child) => matches(child, q));
 const countNodes = (node: Node): number => 1 + node.children.reduce((sum, child) => sum + countNodes(child), 0);
 
-/** Which stores and branches a team can see: everything, or only the ones ticked here. Ticking a chain covers everything under it. */
-export default function TeamStorePicker({ value, onChange }: { value: StoreAccess; onChange: (next: StoreAccess) => void }) {
+export interface StorePickerLabels {
+  legend?: string;
+  allTitle?: string;
+  allHint?: string;
+  pickedTitle?: string;
+  pickedHint?: string;
+  footnote?: string;
+  radioName?: string;
+}
+
+/**
+ * Which stores and branches someone can see: everything, or only the ones ticked here. Ticking a chain covers everything under it.
+ * `hideModeChoice` drops the All / Only-these radio and always shows the list. `showOfficer` adds who looks after each store.
+ */
+export default function TeamStorePicker({ value, onChange, labels = {}, hideModeChoice = false, showOfficer = false, officerHighlightId }: {
+  value: StoreAccess; onChange: (next: StoreAccess) => void; labels?: StorePickerLabels; hideModeChoice?: boolean; showOfficer?: boolean; officerHighlightId?: string;
+}) {
   const tree = useMemo(buildTree, []);
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -94,6 +78,7 @@ export default function TeamStorePicker({ value, onChange }: { value: StoreAcces
             <span className="min-w-0">
               <span className="block truncate text-xs font-semibold text-slate-800">{node.name}</span>
               <span className="block truncate text-[11px] text-slate-500">{KIND_LABEL[node.kind]}{node.sub ? ` · ${node.sub}` : ''}{hasChildren ? ` · ${countNodes(node) - 1} under it` : ''}{inherited ? ' · included with the chain above' : ''}</span>
+              {showOfficer && node.kind !== 'chain' && <span className={`block truncate text-[11px] ${node.officerId && node.officerId === officerHighlightId ? 'text-emerald-700' : node.officerId ? 'text-amber-700' : 'text-slate-400'}`}>{node.officerId ? `Assigned to ${node.officerName || 'someone'}` : 'Not assigned to anyone'}</span>}
             </span>
           </label>
         </div>
@@ -107,17 +92,17 @@ export default function TeamStorePicker({ value, onChange }: { value: StoreAcces
 
   return (
     <fieldset>
-      <legend className="font-medium text-slate-800">Which stores and branches can this team see?</legend>
-      <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
+      {!hideModeChoice && <legend className="font-medium text-slate-800">{labels.legend ?? 'Which stores and branches can this team see?'}</legend>}
+      {!hideModeChoice && <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
         <label className={`flex cursor-pointer items-start gap-2 rounded-xl border p-3 ${value.mode === 'ALL' ? 'border-blue-500 bg-blue-50' : 'border-slate-200'}`}>
-          <input type="radio" name="team-store-access" checked={value.mode === 'ALL'} onChange={() => onChange({ mode: 'ALL' })} className="mt-0.5" />
-          <span><span className="block text-xs font-semibold text-slate-900">All stores and branches</span><span className="block text-[11px] text-slate-600">No limit from the team. Their role still decides what they can do.</span></span>
+          <input type="radio" name={labels.radioName ?? 'team-store-access'} checked={value.mode === 'ALL'} onChange={() => onChange({ mode: 'ALL' })} className="mt-0.5" />
+          <span><span className="block text-xs font-semibold text-slate-900">{labels.allTitle ?? 'All stores and branches'}</span><span className="block text-[11px] text-slate-600">{labels.allHint ?? 'No limit from the team. Their role still decides what they can do.'}</span></span>
         </label>
         <label className={`flex cursor-pointer items-start gap-2 rounded-xl border p-3 ${value.mode === 'SELECTED' ? 'border-blue-500 bg-blue-50' : 'border-slate-200'}`}>
-          <input type="radio" name="team-store-access" checked={value.mode === 'SELECTED'} onChange={() => onChange({ mode: 'SELECTED', ids: value.mode === 'SELECTED' ? value.ids : [] })} className="mt-0.5" />
-          <span><span className="block text-xs font-semibold text-slate-900">Only the ones I pick</span><span className="block text-[11px] text-slate-600">The team sees these stores, their visits, orders, cheques and stock, and nothing from the rest.</span></span>
+          <input type="radio" name={labels.radioName ?? 'team-store-access'} checked={value.mode === 'SELECTED'} onChange={() => onChange({ mode: 'SELECTED', ids: value.mode === 'SELECTED' ? value.ids : [] })} className="mt-0.5" />
+          <span><span className="block text-xs font-semibold text-slate-900">{labels.pickedTitle ?? 'Only the ones I pick'}</span><span className="block text-[11px] text-slate-600">{labels.pickedHint ?? 'The team sees these stores, their visits, orders, cheques and stock, and nothing from the rest.'}</span></span>
         </label>
-      </div>
+      </div>}
 
       {value.mode === 'SELECTED' && (
         <div className="mt-3">
@@ -126,7 +111,7 @@ export default function TeamStorePicker({ value, onChange }: { value: StoreAcces
             <span className="text-[11px] font-semibold text-slate-700" aria-live="polite">{covered.size} covered</span>
             {selected.size > 0 && <button type="button" onClick={() => onChange({ mode: 'SELECTED', ids: [] })} className="text-[11px] font-semibold text-rose-700 hover:underline">Clear</button>}
           </div>
-          {selected.size === 0 && <p className="mt-1.5 text-[11px] text-amber-700">Pick at least one store or branch, or choose All stores and branches.</p>}
+          {selected.size === 0 && !hideModeChoice && <p className="mt-1.5 text-[11px] text-amber-700">Pick at least one store or branch, or choose All stores and branches.</p>}
           <div className="mt-2 max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white">
             {empty ? <p className="px-3 py-3 text-xs text-slate-500">There are no stores yet.</p> : (
               <>
@@ -142,7 +127,7 @@ export default function TeamStorePicker({ value, onChange }: { value: StoreAcces
               </>
             )}
           </div>
-          <p className="mt-1.5 text-[11px] text-slate-500">Tick a distributor or chain to include everything under it, now and later. Tick single branches or stores to include only those. A person in several teams sees what all of their limited teams cover together.</p>
+          <p className="mt-1.5 text-[11px] text-slate-500">{labels.footnote ?? 'Tick a distributor or chain to include everything under it, now and later. Tick single branches or stores to include only those. A person in several teams sees what all of their limited teams cover together.'}</p>
         </div>
       )}
     </fieldset>

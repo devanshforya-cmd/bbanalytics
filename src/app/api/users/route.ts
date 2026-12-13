@@ -37,6 +37,8 @@ async function save(request: Request, creating: boolean) {
     const level = body.adminLevel;
     delete body.adminLevel;
     if (level !== undefined && !['NONE', 'ALL', 'D2C', 'B2B'].includes(level)) return failure('Choose a valid admin level.');
+    // Administrators see every store: a personal store list does not apply to them.
+    if (level === 'ALL' || level === 'D2C' || level === 'B2B') body.storeAccess = { mode: 'ALL' };
     if (level === 'ALL') body.isSuperAdmin = true;
     else if (level === 'D2C' || level === 'B2B') {
       body.isSuperAdmin = false; body.roleId = divisionRole(level).id; body.accessOverrides = {}; body.assignedBrands = ['ALL'];

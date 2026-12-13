@@ -33,6 +33,7 @@ import { db } from '@/lib/db/db-service';
 import { createUser as apiCreateUser, updateUser as apiUpdateUser, fetchUsersFromSupabase } from '@/lib/db/users-service';
 import { createRole, fetchRoles } from '@/lib/db/roles-service';
 import { fetchTeams, updateTeam } from '@/lib/db/teams-service';
+import { suggestPassword } from '@/lib/password-suggest';
 import { getBrands } from '@/lib/db/brands-service';
 import { toast } from '@/components/common/Toast';
 import { confirmAction } from '@/components/common/confirm';
@@ -40,6 +41,9 @@ import AccessGrid from '@/components/access/AccessGrid';
 import MenuPreview from '@/components/access/MenuPreview';
 import RolesManager from '@/components/access/RolesManager';
 import TeamsManager from '@/components/access/TeamsManager';
+import HierarchyView from '@/components/access/HierarchyView';
+import PersonStores, { type PersonStoresValue } from '@/components/access/PersonStores';
+import { assignedTo, buildStoreTree, planOfficerChange } from '@/lib/store-tree';
 
 /** The role a person is in, and their own access map, read from what is stored on them. */
 function accessOf(user: User): { roleId: string; access: AccessMap } {
@@ -63,7 +67,7 @@ export default function StaffManagement() {
   const [jobTitle, setJobTitle] = useState('');
   const [managerSearch, setManagerSearch] = useState('');
   const [assignedTerritory, setAssignedTerritory] = useState('Kathmandu Valley');
-  const [view, setView] = useState<'PEOPLE' | 'ROLES' | 'TEAMS'>('PEOPLE');
+  const [view, setView] = useState<'PEOPLE' | 'ROLES' | 'TEAMS' | 'HIERARCHY'>('PEOPLE');
   const [teams, setTeams] = useState<StaffTeam[]>([]);
   const [teamsError, setTeamsError] = useState('');
   const [personTeamIds, setPersonTeamIds] = useState<string[]>([]);
@@ -79,6 +83,7 @@ export default function StaffManagement() {
   const divisionAdmin = adminLevel === 'D2C' || adminLevel === 'B2B';
   const [brandCodes, setBrandCodes] = useState<string[]>(['ALL']);
   const [showAccess, setShowAccess] = useState(false);
+  const [personStores, setPersonStores] = useState<PersonStoresValue>({ ids: [], assign: true, hideOthers: false });
   const [saving, setSaving] = useState(false);
   const activeBrands = getBrands('ACTIVE');
   const role = roles.find((entry) => entry.id === roleId);
@@ -181,6 +186,29 @@ export default function StaffManagement() {
     setPersonAccess(next ? normalizeAccessMap(next.permissions) : {});
   };
 
+  const useSuggestedPassword = () => {
+    try { setStaffPassword(suggestPassword()); setShowPassword(true); }
+    catch { toast.error('Could not make a password here.', 'Type one of at least 16 characters instead.'); }
+  };
+  const copyPassword = async () => {
+    try { await navigator.clipboard.writeText(staffPassword); toast.success('Password copied.', 'Share it with them privately.'); }
+    catch { toast.error('Could not copy it.', 'Select the password and copy it by hand.'); }
+  };
+
+  /** Make this person the assigned officer of what was ticked, and release what is no longer ticked. Returns a short summary for the toast. */
+  const applyStoreAssignments = (personId: string, personName: string): string => {
+    if (adminLevel !== 'NONE' || !personStores.assign) return '';
+    const plan = planOfficerChange(personId, personStores.ids, buildStoreTree(db.getDistributors(), db.getBranches(), db.getRetailers()));
+    const mine = { assignedOfficerId: personId, assignedOfficerName: personName };
+    const none = { assignedOfficerId: '', assignedOfficerName: '' };
+    for (const id of plan.assignBranchIds) db.updateBranch(id, mine);
+    for (const id of plan.assignRetailerIds) db.updateRetailer(id, mine);
+    for (const id of plan.releaseIds) { if (!db.updateBranch(id, none)) db.updateRetailer(id, none); }
+    const assigned = plan.assignBranchIds.length + plan.assignRetailerIds.length;
+    if (!assigned && !plan.releaseIds.length) return '';
+    return `${assigned ? `${assigned} ${assigned === 1 ? 'store' : 'stores'} assigned` : ''}${assigned && plan.releaseIds.length ? ', ' : ''}${plan.releaseIds.length ? `${plan.releaseIds.length} released` : ''}.`;
+  };
+
   const openCreateModal = () => {
     setEditingUser(null);
     setStaffName('');
@@ -194,6 +222,7 @@ export default function StaffManagement() {
     setBrandCodes(['ALL']);
     setShowAccess(false);
     setPersonTeamIds([]); setCopyFromId(''); setNewRoleName(null);
+    setPersonStores({ ids: [], assign: true, hideOthers: false });
     const first = roles[0];
     setRoleId(first?.id || '');
     setPersonAccess(first ? normalizeAccessMap(first.permissions) : {});
@@ -218,6 +247,10 @@ export default function StaffManagement() {
     setBrandCodes(Array.isArray(u.assignedBrands) && u.assignedBrands.length ? u.assignedBrands as string[] : ['ALL']);
     setShowAccess(!current.roleId && !builtIn);
     setPersonTeamIds(defaultTeamIds(level, u.id)); setCopyFromId(''); setNewRoleName(null);
+    // What is theirs today: the stores they are limited to, plus every branch and store assigned to them.
+    const mine = assignedTo(u.id, buildStoreTree(db.getDistributors(), db.getBranches(), db.getRetailers()));
+    const limited = u.storeAccess?.mode === 'SELECTED' ? u.storeAccess.ids : [];
+    setPersonStores({ ids: [...new Set([...limited, ...mine])], assign: true, hideOthers: limited.length > 0 });
     setShowAddStaffModal(true);
   };
 
@@ -251,8 +284,13 @@ export default function StaffManagement() {
       toast.error('Choose at least one brand, or All brands.');
       return;
     }
+    if (adminLevel === 'NONE' && personStores.hideOthers && personStores.ids.length === 0) {
+      toast.error('Pick at least one store for this person, or untick "Hide every other store".');
+      return;
+    }
     // The server works out the final access from the role and these one-off changes.
     const access = {
+      storeAccess: adminLevel === 'NONE' && personStores.hideOthers && personStores.ids.length ? { mode: 'SELECTED' as const, ids: personStores.ids } : { mode: 'ALL' as const },
       adminLevel,
       isSuperAdmin: makeSuperAdmin,
       roleId: adminLevel !== 'NONE' ? null : (roleId || null),
@@ -268,7 +306,8 @@ export default function StaffManagement() {
         } as Partial<User>);
         db.updateUser(editingUser.id, saved);
         await syncTeams(editingUser.id);
-        toast.success(`Saved ${cleanName}.`, editingUser.id === db.getCurrentUser().id ? undefined : 'Their menu updates the next time their app refreshes.');
+        const assignedNote = applyStoreAssignments(editingUser.id, cleanName);
+        toast.success(`Saved ${cleanName}.`, assignedNote || (editingUser.id === db.getCurrentUser().id ? undefined : 'Their menu updates the next time their app refreshes.'));
       } else {
         const saved = await apiCreateUser({
           id: `user_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, fullName: cleanName, email: cleanEmail, phone: cleanPhone,
@@ -276,7 +315,8 @@ export default function StaffManagement() {
         } as unknown as User);
         db.addNewUser(saved);
         await syncTeams(saved.id);
-        toast.success(`Created ${cleanName}'s account.`, 'They can sign in now.');
+        const assignedNote = applyStoreAssignments(saved.id, cleanName);
+        toast.success(`Created ${cleanName}'s account.`, assignedNote ? `They can sign in now. ${assignedNote}` : 'They can sign in now.');
       }
 
       setShowAddStaffModal(false);
@@ -310,10 +350,10 @@ export default function StaffManagement() {
   return (
     <div className="space-y-6">
       <div role="tablist" aria-label="Staff and roles" className="inline-flex rounded-xl bg-slate-200/70 p-1 text-sm font-semibold">
-        {(['PEOPLE', 'ROLES', 'TEAMS'] as const).map((tab) => (
+        {(['PEOPLE', 'ROLES', 'TEAMS', 'HIERARCHY'] as const).map((tab) => (
           <button key={tab} type="button" role="tab" aria-selected={view === tab} onClick={() => setView(tab)}
             className={`rounded-lg px-4 py-1.5 transition ${view === tab ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>
-            {tab === 'PEOPLE' ? `People (${users.length})` : tab === 'ROLES' ? `Roles (${roles.length})` : `Teams (${teams.length})`}
+            {tab === 'PEOPLE' ? `People (${users.length})` : tab === 'ROLES' ? `Roles (${roles.length})` : tab === 'TEAMS' ? `Teams (${teams.length})` : 'Hierarchy'}
           </button>
         ))}
       </div>
@@ -321,6 +361,9 @@ export default function StaffManagement() {
       {view === 'ROLES' ? <RolesManager roles={roles} people={users} onChanged={() => { refreshRoles(); refreshUsers(); }} /> : view === 'TEAMS' ? <>
         {teamsError && <p className="rounded-xl bg-rose-50 px-4 py-2 text-sm text-rose-800">{teamsError}</p>}
         <TeamsManager teams={teams} people={users} onChanged={() => { refreshTeams(); refreshUsers(); }} />
+      </> : view === 'HIERARCHY' ? <>
+        {teamsError && <p className="rounded-xl bg-rose-50 px-4 py-2 text-sm text-rose-800">{teamsError}</p>}
+        <HierarchyView people={users} teams={teams} />
       </> : <>
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
@@ -376,6 +419,7 @@ export default function StaffManagement() {
                               {memberRole?.name || (isResolvedAccess(stored) ? (stored._role?.name || 'No role') : 'Old permissions')}
                             </span>
                             {changes > 0 && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Custom · {changes}</span>}
+                            {u.storeAccess?.mode === 'SELECTED' && <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">Only {u.storeAccess.ids.length} {u.storeAccess.ids.length === 1 ? 'store or chain' : 'stores or chains'}</span>}
                           </>
                         );
                       })()}
@@ -547,6 +591,13 @@ export default function StaffManagement() {
                         Password must be at least 16 characters
                       </p>
                     )}
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <button type="button" onClick={useSuggestedPassword} className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-800 hover:bg-blue-100">
+                        <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />{staffPassword ? 'Suggest another' : 'Suggest an easy password'}
+                      </button>
+                      {staffPassword.length >= 16 && <button type="button" onClick={copyPassword} className="text-xs font-semibold text-blue-700 hover:underline">Copy</button>}
+                      <span className="text-[11px] text-slate-500">Three plain words and a number, easy to say, type and remember.</span>
+                    </div>
                   </div>
                   <div>
                     <label htmlFor="staff-job-title" className="block font-bold text-slate-700 mb-1">Job title <span className="font-normal text-slate-500">(optional)</span></label>
@@ -583,7 +634,7 @@ export default function StaffManagement() {
                         </ul>
                       );
                     })()}
-                    <p className="mt-1 text-[11px] text-slate-500">Each manager sees this person&apos;s work wherever their role covers &quot;their team&quot;.</p>
+                    <p className="mt-1 text-[11px] text-slate-500">Each manager sees this person&apos;s work wherever their role covers &quot;their team&quot;. To set reporting for a whole team at once, use Reporting inside a team in the Teams tab; the Hierarchy tab shows the result.</p>
                   </div>
                   <div className="sm:col-span-2">
                     <span className="block font-bold text-slate-700 mb-1">Teams <span className="font-normal text-slate-500">(optional)</span></span>
@@ -689,6 +740,8 @@ export default function StaffManagement() {
                         </div>
                       </fieldset>
                     </div>
+
+                    <PersonStores personId={editingUser?.id} personName={staffName} value={personStores} onChange={setPersonStores} />
 
                     <div className="rounded-2xl border border-slate-200">
                       <button type="button" onClick={() => setShowAccess(!showAccess)} aria-expanded={showAccess} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left">

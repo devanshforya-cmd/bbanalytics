@@ -1,3 +1,4 @@
+import { cleanContactPhone, cleanStorePhones } from '@/lib/phone';
 import { MANUAL_ORDER_STATUSES, type ManualOrderStatus } from '../order-status';
 import { validateCampaign } from '../offers';
 import { isOtherReason, failureReasonLabel } from '../failure-reason';
@@ -1293,11 +1294,11 @@ export class DatabaseService {
   public addDistributor(
     dist: Omit<Distributor, 'id' | 'contacts'> & { contacts?: VendorContact[] }
   ): Distributor {
-    const newDist: Distributor = {
+    const newDist: Distributor = cleanStorePhones({
       ...dist,
       id: this.generateId('dist'),
       contacts: dist.contacts || [],
-    };
+    });
     this.distributors.unshift(newDist);
     this.logActivity('CREATED_DISTRIBUTOR', 'DISTRIBUTOR', newDist.id, { name: newDist.name });
     this.persistState();
@@ -1314,11 +1315,11 @@ export class DatabaseService {
   public addBranch(
     branch: Omit<Branch, 'id' | 'contacts'> & { contacts?: VendorContact[] }
   ): Branch {
-    const newBranch: Branch = {
+    const newBranch: Branch = cleanStorePhones({
       ...branch,
       id: this.generateId('br'),
       contacts: branch.contacts || [],
-    };
+    });
     this.branches.unshift(newBranch);
     this.logActivity('CREATED_BRANCH', 'BRANCH', newBranch.id, { name: newBranch.name });
     this.persistState();
@@ -1332,11 +1333,11 @@ export class DatabaseService {
   public addRetailer(
     ret: Omit<Retailer, 'id' | 'contacts'> & { contacts?: VendorContact[] }
   ): Retailer {
-    const newRetailer: Retailer = {
+    const newRetailer: Retailer = cleanStorePhones({
       ...ret,
       id: this.generateId('ret'),
       contacts: ret.contacts || [],
-    };
+    });
     this.retailers.unshift(newRetailer);
 
     // Also add to today's beat if assigned to current officer
@@ -1371,7 +1372,7 @@ export class DatabaseService {
   public updateRetailer(id: string, updates: Partial<Retailer>): Retailer | null {
     const idx = this.retailers.findIndex((r) => r.id === id);
     if (idx === -1) return null;
-    this.retailers[idx] = { ...this.retailers[idx], ...updates };
+    this.retailers[idx] = cleanStorePhones({ ...this.retailers[idx], ...updates });
     this.persistState();
     return this.retailers[idx];
   }
@@ -1390,7 +1391,7 @@ export class DatabaseService {
   public updateDistributor(id: string, updates: Partial<Distributor>): Distributor | null {
     const idx = this.distributors.findIndex((d) => d.id === id);
     if (idx === -1) return null;
-    this.distributors[idx] = { ...this.distributors[idx], ...updates };
+    this.distributors[idx] = cleanStorePhones({ ...this.distributors[idx], ...updates });
     this.persistState();
     return this.distributors[idx];
   }
@@ -1409,7 +1410,7 @@ export class DatabaseService {
   public updateBranch(id: string, updates: Partial<Branch>): Branch | null {
     const idx = this.branches.findIndex((b) => b.id === id);
     if (idx === -1) return null;
-    this.branches[idx] = { ...this.branches[idx], ...updates };
+    this.branches[idx] = cleanStorePhones({ ...this.branches[idx], ...updates });
     this.persistState();
     return this.branches[idx];
   }
@@ -1656,6 +1657,8 @@ export class DatabaseService {
   ): VendorContact {
     const newContact: VendorContact = {
       ...contact,
+      phone: cleanContactPhone(contact.phone),
+      ...(contact.alternatePhone ? { alternatePhone: cleanContactPhone(contact.alternatePhone) } : {}),
       id: this.generateId('cnt'),
       storeId: entityType !== 'BRANCH' ? entityId : undefined,
       branchId: entityType === 'BRANCH' ? entityId : undefined,

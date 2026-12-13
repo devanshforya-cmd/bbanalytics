@@ -37,7 +37,7 @@ export function teamIdsByPerson(teams: { id: string; memberIds: string[] }[]): M
   return result;
 }
 
-type AdminPerson = Person & { is_super_admin?: boolean | null; isSuperAdmin?: boolean | null; active?: boolean; customPermissions?: { _role?: { id?: string } | null } | null };
+type AdminPerson = Person & { storeAccess?: StoreAccess | null; is_super_admin?: boolean | null; isSuperAdmin?: boolean | null; active?: boolean; customPermissions?: { _role?: { id?: string } | null } | null };
 
 /**
  * Teams as they work: the people added by hand, plus every administrator (Super Admin, D2C or B2B
@@ -56,14 +56,19 @@ export function withAdmins<T extends { id: string; memberIds: string[]; division
 }
 
 /**
- * The stores a person is limited to by their teams, or null when no team limits them.
- * Limited only when they are in at least one team by hand, every one of those teams lists specific
- * stores, and they are not an administrator. Several limited teams add up.
+ * The stores a person is limited to, or null when nothing limits them. Administrators are never limited.
+ *  - A personal list ("Only these stores", set on the person) always limits them: their list plus the
+ *    stores of every limited team they are in. A team set to All stores does not lift it.
+ *  - Without a personal list they are limited only when they are in at least one team by hand and every
+ *    one of those teams lists specific stores. Several limited teams add up.
  */
 export function storeLimitFor(personId: string, teams: StaffTeam[], people: AdminPerson[]): string[] | null {
   const person = people.find((entry) => entry.id === personId);
   if (!person || adminDivisionOf(person)) return null;
   const mine = teams.filter((team) => team.memberIds.includes(personId));
+  if (person.storeAccess?.mode === 'SELECTED' && person.storeAccess.ids.length) {
+    return [...new Set([...person.storeAccess.ids, ...mine.flatMap((team) => (team.storeAccess?.mode === 'SELECTED' ? team.storeAccess.ids : []))])];
+  }
   if (!mine.length) return null;
   if (mine.some((team) => !team.storeAccess || team.storeAccess.mode !== 'SELECTED')) return null;
   return [...new Set(mine.flatMap((team) => (team.storeAccess as { ids: string[] }).ids))];

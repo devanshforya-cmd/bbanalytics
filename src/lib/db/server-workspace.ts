@@ -35,7 +35,7 @@ export class WorkspaceError extends Error {
   constructor(public status: number, message: string, public currentVersion?: number, public details?: Record<string, unknown>) { super(message); }
 }
 
-const USER_COLUMNS = 'id,full_name,name,email,phone,role,is_super_admin,duty_status,is_active,assigned_brands,territory,assigned_territory,reports_to_id,reports_to_ids,job_title,permissions,custom_permissions,calendar_preference';
+const USER_COLUMNS = 'id,full_name,name,email,phone,role,is_super_admin,duty_status,is_active,assigned_brands,territory,assigned_territory,reports_to_id,reports_to_ids,job_title,permissions,custom_permissions,calendar_preference,store_access';
 
 export function mapStoredUser(row: Record<string, any>): User {
   return {
@@ -44,6 +44,7 @@ export function mapStoredUser(row: Record<string, any>): User {
     dutyStatus: row.duty_status || 'OFFLINE', assignedBrands: row.assigned_brands || [],
     territory: row.territory || row.assigned_territory, reportsToId: row.reports_to_id, reportsToIds: Array.isArray(row.reports_to_ids) ? row.reports_to_ids : row.reports_to_id ? [row.reports_to_id] : [], jobTitle: row.job_title || undefined,
     permissions: row.permissions || {}, customPermissions: row.custom_permissions || {}, calendarPreference: row.calendar_preference || 'BS',
+    ...(row.store_access?.mode === 'SELECTED' && Array.isArray(row.store_access.ids) ? { storeAccess: { mode: 'SELECTED' as const, ids: row.store_access.ids.filter((id: unknown): id is string => typeof id === 'string') } } : {}),
   };
 }
 
@@ -69,16 +70,17 @@ export async function readStoredUsers(): Promise<User[]> {
     if (!data || data.length < 1000) break;
   }
   // Each person carries the named teams they are in, so every "their team's" check sees them.
-  // If teams cannot be read, people simply have no named team (reporting lines still work).
-  try {
-    const teams = await readStoredTeams();
-    // Administrators are in every team they have not been taken out of; store limits come from hand-added members only.
-    const byPerson = teamIdsByPerson(withAdmins(teams, result));
-    for (const user of result) {
-      const ids = byPerson.get(user.id); if (ids) user.teamIds = ids;
-      const limit = storeLimitFor(user.id, teams, result); if (limit) user.storeLimitIds = limit;
-    }
-  } catch (error) { console.error('[Teams] Could not read teams:', error instanceof Error ? error.message : 'unknown'); }
+  // If teams cannot be read, people simply have no named team (reporting lines still work), but a limit
+  // set on the person's own account still applies.
+  let teams: StaffTeam[] = [];
+  try { teams = await readStoredTeams(); }
+  catch (error) { console.error('[Teams] Could not read teams:', error instanceof Error ? error.message : 'unknown'); }
+  // Administrators are in every team they have not been taken out of; team store limits come from hand-added members only.
+  const byPerson = teams.length ? teamIdsByPerson(withAdmins(teams, result)) : new Map<string, string[]>();
+  for (const user of result) {
+    const ids = byPerson.get(user.id); if (ids) user.teamIds = ids;
+    const limit = storeLimitFor(user.id, teams, result); if (limit) user.storeLimitIds = limit;
+  }
   return result;
 }
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { cleanContactPhone } from '@/lib/phone';
 import PaymentTermsField from '@/components/stores/PaymentTermsField';
 import NumberInput from '@/components/common/NumberInput';
 import Portal from '@/components/common/Portal';
@@ -104,7 +105,7 @@ export default function AddOutletModal({ chain, onClose, onSaved }: { chain: Dis
         <SearchSelect label="Field officer" options={officers.map((user) => ({ value: user.id, label: user.fullName, hint: user.role }))} value={officerId} onChange={setOfficerId} allowClear clearLabel="Not assigned yet" placeholder="Search staff" />
         <div className="grid grid-cols-2 gap-3">
           <label className="block font-semibold">Contact name<input value={contactName} onChange={(e) => setContactName(e.target.value)} className={field} /></label>
-          <label className="block font-semibold">Contact phone<input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} inputMode="tel" className={field} /></label>
+          <label className="block font-semibold">Contact phone<input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} onBlur={() => setContactPhone(cleanContactPhone(contactPhone))} placeholder="98XXXXXXXX" inputMode="tel" className={field} /></label>
         </div>
         <BrandPicker brands={brands} value={brandCodes} onChange={setBrandCodes} label="Brands given to this outlet" />
         <div className="space-y-2 rounded-xl border border-slate-200 p-3">
