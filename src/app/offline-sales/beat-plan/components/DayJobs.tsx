@@ -2,7 +2,7 @@
 
 import { deliveryRiders, jobAssignees } from '@/lib/staff-roles';
 import React, { useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { Banknote, FileText, Truck, CheckSquare, Wallet } from 'lucide-react';
 import { db } from '@/lib/db/db-service';
 import { getTodayAd, getTodayBs } from '@/lib/nepali-calendar';

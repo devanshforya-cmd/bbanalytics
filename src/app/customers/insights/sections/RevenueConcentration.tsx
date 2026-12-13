@@ -2,7 +2,7 @@
 
 import Money from '@/components/common/Money';
 import React from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { Customer } from '@/lib/types';
 
 export interface TopSliceItem {

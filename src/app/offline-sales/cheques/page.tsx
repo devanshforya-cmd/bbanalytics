@@ -14,7 +14,7 @@ import DownloadButton from '@/components/common/DownloadButton';
 import { confirmAction } from '@/components/common/confirm';
 import InfoTip from '@/components/common/InfoTip';
 import React, { useState, useEffect, useMemo, Suspense } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { useSearchParams } from 'next/navigation';
 import { db } from '@/lib/db/db-service';
 import { BrandCode, Cheque, ChequeStatus } from '@/lib/types';
@@ -46,7 +46,8 @@ import {
 import PageGuard from '@/components/common/PageGuard';
 import EmptyState from '@/components/common/EmptyState';
 import ConfirmModal from '@/components/common/ConfirmModal';
-import { getScope } from '@/lib/permissions';
+import { canPerform, getScope } from '@/lib/permissions';
+import { canDownload } from '@/lib/download-access';
 import StatusBadge from '@/components/common/StatusBadge';
 import { useSubmitGuard } from '@/hooks/useSubmitGuard';
 
@@ -59,6 +60,10 @@ function ChequesContent() {
   // The workspace may still be loading when the page opens; follow it as it arrives and changes.
   useEffect(() => { const refresh = () => setCheques([...db.getCheques()]); refresh(); window.addEventListener('bb-db-updated', refresh); return () => window.removeEventListener('bb-db-updated', refresh); }, []);
   const [currentUser, setCurrentUser] = useState(() => db.getCurrentUser());
+  // Buttons the person's role does not allow are not drawn at all (no greyed-out leftovers).
+  const canAddCheques = canPerform(currentUser, 'cheque_tracker', 'CREATE');
+  const canEditCheques = canPerform(currentUser, 'cheque_tracker', 'EDIT');
+  const canSelectCheques = canEditCheques || canDownload(currentUser);
   const [searchTerm, setSearchTerm] = useState(searchParam || '');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
@@ -320,13 +325,15 @@ function ChequesContent() {
         </div>
           <DownloadButton datasets={['cheques']} records={{ cheques: filteredCheques } as any} />
 
-        <button
-          onClick={() => setShowAddModal(true)}
-          className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow hover:bg-blue-700 self-start sm:self-auto"
-        >
-          <Plus className="h-4 w-4" />
-          Add cheque
-        </button>
+        {canAddCheques && (
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow hover:bg-blue-700 self-start sm:self-auto"
+          >
+            <Plus className="h-4 w-4" />
+            Add cheque
+          </button>
+        )}
       </div>
 
       {/* KPI Cards */}
@@ -437,7 +444,7 @@ function ChequesContent() {
       </div>
 
       {/* Select All & Selection Count Bar */}
-      <div className="flex items-center justify-between px-1 text-xs">
+      {canSelectCheques && <div className="flex items-center justify-between px-1 text-xs">
         <label className="inline-flex items-center gap-2 cursor-pointer font-semibold text-slate-700 select-none">
           <input
             type="checkbox"
@@ -454,7 +461,7 @@ function ChequesContent() {
             {selectedIds.length} of {filteredCheques.length} selected
           </span>
         )}
-      </div>
+      </div>}
 
       {/* Cheques Grid */}
       {filteredCheques.length === 0 ? (
@@ -486,13 +493,15 @@ function ChequesContent() {
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-start gap-2.5 min-w-0">
-                  <input
-                    type="checkbox"
-                    checked={isSelected}
-                    onClick={(e) => handleToggleSelect(chq.id, e)}
-                    onChange={() => {}}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
-                  />
+                  {canSelectCheques && (
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onClick={(e) => handleToggleSelect(chq.id, e)}
+                      onChange={() => {}}
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
+                    />
+                  )}
                   <div className="min-w-0">
                     <Link
                       href={`/offline-sales/stores/${chq.entityId || encodeURIComponent(chq.storeName)}`}
@@ -619,42 +628,44 @@ function ChequesContent() {
               </div>
 
               {/* Action Buttons */}
-              <div className="rounded-xl border border-slate-200 p-3.5 space-y-2">
-                <div className="font-bold text-slate-800 text-[11px] ">
-                  Update cheque lifecycle step:
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {selectedCheque.status === 'COLLECTED_IN_FIELD' && (
+              {canEditCheques && (
+                <div className="rounded-xl border border-slate-200 p-3.5 space-y-2">
+                  <div className="font-bold text-slate-800 text-[11px] ">
+                    Update cheque lifecycle step:
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {selectedCheque.status === 'COLLECTED_IN_FIELD' && (
+                      <button
+                        onClick={() => setActionType('HANDOVER')}
+                        className="rounded-lg bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-700"
+                      >
+                        Hand over at office
+                      </button>
+                    )}
+
                     <button
-                      onClick={() => setActionType('HANDOVER')}
-                      className="rounded-lg bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-700"
+                      onClick={() => setShowCashedConfirm(true)}
+                      className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
                     >
-                      Hand over at office
+                      Mark as cashed ✓
                     </button>
-                  )}
 
-                  <button
-                    onClick={() => setShowCashedConfirm(true)}
-                    className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
-                  >
-                    Mark as cashed ✓
-                  </button>
+                    <button
+                      onClick={() => setActionType('DELAY')}
+                      className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-800 hover:bg-amber-100"
+                    >
+                      Mark delayed
+                    </button>
 
-                  <button
-                    onClick={() => setActionType('DELAY')}
-                    className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-800 hover:bg-amber-100"
-                  >
-                    Mark delayed
-                  </button>
-
-                  <button
-                    onClick={() => handleUpdateStatus('BOUNCED')}
-                    className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 font-semibold text-rose-800 hover:bg-rose-100"
-                  >
-                    Mark bounced 
-                  </button>
+                    <button
+                      onClick={() => handleUpdateStatus('BOUNCED')}
+                      className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 font-semibold text-rose-800 hover:bg-rose-100"
+                    >
+                      Mark bounced 
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Handover Dialog */}
               {actionType === 'HANDOVER' && (
@@ -905,6 +916,7 @@ function ChequesContent() {
         onClearSelection={handleClearSelection}
         onSelectAll={handleSelectAll}
       >
+        {canEditCheques && <>
         <button
           type="button"
           onClick={handleBulkMarkCashed}
@@ -922,15 +934,18 @@ function ChequesContent() {
           <AlertTriangle className="w-3.5 h-3.5" />
           <span>Escalate selected</span>
         </button>
+        </>}
 
-        <button
-          type="button"
-          onClick={handleBulkExportCSV}
-          className="flex items-center gap-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 px-3 py-1.5 text-xs font-bold text-white shadow transition cursor-pointer"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>Export selected (CSV)</span>
-        </button>
+        {canDownload(currentUser) && (
+          <button
+            type="button"
+            onClick={handleBulkExportCSV}
+            className="flex items-center gap-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 px-3 py-1.5 text-xs font-bold text-white shadow transition cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export selected (CSV)</span>
+          </button>
+        )}
       </BulkActionBar>
 
       {/* FIX 50a: Context-Rich Cheque Cashed Confirmation Modal */}

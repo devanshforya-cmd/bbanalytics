@@ -31,6 +31,11 @@ export function namedTeamIdsOf(person: Person | null | undefined): string[] {
   return person && Array.isArray(person.teamIds) ? [...new Set(person.teamIds.filter((id): id is string => typeof id === 'string' && !!id))] : [];
 }
 
+/** Is this person a member of the named team? */
+export function isInNamedTeam(person: Person | null | undefined, teamId: string): boolean {
+  return namedTeamIdsOf(person).includes(teamId);
+}
+
 /** Every manager a person reports to directly. */
 export function managerIdsOf(person: Person | null | undefined): string[] {
   if (!person) return [];

@@ -2,7 +2,7 @@
 
 import PagedList from '@/components/common/PagedList';
 import React, { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { ClipboardList, Download, Search, ShoppingCart } from 'lucide-react';
 import PageGuard from '@/components/common/PageGuard';
 import DownloadButton from '@/components/common/DownloadButton';

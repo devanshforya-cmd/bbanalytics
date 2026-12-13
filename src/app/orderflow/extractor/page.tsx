@@ -9,11 +9,12 @@ import { productLabel } from '@/lib/sub-brands';
 import ProgressRing, { ButtonRing } from '@/components/common/ProgressRing';
 import InfoTip from '@/components/common/InfoTip';
 import React, { useState, useEffect, useMemo } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { isSellableCombo } from '@/lib/product-catalog';
 import { db } from '@/lib/db/db-service';
 import NepalLocationFields from '@/components/common/NepalLocationFields';
 import { canPerform, d2cAssignees } from '@/lib/permissions';
+import { canDownload } from '@/lib/download-access';
 import { useOrderOptions } from '@/hooks/useOrderOptions';
 import { extractorCSV, followUpDates } from '@/lib/extractor-export';
 import { downloadCSV } from '@/lib/csv';
@@ -592,7 +593,7 @@ Platform: [Instagram / TikTok / WhatsApp / Website / Messenger]`}
                 >
                   {selectedOrderIds.size === extractedOrders.length ? 'Deselect All' : 'Select All'}
                 </button>
-                <button type="button" onClick={() => downloadCSV('\uFEFF' + extractorCSV(extractedOrders, activeCatalogProducts, sourceChannel), `extracted-orders-${getTodayAd()}.csv`)} className="px-3 py-1.5 border border-blue-300 bg-white rounded-lg text-xs font-semibold text-blue-700 hover:bg-blue-50">Download CSV</button>
+                {canDownload(currentUser) && <button type="button" onClick={() => downloadCSV('\uFEFF' + extractorCSV(extractedOrders, activeCatalogProducts, sourceChannel), `extracted-orders-${getTodayAd()}.csv`)} className="px-3 py-1.5 border border-blue-300 bg-white rounded-lg text-xs font-semibold text-blue-700 hover:bg-blue-50">Download CSV</button>}
                 <button
                   onClick={handleDiscardAll}
                   className="px-3 py-1.5 border border-rose-200 bg-white rounded-lg text-xs font-semibold text-rose-700 hover:bg-rose-50"

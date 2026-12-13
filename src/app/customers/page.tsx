@@ -6,8 +6,9 @@ import Portal from '@/components/common/Portal';
 import InfoTip from '@/components/common/InfoTip';
 import DownloadButton from '@/components/common/DownloadButton';
 import React, { useEffect, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { db } from '@/lib/db/db-service';
+import { canPerform } from '@/lib/permissions';
 import PageGuard from '@/components/common/PageGuard';
 import { Customer, CustomerSegment, BrandCode } from '@/lib/types';
 import {
@@ -30,6 +31,9 @@ export default function CustomersPage() {
   const [customers, setCustomers] = useState<Customer[]>(db.getCustomers());
   // The workspace may still be loading when the page opens; follow it as it arrives and changes.
   useEffect(() => { const refresh = () => setCustomers([...db.getCustomers()]); refresh(); window.addEventListener('bb-db-updated', refresh); return () => window.removeEventListener('bb-db-updated', refresh); }, []);
+  const viewer = db.getCurrentUser();
+  const canAddCustomers = canPerform(viewer, 'customers', 'CREATE');
+  const canEditCustomers = canPerform(viewer, 'customers', 'EDIT');
   const [searchTerm, setSearchTerm] = useState('');
   const [segmentFilter, setSegmentFilter] = useState<string>('ALL');
   const [brandFilter, setBrandFilter] = useState<string>('ALL');
@@ -177,14 +181,16 @@ export default function CustomersPage() {
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <DownloadButton datasets={['customers']} records={{ customers: filtered } as any} />
-          <button
-            type="button"
-            onClick={() => setShowAddModal(true)}
-            className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 shadow-sm transition min-h-[40px]"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Onboard customer</span>
-          </button>
+          {canAddCustomers && (
+            <button
+              type="button"
+              onClick={() => setShowAddModal(true)}
+              className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 shadow-sm transition min-h-[40px]"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Onboard customer</span>
+            </button>
+          )}
 
           <Link
             href="/customers/insights"
@@ -309,14 +315,16 @@ export default function CustomersPage() {
                   </td>
                   <td className="py-3 px-4 text-right">
                     <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(c)}
-                        className="inline-flex items-center gap-1 font-semibold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded-lg text-xs transition"
-                      >
-                        <Edit3 className="h-3 w-3" />
-                        <span>Edit</span>
-                      </button>
+                      {canEditCustomers && (
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(c)}
+                          className="inline-flex items-center gap-1 font-semibold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded-lg text-xs transition"
+                        >
+                          <Edit3 className="h-3 w-3" />
+                          <span>Edit</span>
+                        </button>
+                      )}
                       <Link
                         href={`/customers/${cleanPhone}`}
                         className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:underline px-2 py-1"

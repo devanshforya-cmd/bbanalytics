@@ -3,7 +3,7 @@
 import PagedList from '@/components/common/PagedList';
 import React, { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { db } from '@/lib/db/db-service';
 import { canPerform } from '@/lib/permissions';
 import type { Influencer, InfluencerContent, InfluencerQualityRating, MarketingSend } from '@/lib/types';
@@ -148,11 +148,17 @@ export default function InfluencerDetailPage() {
                 {canEdit && <button type="button" onClick={() => setShowEdit(true)} className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"><Pencil className="h-3.5 w-3.5" /> Edit profile</button>}
                 {canEdit && !archived && <button type="button" onClick={() => setConfirmArchive(true)} className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-500 hover:bg-slate-50"><Archive className="h-3.5 w-3.5" /> Archive</button>}
               </div>
-              <label className="text-[11px] font-bold text-slate-500">Quality rating
-                <select value={influencer.qualityRating} disabled={!canEdit} onChange={(event) => void changeRating(event.target.value as InfluencerQualityRating)} className="mt-1 block w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-blue-500 disabled:opacity-60">
-                  <option value="NOT_RATED">Not rated yet</option><option value="GREAT">Great</option><option value="AVERAGE">Average</option><option value="POOR">Poor</option>
-                </select>
-              </label>
+              {canEdit ? (
+                <label className="text-[11px] font-bold text-slate-500">Quality rating
+                  <select value={influencer.qualityRating} disabled={!canEdit} onChange={(event) => void changeRating(event.target.value as InfluencerQualityRating)} className="mt-1 block w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-blue-500 disabled:opacity-60">
+                    <option value="NOT_RATED">Not rated yet</option><option value="GREAT">Great</option><option value="AVERAGE">Average</option><option value="POOR">Poor</option>
+                  </select>
+                </label>
+              ) : (
+                <p className="text-[11px] font-bold text-slate-500">Quality rating
+                  <span className="mt-1 block text-xs font-bold text-slate-900">{({ NOT_RATED: 'Not rated yet', GREAT: 'Great', AVERAGE: 'Average', POOR: 'Poor' } as Record<string, string>)[influencer.qualityRating] || 'Not rated yet'}</span>
+                </p>
+              )}
             </div>
           </div>
 

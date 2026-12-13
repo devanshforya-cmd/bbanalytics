@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { PhoneCall } from 'lucide-react';
 import { db } from '@/lib/db/db-service';
 import { buildFollowUps, callSummary, orderNeedsFollowUp, type FollowUpItem } from '@/lib/follow-ups';

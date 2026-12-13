@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { Download } from 'lucide-react';
 import PagedList from '@/components/common/PagedList';
 import { displayDocumentId } from '@/lib/document-ids';

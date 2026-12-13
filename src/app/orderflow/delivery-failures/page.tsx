@@ -7,7 +7,7 @@ import DownloadButton from '@/components/common/DownloadButton';
 import RtoPendingPanel from '@/components/tickets/RtoPendingPanel';
 import InfoTip from '@/components/common/InfoTip';
 import React, { useState, useMemo, useEffect } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { useRouter } from 'next/navigation';
 import { useCalendarPreference } from '@/lib/hooks/useCalendarPreference';
 import { db } from '@/lib/db/db-service';

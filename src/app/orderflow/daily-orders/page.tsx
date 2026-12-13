@@ -6,7 +6,7 @@ import { orderHistoryOf } from '@/lib/metrics/sources';
 import Money from '@/components/common/Money';
 import DownloadButton from '@/components/common/DownloadButton';
 import React, { useState, useEffect, useMemo } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { db, OrderRealtimeEvent } from '@/lib/db/db-service';
 import { syncManager } from '@/lib/offline-sync';
 import { canPerform, hasAccess } from '@/lib/permissions';

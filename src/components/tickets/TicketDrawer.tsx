@@ -2,7 +2,7 @@
 
 import NumberInput from '@/components/common/NumberInput';
 import React, { useEffect, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { PackageCheck, Truck, CheckCircle2, RotateCcw, XCircle, Lock, Send, MessageSquarePlus } from 'lucide-react';
 import { db } from '@/lib/db/db-service';
 import type { ReturnEntry } from '@/lib/types';

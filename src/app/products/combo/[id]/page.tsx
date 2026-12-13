@@ -2,7 +2,7 @@
 
 import PagedList from '@/components/common/PagedList';
 import React, { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { useParams } from 'next/navigation';
 import { ArrowUpRight, Gift, Layers, MapPin, MessageSquare, RotateCcw, ShoppingBag, Truck, Users } from 'lucide-react';
 import { db } from '@/lib/db/db-service';

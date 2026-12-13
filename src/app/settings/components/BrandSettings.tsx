@@ -2,7 +2,7 @@
 
 import Portal from '@/components/common/Portal';
 import React, { useState, useEffect } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { Tag, Plus, Edit2, Ban, CheckCircle, X, Trash2, AlertTriangle, AlertCircle } from 'lucide-react';
 import { Brand, BrandCode, BrandCategory, SubBrand } from '@/lib/types';
 import { subBrandIdFor } from '@/lib/sub-brands';

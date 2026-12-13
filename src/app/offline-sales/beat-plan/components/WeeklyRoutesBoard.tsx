@@ -1,6 +1,8 @@
 'use client';
 
 import { isFieldOfficer } from '@/lib/staff-roles';
+import { isInNamedTeam } from '@/lib/team';
+import TeamFilter from '@/components/common/TeamFilter';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, X, MapPinOff, Search } from 'lucide-react';
 import { db } from '@/lib/db/db-service';
@@ -20,15 +22,17 @@ interface StoreRow { id: string; name: string; kind: 'Retailer' | 'MT outlet'; a
  * Each rider's standing week: which stores they visit on which day. A stop stays every week until it is changed here,
  * and today's route picks up changes straight away. Other jobs keep the priority they were given.
  */
-export default function WeeklyRoutesBoard({ initialOfficerId }: { initialOfficerId?: string }) {
+export default function WeeklyRoutesBoard({ initialOfficerId, teamId = 'ALL', onTeamChange }: { initialOfficerId?: string; teamId?: string; onTeamChange?: (teamId: string) => void }) {
+  const [localTeam, setLocalTeam] = useState(teamId);
+  const team = onTeamChange ? teamId : localTeam;
   const [usersVersion, setUsersVersion] = useState(0);
   useEffect(() => { const refresh = () => setUsersVersion((n) => n + 1); window.addEventListener('bb-db-updated', refresh); return () => window.removeEventListener('bb-db-updated', refresh); }, []);
   // Field officers this planner may plan for: everyone, or their own team.
   const staff = useMemo(() => {
     void usersVersion;
     const visible = db.visibleOwners(db.getCurrentUser(), 'beat_plans');
-    return db.getUsers().filter((user) => isFieldOfficer(user) && (!visible || visible.has(user.id))).sort((a, b) => a.fullName.localeCompare(b.fullName));
-  }, [usersVersion]);
+    return db.getUsers().filter((user) => isFieldOfficer(user) && (!visible || visible.has(user.id)) && (team === 'ALL' || isInNamedTeam(user, team))).sort((a, b) => a.fullName.localeCompare(b.fullName));
+  }, [usersVersion, team]);
   // Start on the chosen rider, else the rider with the most standing stops, else the first field officer.
   const [officerId, setOfficerId] = useState(() => {
     if (initialOfficerId && staff.some((user) => user.id === initialOfficerId)) return initialOfficerId;
@@ -37,6 +41,8 @@ export default function WeeklyRoutesBoard({ initialOfficerId }: { initialOfficer
     const busiest = [...staff].sort((a, b) => (counts.get(b.id) || 0) - (counts.get(a.id) || 0))[0];
     return (busiest && counts.get(busiest.id) ? busiest.id : staff.find((user) => user.role === 'SALES_OFFICER')?.id) || staff[0]?.id || '';
   });
+  // Changing the team can leave the chosen rider outside it: move to the first rider in the team.
+  useEffect(() => { if (staff.length && !staff.some((user) => user.id === officerId)) setOfficerId(staff[0].id); }, [staff, officerId]);
   const [schedules, setSchedules] = useState<RecurringScheduleEntry[]>(() => db.getRecurringSchedules());
   const [pickerDay, setPickerDay] = useState<Weekday | null>(null);
   useEffect(() => {
@@ -109,13 +115,17 @@ export default function WeeklyRoutesBoard({ initialOfficerId }: { initialOfficer
           <h2 id="weekly-routes" className="text-[15px] font-medium text-slate-900">Weekly routes</h2>
           <p className="mt-0.5 max-w-2xl text-[13px] text-slate-500">Set which stores each rider visits on each day. Stops repeat every week until you change them, and today’s route updates straight away. A store without a pinned location can still be on a route.</p>
         </div>
-        <label className="flex items-center gap-2 text-[13px] text-slate-500">Rider
-          <select value={officerId} onChange={(event) => setOfficerId(event.target.value)} className="h-9 rounded-lg border border-black/[0.08] bg-white px-3 text-slate-800">
-            {staff.map((user) => <option key={user.id} value={user.id}>{user.fullName}</option>)}
-          </select>
-        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <TeamFilter id="weekly-team" value={team} onChange={(next) => { (onTeamChange || setLocalTeam)(next); }} />
+          <label className="flex items-center gap-2 text-[13px] text-slate-500">Rider
+            <select value={staff.some((user) => user.id === officerId) ? officerId : ''} onChange={(event) => setOfficerId(event.target.value)} className="h-9 rounded-lg border border-black/[0.08] bg-white px-3 text-slate-800">
+              {!staff.some((user) => user.id === officerId) && <option value="" disabled>Choose a rider</option>}
+              {staff.map((user) => <option key={user.id} value={user.id}>{user.fullName}</option>)}
+            </select>
+          </label>
+        </div>
       </div>
-      {!officer ? <p className="rounded-xl border border-dashed p-6 text-center text-xs text-slate-500">No field staff with beat plan access yet.</p> : (
+      {!officer ? <p className="rounded-xl border border-dashed p-6 text-center text-xs text-slate-500">{team === 'ALL' ? 'No field staff with beat plan access yet.' : 'Nobody in this team does field work yet.'}</p> : (
         <>
           <p className="text-xs text-slate-600"><strong className="text-slate-900">{officer.fullName}</strong> has <span className="tabular-nums">{total}</span> standing store{total === 1 ? '' : 's'} across the week.</p>
           <div className="rounded-2xl border border-black/[0.08] bg-white p-3 text-xs" data-testid="catch-up">

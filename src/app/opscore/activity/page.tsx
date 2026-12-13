@@ -3,6 +3,7 @@
 import InfoTip from '@/components/common/InfoTip';
 import React, { useState, useMemo, useEffect } from 'react';
 import { db } from '@/lib/db/db-service';
+import { canDownload } from '@/lib/download-access';
 import Breadcrumbs from '@/components/common/Breadcrumbs';
 import PageGuard from '@/components/common/PageGuard';
 import { ActivityLog } from '@/lib/types';
@@ -346,7 +347,7 @@ export default function ActivityTrailPage() {
         </div>
 
         {/* 4d. Export Button */}
-        <div className="flex items-center gap-2">
+        {canDownload(db.getCurrentUser()) && <div className="flex items-center gap-2">
           <button
             onClick={handleExportCsv}
             disabled={filteredLogs.length === 0}
@@ -358,7 +359,7 @@ export default function ActivityTrailPage() {
               {filteredLogs.length}
             </span>
           </button>
-        </div>
+        </div>}
       </div>
 
       {/* 4a. Filter Bar Panel */}

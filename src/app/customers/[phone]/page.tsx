@@ -4,7 +4,7 @@ import PagedList from '@/components/common/PagedList';
 import Money from '@/components/common/Money';
 import { failureReasonLabel } from '@/lib/failure-reason';
 import React, { useEffect, useState, useMemo } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { useParams } from 'next/navigation';
 import { db } from '@/lib/db/db-service';
 import Breadcrumbs from '@/components/common/Breadcrumbs';

@@ -7,7 +7,7 @@ import PagedList from '@/components/common/PagedList';
 import Portal from '@/components/common/Portal';
 import Money, { canSeeMoney } from '@/components/common/Money';
 import React, { useState, useEffect, useMemo } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { db } from '@/lib/db/db-service';
 import { analyzeStoreArea, applicableStorePromotions } from '@/lib/area-selling';
@@ -118,20 +118,30 @@ export default function StoreDetailPage() {
   // Load store
   const store = storeIdParam && [...db.getRetailers(), ...db.getBranches(), ...db.getDistributors()].some(row => row.id === storeIdParam) ? db.getUnifiedStoreById(storeIdParam) : null;
 
-  // An MT chain's history is every outlet's plus the head office's.
-  const chainOutlets = store?.type === 'DISTRIBUTOR' ? db.getBranches().filter((b) => b.distributorId === store.id) : [];
+  // A distributor's history is its own plus everything it supplies: an MT chain's outlets, the stores
+  // and the smaller distributors it sells to.
+  const chainBranches = store?.type === 'DISTRIBUTOR' ? db.getBranches().filter((b) => b.distributorId === store.id) : [];
+  const hasOutlets = chainBranches.length > 0;
+  const supplied = store?.type === 'DISTRIBUTOR'
+    ? suppliedBy(store.id, db.getRetailers().filter((r) => !isOfficer || r.assignedOfficerId === currentUser.id || r.assignedOfficerName === currentUser.fullName), db.getDistributors())
+    : { stores: [], subDistributors: [] };
+  const suppliedStores = supplied.stores;
+  const suppliedDistributors = supplied.subDistributors;
+  type NetworkMember = { id: string; name: string; kind: 'Outlet' | 'Store' | 'Distributor'; place: string };
+  const chainOutlets: NetworkMember[] = store?.type === 'DISTRIBUTOR' ? [
+    ...chainBranches.map((b) => ({ id: b.id, name: b.name, kind: 'Outlet' as const, place: b.address || '' })),
+    ...suppliedStores.map((r) => ({ id: r.id, name: r.name, kind: 'Store' as const, place: [r.area, r.city].filter(Boolean).join(', ') })),
+    ...suppliedDistributors.map((d) => ({ id: d.id, name: d.name, kind: 'Distributor' as const, place: d.city || '' })),
+  ] : [];
   const isChain = chainOutlets.length > 0;
+  const ownLabel = hasOutlets ? 'Head office' : 'This distributor';
+  const memberWord = hasOutlets && !suppliedStores.length && !suppliedDistributors.length ? 'outlet' : 'store';
   const scope: { id: string; name: string }[] = !store ? [] : !isChain ? [store]
     : outletFilter === 'ALL' ? [store, ...chainOutlets]
     : outletFilter === store.id ? [store]
     : chainOutlets.filter((b) => b.id === outletFilter);
   const scopeKey = scope.map((s) => s.id).join('|');
   const inScope = (record: { entityId?: string; storeName?: string }) => scope.some((s) => belongsToStore(record, s));
-  const supplied = store?.type === 'DISTRIBUTOR' && !isChain
-    ? suppliedBy(store.id, db.getRetailers().filter((r) => !isOfficer || r.assignedOfficerId === currentUser.id || r.assignedOfficerName === currentUser.fullName), db.getDistributors())
-    : { stores: [], subDistributors: [] };
-  const suppliedStores = supplied.stores;
-  const suppliedDistributors = supplied.subDistributors;
 
   // Load associated operational records
   const visits: BeatItem[] = useMemo(() => {
@@ -177,8 +187,9 @@ export default function StoreDetailPage() {
   // Fix 34: Store Health Score
   const healthScore: StoreHealthScore | null = useMemo(() => {
     if (!store) return null;
-    // A chain's score is the average of its outlets (or the chosen outlet).
-    const ids = isChain ? scope.filter((s) => s.id !== store.id).map((s) => s.id) : [store.id];
+    // A chain's score is the average of its outlets (or the chosen outlet); a distributor that only
+    // supplies stores keeps its own score unless one of those stores is chosen.
+    const ids = !isChain ? [store.id] : outletFilter === 'ALL' ? (hasOutlets ? chainBranches.map((b) => b.id) : [store.id]) : [outletFilter];
     if (ids.length <= 1) return db.getStoreHealthScore(ids[0] || store.id);
     const scores = ids.map((id) => db.getStoreHealthScore(id));
     const avg = (pick: (h: StoreHealthScore) => number) => Math.round(scores.reduce((sum, h) => sum + (pick(h) || 0), 0) / scores.length);
@@ -598,41 +609,56 @@ export default function StoreDetailPage() {
         <section className="space-y-3 rounded-2xl border border-blue-200 bg-blue-50/40 p-4" aria-labelledby="chain-outlets-title">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <h2 id="chain-outlets-title" className="text-sm font-bold text-slate-900">Whole chain: {chainOutlets.length} {chainOutlets.length === 1 ? 'outlet' : 'outlets'}</h2>
-              <p className="text-xs text-slate-600">The tabs below show {outletFilter === 'ALL' ? 'every outlet combined' : `only ${scope[0]?.name || 'this outlet'}`}.</p>
+              <h2 id="chain-outlets-title" className="text-sm font-bold text-slate-900">{hasOutlets && !suppliedStores.length && !suppliedDistributors.length ? 'Whole chain' : 'Whole network'}: {chainOutlets.length} {memberWord}{chainOutlets.length === 1 ? '' : 's'}{hasOutlets && (suppliedStores.length || suppliedDistributors.length) ? ` (${chainBranches.length} outlet${chainBranches.length === 1 ? '' : 's'}, ${suppliedStores.length} store${suppliedStores.length === 1 ? '' : 's'}${suppliedDistributors.length ? `, ${suppliedDistributors.length} distributor${suppliedDistributors.length === 1 ? '' : 's'}` : ''})` : ''}</h2>
+              <p className="text-xs text-slate-600">The tabs below show {outletFilter === 'ALL' ? `${ownLabel.toLowerCase()} and every ${memberWord} combined` : `only ${scope[0]?.name || `this ${memberWord}`}`}.</p>
             </div>
             <label className="text-xs font-semibold text-slate-700">Show
-              <select value={outletFilter} onChange={(e) => setOutletFilter(e.target.value)} className="ml-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs">
-                <option value="ALL">All outlets combined</option>
-                <option value={store.id}>Head office only</option>
+              <select value={outletFilter} onChange={(e) => setOutletFilter(e.target.value)} className="ml-2 max-w-[16rem] rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs">
+                <option value="ALL">{ownLabel} and all {memberWord}s combined</option>
+                <option value={store.id}>{ownLabel} only</option>
                 {chainOutlets.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
               </select>
             </label>
           </div>
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-600"><tr><th className="px-3 py-2">Outlet</th><th className="px-3 py-2 text-right">Orders</th>{!isOfficer && <th className="px-3 py-2 text-right">Order value</th>}<th className="px-3 py-2 text-right">Units</th><th className="px-3 py-2">Last visit</th><th className="px-3 py-2">Last count</th></tr></thead>
-              <tbody>
-                {[{ id: store.id, name: 'Head office' }, ...chainOutlets].map((outlet) => {
-                  const target = outlet.id === store.id ? store : outlet;
-                  const orders = storeOrdersWithDispatches(db.getSecondaryOrders().filter((o) => belongsToStore(o, target)), db.getDispatches().filter((d) => !d.orderId || !db.getSecondaryOrders({ allBrands: true }).some((o) => o.id === d.orderId)), (d) => dispatchBelongsToStore(d, target)).filter((o) => o.status !== 'CANCELLED');
-                  const lastVisit = db.getBeatItems().filter((b) => belongsToStore(b, outlet.id === store.id ? store : outlet) && b.status === 'VISITED').map((b) => b.dateAd).sort().at(-1);
-                  const lastCount = db.getStockCounts().filter((c) => belongsToStore(c, outlet.id === store.id ? store : outlet)).map((c) => c.dateAd || c.createdAt.slice(0, 10)).sort().at(-1);
-                  if (outlet.id === store.id && !orders.length && !lastVisit && !lastCount) return null;
-                  return (
-                    <tr key={outlet.id} className="border-t border-slate-100">
-                      <td className="px-3 py-2 font-semibold">{outlet.id === store.id ? 'Head office' : <Link href={`/offline-sales/stores/${outlet.id}`} className="text-blue-700 hover:underline">{outlet.name}</Link>}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{orders.length}</td>
-                      {!isOfficer && <td className="px-3 py-2 text-right tabular-nums"><Money>{orders.reduce((sum, o) => sum + (o.totalAmount || 0), 0).toLocaleString()}</Money></td>}
-                      <td className="px-3 py-2 text-right tabular-nums">{orders.reduce((sum, o) => sum + (o.totalUnits || 0), 0).toLocaleString()}</td>
-                      <td className="px-3 py-2">{lastVisit || '—'}</td>
-                      <td className="px-3 py-2">{lastCount || '—'}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          {(() => {
+            // One pass over the records, then each row only looks at its own.
+            const knownOrderIds = new Set(db.getSecondaryOrders({ allBrands: true }).map((o) => o.id));
+            const allOrders = db.getSecondaryOrders();
+            const looseDispatches = db.getDispatches().filter((d) => !d.orderId || !knownOrderIds.has(d.orderId));
+            const visited = db.getBeatItems().filter((b) => b.status === 'VISITED');
+            const counts = db.getStockCounts();
+            const rowFor = (outlet: { id: string; name: string }) => {
+              const target = outlet.id === store.id ? store : outlet;
+              const orders = storeOrdersWithDispatches(allOrders.filter((o) => belongsToStore(o, target)), looseDispatches, (d) => dispatchBelongsToStore(d, target)).filter((o) => o.status !== 'CANCELLED');
+              const lastVisit = visited.filter((b) => belongsToStore(b, target)).map((b) => b.dateAd).sort().at(-1);
+              const lastCount = counts.filter((c) => belongsToStore(c, target)).map((c) => c.dateAd || c.createdAt.slice(0, 10)).sort().at(-1);
+              return { orders, lastVisit, lastCount };
+            };
+            const members: { id: string; name: string; kind?: NetworkMember['kind'] }[] = [{ id: store.id, name: ownLabel }, ...chainOutlets];
+            return (
+              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-600"><tr><th className="px-3 py-2">{hasOutlets && !suppliedStores.length ? 'Outlet' : 'Store'}</th><th className="px-3 py-2 text-right">Orders</th>{!isOfficer && <th className="px-3 py-2 text-right">Order value</th>}<th className="px-3 py-2 text-right">Units</th><th className="px-3 py-2">Last visit</th><th className="px-3 py-2">Last count</th></tr></thead>
+                  <tbody>
+                    <PagedList items={members} asRow columns={6} pageSize={25} label={`${memberWord}s`} render={(pageRows) => pageRows.map((outlet) => {
+                      const { orders, lastVisit, lastCount } = rowFor(outlet);
+                      if (outlet.id === store.id && !orders.length && !lastVisit && !lastCount) return null;
+                      return (
+                        <tr key={outlet.id} className="border-t border-slate-100">
+                          <td className="px-3 py-2 font-semibold">{outlet.id === store.id ? ownLabel : <><Link href={`/offline-sales/stores/${outlet.id}`} className="text-blue-700 hover:underline">{outlet.name}</Link>{(outlet as NetworkMember).kind === 'Distributor' && <span className="ml-1.5 rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">Distributor</span>}</>}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{orders.length}</td>
+                          {!isOfficer && <td className="px-3 py-2 text-right tabular-nums"><Money>{orders.reduce((sum, o) => sum + (o.totalAmount || 0), 0).toLocaleString()}</Money></td>}
+                          <td className="px-3 py-2 text-right tabular-nums">{orders.reduce((sum, o) => sum + (o.totalUnits || 0), 0).toLocaleString()}</td>
+                          <td className="px-3 py-2">{lastVisit || '—'}</td>
+                          <td className="px-3 py-2">{lastCount || '—'}</td>
+                        </tr>
+                      );
+                    })} />
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
         </section>
       )}
 
@@ -878,20 +904,23 @@ export default function StoreDetailPage() {
 
       {activeTab === 'STOCK' && isChain && outletFilter === 'ALL' && chainOutlets.length > 0 && (() => {
         const today = getTodayAd();
-        const rows = chainOutlets.map((outlet) => {
-          const sheet = balanceSheet({ storeId: outlet.id, dispatches: db.getDispatches(), secondaryOrders: db.getSecondaryOrders({ allBrands: true }), stockCounts: db.getStockCounts() }, today, today);
-          const lastCount = db.getStockCounts().filter((c) => c.entityId === outlet.id).map((c) => (c.dateAd || c.createdAt || '').slice(0, 10)).sort().pop();
+        const allDispatches = db.getDispatches();
+        const allStoreOrders = db.getSecondaryOrders({ allBrands: true });
+        const allCounts = db.getStockCounts();
+        const rowFor = (outlet: NetworkMember) => {
+          const sheet = balanceSheet({ storeId: outlet.id, dispatches: allDispatches, secondaryOrders: allStoreOrders, stockCounts: allCounts }, today, today);
+          const lastCount = allCounts.filter((c) => c.entityId === outlet.id).map((c) => (c.dateAd || c.createdAt || '').slice(0, 10)).sort().pop();
           return { outlet, units: sheet.rows.reduce((sum, r) => sum + Math.max(0, r.closing), 0), out: sheet.rows.filter((r) => r.status === 'OUT').length, products: sheet.rows.length, lastCount };
-        });
+        };
         return (
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-            <h3 className="text-sm font-bold text-slate-900">Stock at each outlet</h3>
-            <p className="mt-0.5 text-xs text-slate-500">Every outlet keeps its own balance sheet. Open one to see its products, opening stock and movements.</p>
+            <h3 className="text-sm font-bold text-slate-900">Stock at each {memberWord}</h3>
+            <p className="mt-0.5 text-xs text-slate-500">Every {memberWord} keeps its own balance sheet. Open one to see its products, opening stock and movements.</p>
             <div className="mt-3 overflow-x-auto">
               <table className="w-full min-w-[560px] text-xs">
-                <thead className="text-[11px] text-slate-500"><tr className="border-b border-slate-100"><th className="py-2 text-left font-semibold">Outlet</th><th className="py-2 text-right font-semibold">Units in stock</th><th className="py-2 text-right font-semibold">Products out</th><th className="py-2 text-left pl-4 font-semibold">Last counted</th><th /></tr></thead>
+                <thead className="text-[11px] text-slate-500"><tr className="border-b border-slate-100"><th className="py-2 text-left font-semibold">{memberWord === 'outlet' ? 'Outlet' : 'Store'}</th><th className="py-2 text-right font-semibold">Units in stock</th><th className="py-2 text-right font-semibold">Products out</th><th className="py-2 text-left pl-4 font-semibold">Last counted</th><th /></tr></thead>
                 <tbody className="divide-y divide-slate-100">
-                  {rows.map(({ outlet, units, out, products, lastCount }) => (
+                  <PagedList items={chainOutlets} asRow columns={5} pageSize={25} label={`${memberWord}s`} render={(pageRows) => pageRows.map((member) => rowFor(member)).map(({ outlet, units, out, products, lastCount }) => (
                     <tr key={outlet.id}>
                       <td className="py-2 font-semibold text-slate-800">{outlet.name}</td>
                       <td className="py-2 text-right tabular-nums">{products ? units.toLocaleString() : '–'}</td>
@@ -899,7 +928,7 @@ export default function StoreDetailPage() {
                       <td className="py-2 pl-4 text-slate-600">{lastCount ? formatBsDateOnly(`${lastCount}T12:00:00`) : 'Never: first count sets its opening stock'}</td>
                       <td className="py-2 text-right"><button type="button" onClick={() => setOutletFilter(outlet.id)} className="rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-blue-700 hover:bg-blue-50">Open its sheet</button></td>
                     </tr>
-                  ))}
+                  ))} />
                 </tbody>
               </table>
             </div>
@@ -909,7 +938,7 @@ export default function StoreDetailPage() {
 
       {activeTab === 'STOCK' && (
         <StockBalanceSheet storeIds={scope.map((s) => s.id)} fileLabel={store.name} version={refreshTick * 1000 + stockCounts.length}
-          title={isChain ? (outletFilter === 'ALL' ? 'Stock balance sheet: all outlets' : 'Stock balance sheet') : 'Stock balance sheet'}
+          title={isChain ? (outletFilter === 'ALL' ? (hasOutlets && !suppliedStores.length ? 'Stock balance sheet: all outlets' : 'Stock balance sheet: all stores combined') : 'Stock balance sheet') : 'Stock balance sheet'}
           onCount={(store.type === 'RETAILER' || store.type === 'BRANCH') ? () => setCountOpen('COUNT') : undefined} onSales={(store.type === 'RETAILER' || store.type === 'BRANCH') ? () => setCountOpen('SALES') : undefined} />
       )}
 
@@ -1242,7 +1271,7 @@ export default function StoreDetailPage() {
       {/* Photo Lightbox */}
       {lightboxPhoto && <PhotoLightbox src={lightboxPhoto} alt="Shelf" title="Shelf photo" onClose={() => setLightboxPhoto(null)} />}
       </div>
-      {brandsOpen && <StoreBrandsModal target={{ type: store.type === 'BRANCH' ? 'BRANCH' : store.type === 'DISTRIBUTOR' ? 'DISTRIBUTOR' : 'RETAILER', id: store.id, name: store.name, codes: store.brandCodes || [], outletCount: chainOutlets.length }} onClose={() => setBrandsOpen(false)} onSaved={() => refresh((v) => v + 1)} />}
+      {brandsOpen && <StoreBrandsModal target={{ type: store.type === 'BRANCH' ? 'BRANCH' : store.type === 'DISTRIBUTOR' ? 'DISTRIBUTOR' : 'RETAILER', id: store.id, name: store.name, codes: store.brandCodes || [], outletCount: chainBranches.length }} onClose={() => setBrandsOpen(false)} onSaved={() => refresh((v) => v + 1)} />}
       {locationOpen && <SetLocationModal type={store.type === 'BRANCH' ? 'BRANCH' : store.type === 'DISTRIBUTOR' ? 'DISTRIBUTOR' : 'RETAILER'} id={store.id} name={store.name} lat={store.coordinates?.lat} lng={store.coordinates?.lng} onClose={() => setLocationOpen(false)} onSaved={() => refresh((v) => v + 1)} />}
       <ShelfCountSheet
         target={countOpen && store && (store.type === 'RETAILER' || store.type === 'BRANCH') ? { storeId: store.id, storeName: store.name, entityType: store.type as 'RETAILER' | 'BRANCH', mode: countOpen } : null}

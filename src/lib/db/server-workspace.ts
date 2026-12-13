@@ -97,10 +97,10 @@ async function readRecords(): Promise<StoredWorkspaceRecord[]> {
   }
 }
 
-export interface WorkspaceContext { users: User[]; brands: Brand[]; records: StoredWorkspaceRecord[] }
+export interface WorkspaceContext { users: User[]; brands: Brand[]; records: StoredWorkspaceRecord[]; teams?: StaffTeam[] }
 export async function readWorkspaceContext(): Promise<WorkspaceContext> {
-  const [users, brands, records] = await Promise.all([readStoredUsers(), readBrands(), readRecords()]);
-  return { users, brands, records };
+  const [users, brands, records, teams] = await Promise.all([readStoredUsers(), readBrands(), readRecords(), readStoredTeams().catch(() => [] as StaffTeam[])]);
+  return { users, brands, records, teams };
 }
 
 /** Only IDs are sent for cache invalidation; historical snapshots stay server-only. */
@@ -200,7 +200,9 @@ export function visibleWorkspace(user: User, context: WorkspaceContext) {
   // What leaves the server has money, customer and influencer details removed when the role lacks them.
   const outgoing: WorkspaceSnapshot = {};
   for (const collection of WORKSPACE_COLLECTIONS) outgoing[collection] = hidesAnything(collection, user) ? snapshot[collection]!.map((row) => redactRecord(collection, row, user)) : snapshot[collection];
-  return { data: { ...outgoing, users: safeUsers, brands }, snapshot, versions };
+  // Team names only (no members, no notes): the screens use them to offer a team filter.
+  const teams = (context.teams || []).map((team) => ({ id: team.id, name: team.name, color: team.color }));
+  return { data: { ...outgoing, users: safeUsers, brands, teams }, snapshot, versions };
 }
 
 export function validateWorkspaceMutation(value: unknown): asserts value is WorkspaceMutation {

@@ -10,7 +10,7 @@ import { productMetrics } from '@/lib/product-metrics';
 import { subBrandName } from '@/lib/sub-brands';
 import SubBrandPicker from '@/components/products/SubBrandPicker';
 import React, { useState, useEffect, useMemo } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import DownloadButton from '@/components/common/DownloadButton';
 import { db } from '@/lib/db/db-service';
 import ProductActions from '@/components/products/ProductActions';

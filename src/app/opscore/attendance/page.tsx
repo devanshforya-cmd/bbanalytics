@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { AlertTriangle, CalendarOff, ChevronLeft, ChevronRight, Clock, Download, ExternalLink, Loader2, LogIn, LogOut, MapPin, Plus, X } from 'lucide-react';
 import { db } from '@/lib/db/db-service';
 import { getSessionUser } from '@/lib/auth';

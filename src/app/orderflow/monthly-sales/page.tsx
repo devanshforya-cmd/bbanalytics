@@ -5,6 +5,7 @@ import { Download, RefreshCw } from 'lucide-react';
 import PageGuard from '@/components/common/PageGuard';
 import { db } from '@/lib/db/db-service';
 import { canAccessBrand } from '@/lib/permissions';
+import { canDownload } from '@/lib/download-access';
 import { getTodayAd } from '@/lib/nepali-calendar';
 import { canSeeMoney } from '@/components/common/Money';
 import { buildMonthlySalesReport } from '@/lib/monthly-sales-report';
@@ -47,7 +48,7 @@ function MonthlySales() {
       <label className="text-xs font-semibold text-slate-700">From<input type="date" min={`${month}-01`} max={`${month}-${lastDay(month)}`} value={start} onChange={event => setStart(event.target.value)} className="mt-1 block min-h-[42px] rounded-lg border border-slate-300 px-3 text-sm" /></label>
       <label className="text-xs font-semibold text-slate-700">To<input type="date" min={`${month}-01`} max={`${month}-${lastDay(month)}`} value={end} onChange={event => setEnd(event.target.value)} className="mt-1 block min-h-[42px] rounded-lg border border-slate-300 px-3 text-sm" /></label>
       <button type="button" onClick={() => void refresh()} disabled={refreshing} className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold disabled:opacity-50"><RefreshCw className="h-4 w-4" />{refreshing ? 'Refreshing' : 'Refresh'}</button>
-      <button type="button" onClick={exportReport} disabled={!report} className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white disabled:opacity-50"><Download className="h-4 w-4" />Download CSV</button>
+      {canDownload(db.getCurrentUser()) && <button type="button" onClick={exportReport} disabled={!report} className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white disabled:opacity-50"><Download className="h-4 w-4" />Download CSV</button>}
     </div>
     {message && <p role="status" className="text-xs text-slate-500">{message}.</p>}
     {!rangeValid && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">Select a valid date range within the selected month.</p>}

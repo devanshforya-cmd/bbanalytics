@@ -6,7 +6,7 @@ import PagedList from '@/components/common/PagedList';
 import Portal from '@/components/common/Portal';
 import React, { useState, useMemo, useEffect } from 'react';
 import DownloadButton from '@/components/common/DownloadButton';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { db } from '@/lib/db/db-service';
 import Breadcrumbs from '@/components/common/Breadcrumbs';
 import CameraCapture from '@/components/common/CameraCapture';

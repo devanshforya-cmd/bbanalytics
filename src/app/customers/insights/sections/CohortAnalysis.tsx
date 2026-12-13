@@ -2,7 +2,7 @@
 
 import PagedList from '@/components/common/PagedList';
 import React from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { Clock, ChevronRight } from 'lucide-react';
 import { Customer } from '@/lib/types';
 

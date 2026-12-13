@@ -2,7 +2,7 @@
 
 import PagedList from '@/components/common/PagedList';
 import React, { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { AlertTriangle, BadgePercent, Copy, MoreHorizontal, Pause, Play, Plus, Square, Trash2 } from 'lucide-react';
 import PageGuard from '@/components/common/PageGuard';
 import InfoTip from '@/components/common/InfoTip';

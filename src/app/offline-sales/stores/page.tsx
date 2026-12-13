@@ -13,7 +13,7 @@ import Portal from '@/components/common/Portal';
 import InfoTip from '@/components/common/InfoTip';
 import DownloadButton from '@/components/common/DownloadButton';
 import React, { useState, useEffect, useMemo } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { db } from '@/lib/db/db-service';
 import { validGpsCoordinates } from '@/lib/gps-validation';
 import { analyzeStoreArea } from '@/lib/area-selling';
@@ -128,7 +128,7 @@ export default function StoresPage() {
   const [fieldNotes, setFieldNotes] = useState('');
 
   // Super Admin Add Store Form State (Section 2d)
-  const [adminStoreType, setAdminStoreType] = useState<StoreType>('STANDALONE_RETAILER');
+  const [adminStoreType, setAdminStoreType] = useState<StoreType>(() => canCreateStores || !canCreateAccounts ? 'STANDALONE_RETAILER' : 'DISTRIBUTOR');
   const [adminParentDistributorId, setAdminParentDistributorId] = useState('');
   const [fieldStoreType, setFieldStoreType] = useState<StoreType>('STANDALONE_RETAILER');
   const [adminStoreName, setAdminStoreName] = useState('');
@@ -720,8 +720,11 @@ export default function StoresPage() {
                         <div className="border-t border-slate-100 pt-3" data-testid={`supplied-${dist.id}`}>
                           <div className="mb-2 flex items-center justify-between">
                             <span className="text-[11px] font-bold text-slate-500">Stores supplied ({supplied.stores.length}{supplied.subDistributors.length ? ` + ${supplied.subDistributors.length} distributor${supplied.subDistributors.length === 1 ? '' : 's'}` : ''})</span>
-                            <Link href={`/offline-sales/stores/${dist.id}#supplied-stores`} className="text-[11px] font-semibold text-blue-700 hover:underline">Open full list →</Link>
+                            {(canCreateStores || canCreateAccounts) && !(isSalesOfficer && !isSuper) && (
+                              <button type="button" onClick={() => { setAdminStoreType(canCreateStores ? 'STANDALONE_RETAILER' : 'DISTRIBUTOR'); setAdminParentDistributorId(dist.id); setShowAdminAddModal(true); }} className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-50">+ Add store</button>
+                            )}
                           </div>
+                          {total > 0 && <Link href={`/offline-sales/stores/${dist.id}`} className="mb-2 block text-[11px] font-semibold text-blue-700 hover:underline">See everything this distributor supplies, with history →</Link>}
                           {supplied.stores.length > 5 && (
                             <input type="search" value={suppliedSearch[dist.id] || ''} onChange={(e) => setSuppliedSearch((current) => ({ ...current, [dist.id]: e.target.value }))}
                               placeholder={`Search ${supplied.stores.length} stores`} aria-label={`Search stores supplied by ${dist.name}`} className="mb-2 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs" />
@@ -742,9 +745,14 @@ export default function StoresPage() {
                                 <div key={store.id} className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 p-2.5 text-xs hover:bg-slate-100/70">
                                   <div className="min-w-0">
                                     <Link href={`/offline-sales/stores/${store.id}`} className="font-semibold text-blue-700 hover:underline">{store.name}</Link>
-                                    <div className="truncate text-[11px] text-slate-500">{[store.area, store.city].filter(Boolean).join(', ')}</div>
+                                    <div className="truncate text-[11px] text-slate-500">{[store.area, store.city].filter(Boolean).join(', ')} · {channelLabel(channelOfRetailer(store))}</div>
+                                    {canViewSelling && <Link href={`/offline-sales/stores/${store.id}?tab=selling`} className="mt-1 block text-[11px] font-semibold text-blue-700 hover:underline">Area selling: {areaAnalyses.get('RETAILER:' + store.id)?.opportunityScore == null ? 'Building evidence' : `${areaAnalyses.get('RETAILER:' + store.id)!.opportunityScore}/100`}</Link>}
                                   </div>
-                                  <span className="shrink-0 rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-700">{channelLabel(channelOfRetailer(store))}</span>
+                                  <div className="flex shrink-0 flex-col items-end gap-1">
+                                    {pinControl('RETAILER', store, true)}
+                                    {(canEditStores || canPin(store.assignedOfficerId)) && <button type="button" onClick={() => setBrandsFor({ type: 'RETAILER', id: store.id, name: store.name, codes: store.brandsStocked || [] })} className="flex items-center gap-1 font-bold text-slate-500 hover:underline" title={brandNames(store.brandsStocked)}><Tags className="h-3.5 w-3.5" />Brands</button>}
+                                    <StoreDeleteButton id={store.id} name={store.name} onDeleted={refreshData} />
+                                  </div>
                                 </div>
                               ))} />}
                           </div>
@@ -1141,11 +1149,10 @@ export default function StoresPage() {
                 <div>
                   <label className="block font-bold text-slate-700 mb-1.5">Store type *</label>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {STORE_CHANNELS.map((c) => {
-                      const allowed = c.account === 'distributors' ? canCreateAccounts : canCreateStores;
+                    {STORE_CHANNELS.filter((c) => c.account === 'distributors' ? canCreateAccounts : canCreateStores).map((c) => {
                       return (
-                        <button key={c.type} type="button" disabled={!allowed} onClick={() => setAdminStoreType(c.type)} title={allowed ? c.description : 'Your role cannot add this type'}
-                          className={`rounded-2xl border p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-40 ${adminStoreType === c.type ? 'border-blue-600 bg-blue-600 text-white shadow-xs' : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'}`}>
+                        <button key={c.type} type="button" onClick={() => setAdminStoreType(c.type)} title={c.description}
+                          className={`rounded-2xl border p-3 text-left transition ${adminStoreType === c.type ? 'border-blue-600 bg-blue-600 text-white shadow-xs' : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'}`}>
                           <span className="block font-bold">{c.label}</span>
                           <span className={`mt-0.5 block text-[11px] font-normal ${adminStoreType === c.type ? 'text-blue-100' : 'text-slate-500'}`}>{c.description}</span>
                         </button>

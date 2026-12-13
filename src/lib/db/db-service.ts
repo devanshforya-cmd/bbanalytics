@@ -134,6 +134,8 @@ const withCustomerLists = (customer: Customer): Customer => Array.isArray(custom
 
 export class DatabaseService {
   private users: User[] = [];
+  /** Named teams (id, name, colour) so every screen can offer a team filter; members are on each user's teamIds. */
+  private teamList: { id: string; name: string; color: string }[] = [];
   private currentUser: User = ANONYMOUS_USER;
   private brands: Brand[] = [];
   private products: Product[] = [];
@@ -443,6 +445,7 @@ export class DatabaseService {
       const savedSession = JSON.parse(localStorage.getItem('bb_auth_user_session_v3') || 'null');
       if (savedSession?.user?.id === owner) localStorage.setItem('bb_auth_user_session_v3', JSON.stringify({ ...savedSession, user: freshUser }));
       if (Array.isArray(result.data.users)) this.users = result.data.users;
+      if (Array.isArray(result.data.teams)) this.teamList = result.data.teams;
       if (!this.users.some((user) => user.id === this.currentUser.id)) this.users.push(this.currentUser);
       if (Array.isArray(result.data.brands)) this.brands = result.data.brands;
       this.workspaceLoaded = true;
@@ -469,6 +472,7 @@ export class DatabaseService {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed.deletedProductIds)) parsed.deletedProductIds.filter((id: unknown): id is string => typeof id === 'string').forEach((id: string) => this.deletedProductIds.add(id));
         if (parsed.users && parsed.users.length > 0) this.users = parsed.users;
+        if (Array.isArray(parsed.teams)) this.teamList = parsed.teams;
         // The signed-in person's own record comes from the session, never from this older copy.
         const sessionUser = this.readSessionUser();
         if (sessionUser) { this.users = [...this.users.filter((entry: User) => entry.id !== sessionUser.id), sessionUser]; this.currentUser = sessionUser; }
@@ -634,6 +638,7 @@ export class DatabaseService {
         versions: this.versions,
         users: this.users.map((user) => { const safe = { ...user } as any; delete safe.password; delete safe.passwordHash; delete safe.password_hash; return safe; }),
         brands: this.brands,
+        teams: this.teamList,
         products: this.products,
         deletedProductIds: [...this.deletedProductIds],
         deletedStoreIds: [...this.deletedStoreIds],
@@ -959,6 +964,12 @@ export class DatabaseService {
   // Users, Staff Onboarding & Roles
   public getUsers(): User[] {
     return this.users;
+  }
+
+  /** Named teams the signed-in person can filter by (only teams with someone they can see in them). */
+  public getTeams(): { id: string; name: string; color: string }[] {
+    const present = new Set(this.users.flatMap((user) => user.teamIds || []));
+    return this.teamList.filter((team) => present.has(team.id)).sort((a, b) => a.name.localeCompare(b.name));
   }
 
   public replaceUsers(users: User[]): void {

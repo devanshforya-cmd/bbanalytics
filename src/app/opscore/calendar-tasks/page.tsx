@@ -4,7 +4,7 @@ import Portal from '@/components/common/Portal';
 import { nprText } from '@/components/common/Money';
 import InfoTip from '@/components/common/InfoTip';
 import React, { useState, useEffect } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { db } from '@/lib/db/db-service';
 import { Task, BeatItem, Cheque, User, Priority, TaskStatus } from '@/lib/types';
 import { NEPALI_MONTHS, BS_MONTH_DAYS, bsToAd, adToBs, getTodayBs, getTodayAd } from '@/lib/nepali-calendar';

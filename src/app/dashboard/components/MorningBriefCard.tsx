@@ -1,5 +1,5 @@
 'use client';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 
 import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';

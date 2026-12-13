@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makesLoop, reportingTeamOf, teamIdsByPerson, teamIdsOf } from '../src/lib/team.ts';
+import { isInNamedTeam, makesLoop, reportingTeamOf, teamIdsByPerson, teamIdsOf } from '../src/lib/team.ts';
 
 const people = [
   { id: 'boss' },
@@ -66,4 +66,11 @@ test('a team-scope desk can hand D2C orders to anyone in their named team', () =
 test('the drive route\'s team list includes named team-mates but not the person themselves', async () => {
   const list = await getTeamMemberIds('c', [{ id: 'c', teamIds: ['t'] }, { id: 'd', teamIds: ['t'] }, { id: 'x' }, { id: 'y', reportsToIds: ['c'] }]);
   assert.deepEqual(list.sort(), ['d', 'y']);
+});
+
+test('isInNamedTeam is true only for members of that exact team', () => {
+  assert.equal(isInNamedTeam({ id: 'a', teamIds: ['t1', 't2'] }, 't2'), true);
+  assert.equal(isInNamedTeam({ id: 'a', teamIds: ['t1'] }, 't2'), false);
+  assert.equal(isInNamedTeam({ id: 'a' }, 't1'), false);
+  assert.equal(isInNamedTeam(null, 't1'), false);
 });

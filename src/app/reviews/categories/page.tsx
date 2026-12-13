@@ -3,7 +3,7 @@
 import Portal from '@/components/common/Portal';
 import InfoTip from '@/components/common/InfoTip';
 import React, { useState, useMemo } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { db } from '@/lib/db/db-service';
 import { ReviewCategory, BrandCode } from '@/lib/types';
 import Breadcrumbs from '@/components/common/Breadcrumbs';

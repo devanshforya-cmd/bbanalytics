@@ -2,7 +2,7 @@
 
 import Portal from '@/components/common/Portal';
 import { useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { Download, X } from 'lucide-react';
 import { recordsBehind, type Query } from '@/lib/metrics/engine';
 import type { Prepared } from '@/lib/metrics/sources';

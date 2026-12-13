@@ -6,7 +6,7 @@ import { confirmAction } from '@/components/common/confirm';
 import DownloadButton from '@/components/common/DownloadButton';
 import InfoTip from '@/components/common/InfoTip';
 import React, { useState, useEffect } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { db } from '@/lib/db/db-service';
 import { Task, Priority } from '@/lib/types';
 import { getTodayAd, getTodayBs } from '@/lib/nepali-calendar';
@@ -15,7 +15,7 @@ import { toast } from '@/components/common/Toast';
 import { validateRequired } from '@/lib/validation';
 import PageGuard from '@/components/common/PageGuard';
 import EmptyState from '@/components/common/EmptyState';
-import { getScope, isSuperAdmin } from '@/lib/permissions';
+import { canPerform, getScope, isSuperAdmin } from '@/lib/permissions';
 import {
   CheckSquare,
   Plus,
@@ -255,32 +255,38 @@ export default function TasksPage() {
               Beat plan
             </Link>
 
-            <button
-              onClick={() => setShowLeaveModal(true)}
-              type="button"
-              className="btn btn-secondary"
-            >
-              <UserCheck />
-              Staff leave
-            </button>
+            {canPerform(currentUser, 'tasks', 'EDIT') && (
+              <button
+                onClick={() => setShowLeaveModal(true)}
+                type="button"
+                className="btn btn-secondary"
+              >
+                <UserCheck />
+                Staff leave
+              </button>
+            )}
 
-            <button
-              onClick={() => setShowTemplateModal(true)}
-              type="button"
-              className="btn btn-secondary"
-            >
-              <Workflow />
-              From template
-            </button>
+            {canPerform(currentUser, 'tasks', 'CREATE') && (
+              <button
+                onClick={() => setShowTemplateModal(true)}
+                type="button"
+                className="btn btn-secondary"
+              >
+                <Workflow />
+                From template
+              </button>
+            )}
 
-            <button
-              onClick={() => setShowAddModal(true)}
-              type="button"
-              className="btn btn-primary"
-            >
-              <Plus />
-              Create task
-            </button>
+            {canPerform(currentUser, 'tasks', 'CREATE') && (
+              <button
+                onClick={() => setShowAddModal(true)}
+                type="button"
+                className="btn btn-primary"
+              >
+                <Plus />
+                Create task
+              </button>
+            )}
           </div>
         </div>
 

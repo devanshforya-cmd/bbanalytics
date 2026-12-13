@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { REPORT_CHANNELS, type buildMonthlySalesReport } from '@/lib/monthly-sales-report';
 import { generateCSV } from '@/lib/csv';
 

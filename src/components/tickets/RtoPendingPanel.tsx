@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { Copy, MessageSquareText, PackageCheck, Truck, X } from 'lucide-react';
 import Portal from '@/components/common/Portal';
 import { db } from '@/lib/db/db-service';

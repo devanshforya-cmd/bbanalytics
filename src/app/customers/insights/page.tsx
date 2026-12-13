@@ -8,7 +8,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { phoneDigits } from '@/lib/customer-lookup';
 import { cohortRetention, lifecycleMovements } from '@/lib/customer-cohorts';
 import { channelLoyalty as channelLoyaltyOf, customerHistories, daysSince, purchaseCycles, repeatSteps } from '@/lib/customer-insights';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { customerBrandMap } from '@/lib/product-catalog';
 import { db } from '@/lib/db/db-service';
 import Breadcrumbs from '@/components/common/Breadcrumbs';

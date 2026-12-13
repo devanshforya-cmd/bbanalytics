@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { ExternalLink } from 'lucide-react';
 import SlideOverPanel from '@/components/common/SlideOverPanel';
 import Money from '@/components/common/Money';

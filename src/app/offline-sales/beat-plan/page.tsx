@@ -6,7 +6,7 @@ import NumberInput from '@/components/common/NumberInput';
 import StoredPhoto from '@/components/common/StoredPhoto';
 import Portal from '@/components/common/Portal';
 import React, { useRef, useState, useEffect, useMemo } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { useRouter } from 'next/navigation';
 import {
   MapPin,
@@ -61,6 +61,8 @@ import LeaveBoard from '@/components/field/LeaveBoard';
 import { dayEndedKey } from '@/components/common/FieldGpsTracker';
 import { nepalClock } from '@/lib/work-hours';
 import { isFieldOfficer } from '@/lib/staff-roles';
+import { isInNamedTeam } from '@/lib/team';
+import TeamFilter from '@/components/common/TeamFilter';
 import { getTodayAd } from '@/lib/nepali-calendar';
 import { holderNames } from '@/lib/route-conflicts';
 import { applyRouteChoices, useRouteConflicts } from './components/RouteConflictDialog';
@@ -148,6 +150,8 @@ export default function BeatPlanPage() {
   const isAdmin = isSuperAdmin(currentUser)
     || (canPerform(currentUser, 'beat_plans', 'CREATE') && getScope(currentUser, 'beat_plans') !== 'OWN');
   const [selectedStaffFilter, setSelectedStaffFilter] = useState<string>('ALL');
+  // Team filter: limits the riders offered, and the stops shown, to one named team.
+  const [teamFilter, setTeamFilter] = useState<string>('ALL');
   const [pageView, setPageView] = useState<'today' | 'weekly'>('today');
   const [showAssignJob, setShowAssignJob] = useState(false);
 
@@ -155,7 +159,9 @@ export default function BeatPlanPage() {
   const [showOverrideModal, setShowOverrideModal] = useState(false);
   // Field staff this person plans for: field officers in their beat plan scope.
   const plannerScope = db.visibleOwners(currentUser, 'beat_plans');
-  const fieldStaff = db.getUsers().filter((u) => isFieldOfficer(u) && (!plannerScope || plannerScope.has(u.id))).sort((a, b) => a.fullName.localeCompare(b.fullName));
+  const fieldStaff = db.getUsers().filter((u) => isFieldOfficer(u) && (!plannerScope || plannerScope.has(u.id)) && (teamFilter === 'ALL' || isInNamedTeam(u, teamFilter))).sort((a, b) => a.fullName.localeCompare(b.fullName));
+  const teamRiderIds = new Set(fieldStaff.map((u) => u.id));
+  const shownBeatItems = isAdmin && teamFilter !== 'ALL' && selectedStaffFilter === 'ALL' ? beatItems.filter((b) => !b.officerId || teamRiderIds.has(b.officerId)) : beatItems;
   const firstStaff = () => (fieldStaff.some((u) => u.id === currentUser.id) ? currentUser.id : fieldStaff[0]?.id) || currentUser.id;
   const [overrideOfficerId, setOverrideOfficerId] = useState(currentUser.id);
   const [overrideStoreId, setOverrideStoreId] = useState('');
@@ -788,12 +794,18 @@ export default function BeatPlanPage() {
             ))}
           </div>
         )}
-        {isAdmin && pageView === 'weekly' && <WeeklyRoutesBoard initialOfficerId={selectedStaffFilter !== 'ALL' ? selectedStaffFilter : undefined} />}
+        {isAdmin && pageView === 'weekly' && <WeeklyRoutesBoard initialOfficerId={selectedStaffFilter !== 'ALL' ? selectedStaffFilter : undefined} teamId={teamFilter} onTeamChange={setTeamFilter} />}
         {(!isAdmin || pageView === 'today') && <>
         {/* Manager/Admin Staff Filter Banner */}
         {isAdmin && db.getUsers().length > 1 && (
           <div className="flex flex-wrap items-center justify-between gap-3 text-[13px]">
             <div className="flex flex-wrap items-center gap-2.5">
+              <TeamFilter id="beat-team" value={teamFilter} onChange={(teamId) => {
+                setTeamFilter(teamId);
+                // A rider outside the chosen team can no longer be the one shown.
+                const stillIn = selectedStaffFilter === 'ALL' || teamId === 'ALL' || isInNamedTeam(db.getUsers().find((u) => u.id === selectedStaffFilter), teamId);
+                if (!stillIn) { setSelectedStaffFilter('ALL'); reloadBeatData('ALL'); }
+              }} />
               <label htmlFor="beat-staff" className="text-slate-500">Showing</label>
               <select
                 value={selectedStaffFilter}
@@ -814,7 +826,7 @@ export default function BeatPlanPage() {
               </select>
             </div>
             <div className="text-slate-500 text-xs font-medium">
-              Showing <span className="font-bold text-slate-800">{beatItems.length}</span> planned stop{beatItems.length === 1 ? '' : 's'}
+              Showing <span className="font-bold text-slate-800">{shownBeatItems.length}</span> planned stop{shownBeatItems.length === 1 ? '' : 's'}
             </div>
           </div>
         )}
@@ -839,7 +851,7 @@ export default function BeatPlanPage() {
 
         {/* 58a. Modular Beat Route List */}
         <BeatRouteList
-          beatItems={beatItems}
+          beatItems={shownBeatItems}
           jobsByBeat={jobsByBeat}
           activeBeatId={activeBeatId}
           onSelectBeat={(item) => setActiveBeatId(item.id)}

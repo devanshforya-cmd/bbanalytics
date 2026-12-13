@@ -4,7 +4,7 @@ import PagedList from '@/components/common/PagedList';
 import InfoTip from '@/components/common/InfoTip';
 import DownloadButton from '@/components/common/DownloadButton';
 import React, { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { useRouter } from 'next/navigation';
 import { db } from '@/lib/db/db-service';
 import { canPerform, isSuperAdmin } from '@/lib/permissions';

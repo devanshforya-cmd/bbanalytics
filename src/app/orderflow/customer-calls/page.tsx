@@ -2,7 +2,7 @@
 
 import PagedList from '@/components/common/PagedList';
 import { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { Phone, PhoneCall, Plus, Search } from 'lucide-react';
 import PageGuard from '@/components/common/PageGuard';
 import InfoTip from '@/components/common/InfoTip';

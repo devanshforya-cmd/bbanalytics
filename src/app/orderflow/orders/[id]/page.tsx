@@ -6,7 +6,7 @@ import Portal from '@/components/common/Portal';
 import { nprText } from '@/components/common/Money';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { db } from '@/lib/db/db-service';
 import { canPerform, d2cAssignees, hasAccess } from '@/lib/permissions';
 import type { Order, OrderItem, ReturnEntry } from '@/lib/types';
@@ -311,7 +311,6 @@ export default function OrderPage() {
           </section>
         )}
 
-        {!canEdit && <p className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">You can view this order. Editing needs the OrderFlow edit permission.</p>}
         {changedElsewhere && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900" role="status">
             <span className="flex items-start gap-2"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><span><strong>Someone else saved a change to this order.</strong> If you save now, your fields win and both versions are kept in the history.</span></span>

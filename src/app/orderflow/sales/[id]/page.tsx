@@ -2,7 +2,7 @@
 
 import { nprText } from '@/components/common/Money';
 import React, { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { useParams } from 'next/navigation';
 import { ArrowLeft, Pencil } from 'lucide-react';
 import PageGuard from '@/components/common/PageGuard';

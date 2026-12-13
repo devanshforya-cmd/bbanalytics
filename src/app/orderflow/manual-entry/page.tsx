@@ -5,7 +5,7 @@ import Portal from '@/components/common/Portal';
 import Money from '@/components/common/Money';
 import InfoTip from '@/components/common/InfoTip';
 import React, { useState, useMemo, useEffect } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { db } from '@/lib/db/db-service';
 import NepalLocationFields from '@/components/common/NepalLocationFields';
 import { syncManager } from '@/lib/offline-sync';

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { Check, ChevronDown, Download, LayoutDashboard, MoreHorizontal, Pencil, Plus, Printer, Lightbulb, X } from 'lucide-react';
 import PageGuard from '@/components/common/PageGuard';
 import { toast } from '@/components/common/Toast';

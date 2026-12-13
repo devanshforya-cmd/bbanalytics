@@ -6,7 +6,7 @@ import PhotoLightbox from '@/components/common/PhotoLightbox';
 import InfoTip from '@/components/common/InfoTip';
 import DownloadButton from '@/components/common/DownloadButton';
 import React, { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { db } from '@/lib/db/db-service';
 import type { Dispatch, DispatchItem, DispatchStatus } from '@/lib/types';
 import { formatDualDate, getTodayAd, adToBs } from '@/lib/nepali-calendar';

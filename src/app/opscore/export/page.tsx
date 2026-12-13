@@ -7,7 +7,7 @@ import { bsMonthRange } from '@/lib/export/ranges';
 import InfoTip from '@/components/common/InfoTip';
 import { failureReasonLabel } from '@/lib/failure-reason';
 import React, { useState, useEffect } from 'react';
-import Link from 'next/link';
+import Link from '@/components/common/AccessLink';
 import { db } from '@/lib/db/db-service';
 import { toast } from '@/components/common/Toast';
 import { Order } from '@/lib/types';
