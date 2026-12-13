@@ -17,6 +17,8 @@ const VIEWS: { id: B2BView; label: string; hint: string }[] = [
 ];
 
 const th = 'whitespace-nowrap border-b border-slate-200 bg-slate-50 px-2.5 py-2 text-right text-[11px] font-semibold text-slate-600';
+// Product names are long, so these headers wrap inside a fixed-width column instead of running into the next one.
+const productHead = 'w-[7.5rem] min-w-[7.5rem] max-w-[7.5rem] whitespace-normal break-words border-b border-slate-200 bg-slate-50 px-2.5 py-2 align-bottom text-right text-[11px] font-semibold leading-tight text-slate-600';
 const td = 'whitespace-nowrap border-b border-slate-100 px-2.5 py-1.5 text-right tabular-nums text-xs text-slate-800';
 const first = 'sticky left-0 z-10 border-r border-slate-200 bg-white px-2.5 py-1.5 text-left text-xs';
 const firstHead = 'sticky left-0 z-20 border-b border-r border-slate-200 bg-slate-50 px-2.5 py-2 text-left text-[11px] font-semibold text-slate-600';
@@ -116,7 +118,7 @@ export default function B2BMonthlySheet({ report, showMoney, showStaff, canDownl
             <caption className="sr-only">Units sold each day, by product</caption>
             <thead className="sticky top-0 z-20"><tr>
               <th className={firstHead}>Date</th><th className={`${th} text-left`}>Day</th>
-              {report.columns.map((column) => <th key={column.id} className={`${th} max-w-[8rem] whitespace-normal`} title={`${column.name} (${column.brandCode})`}>{column.name}</th>)}
+              {report.columns.map((column) => <th key={column.id} className={productHead} title={`${column.name} (${column.brandCode})`}>{column.name}</th>)}
               <th className={`${th} bg-blue-50 text-blue-800`}>Units sold</th><th className={th}>Received</th><th className={th}>Stores selling</th><th className={th}>Store orders</th>{withMoney && <th className={th}>Order value (NPR)</th>}
               <th className={th}>Visits</th><th className={th}>Calls made</th><th className={th}>Productive calls</th>
             </tr></thead>
@@ -151,7 +153,7 @@ export default function B2BMonthlySheet({ report, showMoney, showStaff, canDownl
               <caption className="sr-only">{MEASURE_LABEL[measure]} by store and product</caption>
               <thead className="sticky top-0 z-20"><tr>
                 <th className={`${firstHead} min-w-[15rem]`}>Store</th>
-                {report.columns.map((column) => <th key={column.id} className={`${th} max-w-[8rem] whitespace-normal`} title={`${column.name} (${column.brandCode})`}>{column.name}</th>)}
+                {report.columns.map((column) => <th key={column.id} className={productHead} title={`${column.name} (${column.brandCode})`}>{column.name}</th>)}
                 <th className={`${th} bg-blue-50 text-blue-800`}>Total</th>
               </tr></thead>
               <tbody>
