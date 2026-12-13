@@ -22,7 +22,7 @@ import { toast } from '@/components/common/Toast';
 import ConfirmModal from '@/components/common/ConfirmModal';
 import SearchSelect from '@/components/common/SearchSelect';
 import AddOutletModal from '@/components/stores/AddOutletModal';
-import { STORE_CHANNELS, channelLabel, channelOfDistributor, channelOfRetailer, missingDistributor, storeChannel } from '@/lib/store-channels';
+import { STORE_CHANNELS, channelLabel, channelOfDistributor, channelOfRetailer, missingDistributor, storeChannel, suppliedBy } from '@/lib/store-channels';
 import {
   Distributor,
   Branch,
@@ -168,6 +168,7 @@ export default function StoresPage() {
   const [editingStore, setEditingStore] = useState<Retailer | null>(null);
   const [locationFor, setLocationFor] = useState<{ type: 'RETAILER' | 'BRANCH' | 'DISTRIBUTOR'; id: string; name: string; lat?: number; lng?: number } | null>(null);
   const [outletSearch, setOutletSearch] = useState<Record<string, string>>({});
+  const [suppliedSearch, setSuppliedSearch] = useState<Record<string, string>>({});
   const [brandsFor, setBrandsFor] = useState<BrandsTarget | null>(null);
   const [adminBrands, setAdminBrands] = useState<string[]>(() => systemBrands.map((b) => b.code));
   // Pinning a store: managers for any store, field staff for their own.
@@ -709,8 +710,50 @@ export default function StoresPage() {
                       </div>
                     </div>
 
+                    {/* Stores this distributor supplies (the same stores also stay in the lists below) */}
+                    {channelOfDistributor(dist) === 'DISTRIBUTOR' && (() => {
+                      const supplied = suppliedBy(dist.id, retailers.filter((r) => !isSalesOfficer || r.assignedOfficerId === currentUser.id || r.assignedOfficerName === currentUser.fullName), distributors);
+                      const total = supplied.stores.length + supplied.subDistributors.length;
+                      const q = (suppliedSearch[dist.id] || '').trim().toLowerCase();
+                      const stores = q ? supplied.stores.filter((r) => `${r.name} ${r.area} ${r.city}`.toLowerCase().includes(q)) : supplied.stores;
+                      return (
+                        <div className="border-t border-slate-100 pt-3" data-testid={`supplied-${dist.id}`}>
+                          <div className="mb-2 flex items-center justify-between">
+                            <span className="text-[11px] font-bold text-slate-500">Stores supplied ({supplied.stores.length}{supplied.subDistributors.length ? ` + ${supplied.subDistributors.length} distributor${supplied.subDistributors.length === 1 ? '' : 's'}` : ''})</span>
+                            <Link href={`/offline-sales/stores/${dist.id}#supplied-stores`} className="text-[11px] font-semibold text-blue-700 hover:underline">Open full list →</Link>
+                          </div>
+                          {supplied.stores.length > 5 && (
+                            <input type="search" value={suppliedSearch[dist.id] || ''} onChange={(e) => setSuppliedSearch((current) => ({ ...current, [dist.id]: e.target.value }))}
+                              placeholder={`Search ${supplied.stores.length} stores`} aria-label={`Search stores supplied by ${dist.name}`} className="mb-2 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs" />
+                          )}
+                          <div className="space-y-1.5">
+                            {supplied.subDistributors.map((sub) => (
+                              <div key={sub.id} className="flex items-center justify-between gap-2 rounded-xl bg-indigo-50/60 p-2.5 text-xs">
+                                <div className="min-w-0">
+                                  <Link href={`/offline-sales/stores/${sub.id}`} className="font-semibold text-blue-700 hover:underline">{sub.name}</Link>
+                                  <div className="truncate text-[11px] text-slate-500">{sub.city}</div>
+                                </div>
+                                <span className="shrink-0 rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-bold text-indigo-700">Distributor</span>
+                              </div>
+                            ))}
+                            {!total ? <p className="py-2 text-center text-[11px] text-slate-500">No stores are linked to this distributor yet.</p>
+                              : !stores.length && supplied.stores.length ? <p className="py-2 text-center text-[11px] text-slate-500">No store matches.</p>
+                              : <PagedList items={stores} label="stores" pageSize={5} render={(rows) => rows.map((store) => (
+                                <div key={store.id} className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 p-2.5 text-xs hover:bg-slate-100/70">
+                                  <div className="min-w-0">
+                                    <Link href={`/offline-sales/stores/${store.id}`} className="font-semibold text-blue-700 hover:underline">{store.name}</Link>
+                                    <div className="truncate text-[11px] text-slate-500">{[store.area, store.city].filter(Boolean).join(', ')}</div>
+                                  </div>
+                                  <span className="shrink-0 rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-700">{channelLabel(channelOfRetailer(store))}</span>
+                                </div>
+                              ))} />}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     {/* Branches List */}
-                    <div className="border-t border-slate-100 pt-3">
+                    {(channelOfDistributor(dist) === 'CHAIN_STORE' || distBranches.length > 0) && <div className="border-t border-slate-100 pt-3">
                       <div className="mb-2 flex items-center justify-between">
                         <span className="text-[11px] font-bold text-slate-500">Outlets ({distBranches.length})</span>
                         {channelOfDistributor(dist) === 'CHAIN_STORE' && (canCreateAccounts || canCreateStores) && (
@@ -748,7 +791,7 @@ export default function StoresPage() {
                           ))} />;
                         })()}
                       </div>
-                    </div>
+                    </div>}
                   </div>
                 );
               })} />}

@@ -51,18 +51,23 @@ export default function PaymentTermsField({ terms, onTermsChange, creditLimit, o
 
       {onCreditLimitChange && (
         <div>
-          <span className="block font-bold text-slate-700">Credit limit</span>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-1.5"><input type="radio" name={`${idPrefix}-limit`} checked={!limitOn} onChange={() => { setLimitOn(false); onCreditLimitChange(undefined); }} />No limit</label>
-            <label className="flex items-center gap-1.5"><input type="radio" name={`${idPrefix}-limit`} checked={limitOn} onChange={() => setLimitOn(true)} />Up to</label>
-            {limitOn && (
+          <label className="flex cursor-pointer items-center gap-2 font-bold text-slate-700">
+            <input id={`${idPrefix}-limit-on`} type="checkbox" className="h-4 w-4 rounded border-slate-300" checked={limitOn}
+              onChange={(event) => { setLimitOn(event.target.checked); if (!event.target.checked) onCreditLimitChange(undefined); }} />
+            Set a credit limit for this store
+          </label>
+          {limitOn ? (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-6">
               <span className="flex items-center gap-1">NPR
                 <NumberInput aria-label="Credit limit in NPR" type="number" min={0} step={1000} value={creditLimit ?? ''} placeholder="e.g. 100000"
                   onChange={(event) => { const next = Math.max(0, Math.round(Number(event.target.value)) || 0); onCreditLimitChange(next || undefined); }}
                   className="w-32 rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-bold" />
               </span>
-            )}
-          </div>
+              {!hasCreditLimit(creditLimit) && <span className="text-[11px] text-amber-700">Enter an amount, or untick to leave it without a limit.</span>}
+            </div>
+          ) : (
+            <p className="mt-0.5 pl-6 text-[11px] text-slate-500">Not ticked: no credit limit is saved for this store.</p>
+          )}
         </div>
       )}
     </div>

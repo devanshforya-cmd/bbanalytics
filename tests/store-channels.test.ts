@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { STORE_CHANNELS, channelLabel, channelOfDistributor, channelOfRetailer, missingDistributor, storeChannel } from '../src/lib/store-channels.ts';
+import { STORE_CHANNELS, channelLabel, channelOfDistributor, channelOfRetailer, missingDistributor, storeChannel, suppliedBy } from '../src/lib/store-channels.ts';
 import { DATASETS } from '../src/lib/export/datasets.ts';
 
 test('four store types: MT needs no distributor, the rest should name one', () => {
@@ -46,4 +46,16 @@ test('adding distributors and MT chains follows its own Add permission', () => {
   assert.match(page, /c\.account === 'distributors' \? canCreateAccounts : canCreateStores/);
   assert.doesNotMatch(page, /\+977-9800000000|accounts@distributor\.np|procurement@chain\.np/);
   assert.match(readFileSync('src/app/settings/page.tsx', 'utf8'), /<StoreCategoriesSettings \/>/);
+});
+
+test('a distributor sees the stores and smaller distributors it supplies', () => {
+  const retailers = [{ id: 'r1', distributorId: 'd1' }, { id: 'r2', distributorId: 'd2' }, { id: 'r3' }, { id: 'r4', distributorId: 'd1' }];
+  const distributors = [{ id: 'd1' }, { id: 'd2', parentDistributorId: 'd1' }, { id: 'd3', parentDistributorId: 'd2' }, { id: 'd4', parentDistributorId: 'd4' }];
+  const first = suppliedBy('d1', retailers, distributors);
+  assert.deepEqual(first.stores.map((r) => r.id), ['r1', 'r4']);
+  assert.deepEqual(first.subDistributors.map((d) => d.id), ['d2']);
+  assert.deepEqual(suppliedBy('d2', retailers, distributors).stores.map((r) => r.id), ['r2']);
+  assert.deepEqual(suppliedBy('d2', retailers, distributors).subDistributors.map((d) => d.id), ['d3']);
+  assert.deepEqual(suppliedBy('d4', retailers, distributors).subDistributors, [], 'a distributor never lists itself');
+  assert.deepEqual(suppliedBy('none', retailers, distributors), { stores: [], subDistributors: [] });
 });

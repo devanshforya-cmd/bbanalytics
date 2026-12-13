@@ -1,21 +1,20 @@
 'use client';
 
 import Portal from '@/components/common/Portal';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { Printer, X } from 'lucide-react';
+import { Download, Printer, Share2, X } from 'lucide-react';
 import { db } from '@/lib/db/db-service';
 import PageGuard from '@/components/common/PageGuard';
 import { canSeeMoney } from '@/components/common/Money';
-import { productLabel, subBrandName } from '@/lib/sub-brands';
-import { destinationName, dispatchStatus, statusLabel } from '@/lib/dispatch-flow';
-import { adToBs } from '@/lib/nepali-calendar';
+import { buildChallanModel } from '@/lib/challan';
+import { canSharePdf, downloadPdf, makeChallanPdf, sharePdf } from '@/lib/challan-pdf';
 import './print.css';
 
 /**
  * Order challan: what the store ordered, laid out to pack from and to send with the goods.
  * Tick boxes make it the picklist; signature boxes make it the delivery note.
- * Opens in its own tab; Print or "Save as PDF" from the print dialog.
+ * Opens in its own tab. Share or download it as a PDF (works on a phone), or print it.
  */
 export default function ChallanPage() {
   const params = useParams();
@@ -33,17 +32,51 @@ export default function ChallanPage() {
     return () => window.removeEventListener('bb-db-updated', refresh);
   }, []);
   const dispatch = db.getDispatches().find((d) => d.id === id);
-  const products = db.getProducts();
-  const brands = db.getBrands('ALL');
   const withMoney = canSeeMoney();
 
   const store = !dispatch ? null : dispatch.entityType === 'BRANCH' || dispatch.branchId
     ? db.getBranches().find((b) => b.id === (dispatch.storeId || dispatch.branchId))
     : db.getRetailers().find((r) => r.id === (dispatch.storeId || dispatch.distributorId)) || db.getDistributors().find((d) => d.id === (dispatch.storeId || dispatch.distributorId));
-  const storeAddress = (store as { address?: string } | undefined)?.address || '';
-  const storeContact = [(store as { contactName?: string } | undefined)?.contactName, (store as { contactPhone?: string } | undefined)?.contactPhone].filter(Boolean).join(', ');
+  const model = dispatch ? buildChallanModel({ dispatch, products: db.getProducts(), brands: db.getBrands('ALL'), store: store as { address?: string; contactName?: string; contactPhone?: string } | null, withMoney }) : null;
 
-  if (!dispatch) {
+  // The PDF is made as soon as the page is ready, so Share can open the phone's share sheet at the tap
+  // (phones only allow that straight after a tap).
+  const modelKey = model ? JSON.stringify(model) : '';
+  const [pdf, setPdf] = useState<File | null>(null);
+  const [pdfError, setPdfError] = useState('');
+  const [canShare, setCanShare] = useState(false);
+  const [busy, setBusy] = useState<'' | 'share' | 'download'>('');
+  const [message, setMessage] = useState('');
+  const modelRef = useRef(model);
+  modelRef.current = model;
+  useEffect(() => { setCanShare(canSharePdf()); }, []);
+  useEffect(() => {
+    const current = modelRef.current;
+    if (!current) return;
+    let cancelled = false;
+    setPdf(null);
+    setPdfError('');
+    makeChallanPdf(current).then((file) => { if (!cancelled) setPdf(file); }).catch((error) => { if (!cancelled) setPdfError(error instanceof Error ? error.message : 'The PDF could not be made.'); });
+    return () => { cancelled = true; };
+  }, [modelKey]);
+
+  const withPdf = async (action: 'share' | 'download') => {
+    const current = modelRef.current;
+    if (!current || busy) return;
+    setBusy(action);
+    setMessage('');
+    try {
+      const file = pdf || await makeChallanPdf(current);
+      if (action === 'download') { downloadPdf(file); setMessage(`Saved ${file.name} to this device's downloads.`); }
+      else if (await sharePdf(file, `Challan ${current.dispatchNumber}`) === 'shared') setMessage('Shared.');
+    } catch (error) {
+      setMessage(error instanceof Error ? `${error.message} You can still use Print and choose Save as PDF.` : 'The PDF could not be made. You can still use Print and choose Save as PDF.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  if (!dispatch || !model) {
     return (
       <PageGuard feature="dispatches">
         <p className="p-8 text-center text-sm text-slate-600">This dispatch order was not found. It may still be syncing; refresh in a moment.</p>
@@ -51,25 +84,22 @@ export default function ChallanPage() {
     );
   }
 
-  const lines = dispatch.items.map((item) => {
-    const product = products.find((p) => p.id === item.productId);
-    const size = item.unitsPerCarton || product?.caseSize || 0;
-    return { item, product, size, cartons: size ? Math.floor(item.quantity / size) : 0, loose: size ? item.quantity % size : item.quantity };
-  }).sort((a, b) => (a.item.brandCode + productLabel(a.product, a.item.productName)).localeCompare(b.item.brandCode + productLabel(b.product, b.item.productName)));
-  const units = dispatch.items.reduce((sum, item) => sum + item.quantity, 0);
-  const value = dispatch.items.reduce((sum, item) => sum + item.quantity * (item.unitPrice || 0), 0);
-  const today = new Date().toISOString().slice(0, 10);
-  const day = dispatch.dispatchDateAd || dispatch.orderDateAd || dispatch.createdAt?.slice(0, 10) || today;
-
   return (
     <PageGuard feature="dispatches">
       <Portal><div className="fixed inset-0 z-[80] overflow-y-auto bg-slate-100 print:bg-white">
-        <div className="no-print sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3">
-          <p className="text-sm font-semibold text-slate-800">Order challan {dispatch.dispatchNumber}</p>
-          <div className="flex gap-2">
-            <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"><Printer className="h-4 w-4" /> Print or save as PDF</button>
-            <button type="button" onClick={() => window.close()} aria-label="Close" className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"><X className="h-4 w-4" /></button>
+        <div className="no-print sticky top-0 z-10 border-b border-slate-200 bg-white px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-semibold text-slate-800">Order challan {model.dispatchNumber}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {canShare && (
+                <button type="button" onClick={() => void withPdf('share')} disabled={Boolean(busy) || (!pdf && !pdfError)} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-60"><Share2 className="h-4 w-4" /> {busy === 'share' ? 'Opening…' : 'Share PDF'}</button>
+              )}
+              <button type="button" onClick={() => void withPdf('download')} disabled={Boolean(busy)} className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold disabled:opacity-60 ${canShare ? 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50' : 'bg-blue-600 text-white hover:bg-blue-700'}`}><Download className="h-4 w-4" /> {busy === 'download' ? 'Making PDF…' : 'Download PDF'}</button>
+              <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"><Printer className="h-4 w-4" /> Print</button>
+              <button type="button" onClick={() => window.close()} aria-label="Close" className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"><X className="h-4 w-4" /></button>
+            </div>
           </div>
+          {(message || pdfError) && <p role="status" className={`mt-2 text-xs ${pdfError && !message ? 'text-amber-800' : 'text-slate-600'}`}>{message || `${pdfError} You can still use Print and choose Save as PDF.`}</p>}
         </div>
 
         <article id="challan" className="mx-auto my-6 max-w-[210mm] bg-white p-8 text-xs leading-5 text-black shadow-sm">
@@ -80,24 +110,21 @@ export default function ChallanPage() {
             </div>
             <div className="text-right">
               <h1 className="text-xl font-bold tracking-tight">Order challan</h1>
-              <p className="font-mono text-sm font-bold">{dispatch.dispatchNumber || '—'}</p>
-              {dispatch.orderNumber && <p className="font-mono text-[11px]">Store order {dispatch.orderNumber}</p>}
+              <p className="font-mono text-sm font-bold">{model.dispatchNumber}</p>
+              {model.storeOrder && <p className="font-mono text-[11px]">Store order {model.storeOrder}</p>}
             </div>
           </header>
 
           <section className="grid grid-cols-2 gap-6 border-b border-slate-300 py-3">
             <div>
               <p className="text-[11px] font-bold uppercase text-slate-600">To</p>
-              <p className="text-sm font-bold">{destinationName(dispatch)}</p>
-              {dispatch.branchName && dispatch.distributorName !== dispatch.branchName && <p>{dispatch.distributorName}</p>}
-              {storeAddress && <p>{storeAddress}</p>}
-              {storeContact && <p>{storeContact}</p>}
+              <p className="text-sm font-bold">{model.to}</p>
+              {model.toBranchOf && <p>{model.toBranchOf}</p>}
+              {model.address && <p>{model.address}</p>}
+              {model.contact && <p>{model.contact}</p>}
             </div>
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 self-start">
-              <dt className="text-slate-600">Date</dt><dd>{day} ({adToBs(`${day}T12:00:00`).formatted})</dd>
-              <dt className="text-slate-600">Status</dt><dd>{statusLabel(dispatchStatus(dispatch))}</dd>
-              <dt className="text-slate-600">Delivered by</dt><dd>{dispatch.fulfilledBy === 'DISTRIBUTOR' ? dispatch.fulfillerName || 'Distributor' : 'Brand Bucket warehouse'}</dd>
-              {dispatch.paymentTerms && <><dt className="text-slate-600">Payment</dt><dd>{dispatch.paymentTerms}{dispatch.paymentDueDateAd ? `, due ${dispatch.paymentDueDateAd}` : ''}</dd></>}
+              {model.details.map((row) => <Fragment key={row.label}><dt className="text-slate-600">{row.label}</dt><dd>{row.value}</dd></Fragment>)}
             </dl>
           </section>
 
@@ -109,24 +136,24 @@ export default function ChallanPage() {
                 <th className="py-1.5 pr-2 text-right">Cartons</th>
                 <th className="py-1.5 pr-2 text-right">Loose</th>
                 <th className="py-1.5 pr-2 text-right">Units</th>
-                {withMoney && <th className="py-1.5 pr-2 text-right">Rate</th>}
-                {withMoney && <th className="py-1.5 pr-2 text-right">Amount</th>}
+                {model.withMoney && <th className="py-1.5 pr-2 text-right">Rate</th>}
+                {model.withMoney && <th className="py-1.5 pr-2 text-right">Amount</th>}
                 <th className="py-1.5 text-center">Packed</th>
               </tr>
             </thead>
             <tbody>
-              {lines.map(({ item, product, size, cartons, loose }, index) => (
-                <tr key={item.productId} className="border-b border-slate-300 align-top">
-                  <td className="py-1.5 pr-2">{index + 1}</td>
+              {model.rows.map((row) => (
+                <tr key={row.no} className="border-b border-slate-300 align-top">
+                  <td className="py-1.5 pr-2">{row.no}</td>
                   <td className="py-1.5 pr-2">
-                    <span className="font-semibold">{productLabel(product, item.productName)}</span>
-                    <span className="block text-[11px] text-slate-600">{[product?.alias ? item.productName : '', product?.sku, subBrandName(brands, item.subBrandId || product?.subBrandId), size ? `${size}/carton` : ''].filter(Boolean).join(' · ')}</span>
+                    <span className="font-semibold">{row.name}</span>
+                    <span className="block text-[11px] text-slate-600">{row.detail}</span>
                   </td>
-                  <td className="py-1.5 pr-2 text-right tabular-nums">{size ? cartons : '—'}</td>
-                  <td className="py-1.5 pr-2 text-right tabular-nums">{loose}</td>
-                  <td className="py-1.5 pr-2 text-right font-bold tabular-nums">{item.quantity}</td>
-                  {withMoney && <td className="py-1.5 pr-2 text-right tabular-nums">{item.unitPrice ? item.unitPrice.toLocaleString() : ''}</td>}
-                  {withMoney && <td className="py-1.5 pr-2 text-right tabular-nums">{item.unitPrice ? (item.unitPrice * item.quantity).toLocaleString() : ''}</td>}
+                  <td className="py-1.5 pr-2 text-right tabular-nums">{row.cartons}</td>
+                  <td className="py-1.5 pr-2 text-right tabular-nums">{row.loose}</td>
+                  <td className="py-1.5 pr-2 text-right font-bold tabular-nums">{row.units}</td>
+                  {model.withMoney && <td className="py-1.5 pr-2 text-right tabular-nums">{row.rate}</td>}
+                  {model.withMoney && <td className="py-1.5 pr-2 text-right tabular-nums">{row.amount}</td>}
                   <td className="py-1.5 text-center"><span className="inline-block h-4 w-4 border border-black" aria-label="Tick when packed" /></td>
                 </tr>
               ))}
@@ -134,17 +161,17 @@ export default function ChallanPage() {
             <tfoot>
               <tr className="border-b-2 border-black font-bold">
                 <td />
-                <td className="py-1.5 pr-2">Total ({dispatch.items.length} {dispatch.items.length === 1 ? 'product' : 'products'})</td>
+                <td className="py-1.5 pr-2">{model.totalLabel}</td>
                 <td /><td />
-                <td className="py-1.5 pr-2 text-right tabular-nums">{units.toLocaleString()}</td>
-                {withMoney && <td />}
-                {withMoney && <td className="py-1.5 pr-2 text-right tabular-nums">{value ? `NPR ${value.toLocaleString()}` : ''}</td>}
+                <td className="py-1.5 pr-2 text-right tabular-nums">{model.totalUnits}</td>
+                {model.withMoney && <td />}
+                {model.withMoney && <td className="py-1.5 pr-2 text-right tabular-nums">{model.totalValue}</td>}
                 <td />
               </tr>
             </tfoot>
           </table>
 
-          {dispatch.notes && <p className="mt-3"><span className="font-semibold">Note:</span> {dispatch.notes}</p>}
+          {model.note && <p className="mt-3"><span className="font-semibold">Note:</span> {model.note}</p>}
 
           <section className="mt-10 grid grid-cols-3 gap-6 text-[11px]">
             {['Packed by', 'Checked by', 'Received by (store stamp and signature)'].map((label) => (

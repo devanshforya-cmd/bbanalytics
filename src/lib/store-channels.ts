@@ -50,3 +50,19 @@ export function channelOfRetailer(r: { storeType?: StoreType }): StoreType {
 export function missingDistributor(type: StoreType, distributorId?: string | null): boolean {
   return storeChannel(type).wantsDistributor && !distributorId;
 }
+
+/**
+ * What a distributor supplies: the single stores that name it as their distributor,
+ * and the smaller distributors that name it as theirs. The Stores page keeps these
+ * lists separate as well; this is the same data seen from the distributor's side.
+ */
+export function suppliedBy<R extends { id: string; distributorId?: string | null }, D extends { id: string; parentDistributorId?: string | null }>(
+  distributorId: string,
+  retailers: readonly R[],
+  distributors: readonly D[],
+): { stores: R[]; subDistributors: D[] } {
+  return {
+    stores: retailers.filter((r) => r.distributorId === distributorId),
+    subDistributors: distributors.filter((d) => d.id !== distributorId && d.parentDistributorId === distributorId),
+  };
+}

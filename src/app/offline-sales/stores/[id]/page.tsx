@@ -65,6 +65,7 @@ import { belongsToStore, dispatchBelongsToStore, orderCadenceDays, shelfForecast
 import ShelfCountSheet from '@/components/stock/ShelfCountSheet';
 import DownloadButton from '@/components/common/DownloadButton';
 import { canPerform, getScope, hasAccess } from '@/lib/permissions';
+import { suppliedBy } from '@/lib/store-channels';
 import {
   BeatItem,
   Cheque,
@@ -126,7 +127,11 @@ export default function StoreDetailPage() {
     : chainOutlets.filter((b) => b.id === outletFilter);
   const scopeKey = scope.map((s) => s.id).join('|');
   const inScope = (record: { entityId?: string; storeName?: string }) => scope.some((s) => belongsToStore(record, s));
-  const suppliedStores = store?.type === 'DISTRIBUTOR' && !isChain ? db.getRetailers().filter((r) => r.distributorId === store.id) : [];
+  const supplied = store?.type === 'DISTRIBUTOR' && !isChain
+    ? suppliedBy(store.id, db.getRetailers().filter((r) => !isOfficer || r.assignedOfficerId === currentUser.id || r.assignedOfficerName === currentUser.fullName), db.getDistributors())
+    : { stores: [], subDistributors: [] };
+  const suppliedStores = supplied.stores;
+  const suppliedDistributors = supplied.subDistributors;
 
   // Load associated operational records
   const visits: BeatItem[] = useMemo(() => {
@@ -631,10 +636,11 @@ export default function StoreDetailPage() {
         </section>
       )}
 
-      {suppliedStores.length > 0 && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-4" aria-labelledby="supplied-stores-title">
-          <h2 id="supplied-stores-title" className="text-sm font-bold text-slate-900">Stores this distributor supplies ({suppliedStores.length})</h2>
+      {(suppliedStores.length > 0 || suppliedDistributors.length > 0) && (
+        <section id="supplied-stores" className="scroll-mt-4 rounded-2xl border border-slate-200 bg-white p-4" aria-labelledby="supplied-stores-title">
+          <h2 id="supplied-stores-title" className="text-sm font-bold text-slate-900">Stores this distributor supplies ({suppliedStores.length}{suppliedDistributors.length ? ` + ${suppliedDistributors.length} distributor${suppliedDistributors.length === 1 ? '' : 's'}` : ''})</h2>
           <ul className="mt-2 flex flex-wrap gap-2 text-xs">
+            {suppliedDistributors.map((d) => <li key={d.id}><Link href={`/offline-sales/stores/${d.id}`} className="inline-block rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-800 hover:bg-indigo-100">{d.name}<span className="ml-1 font-normal text-indigo-600">Distributor</span></Link></li>)}
             {<PagedList items={suppliedStores} label="stores" pageSize={25} asItem render={(pageRows) => pageRows.map((r) => <li key={r.id}><Link href={`/offline-sales/stores/${r.id}`} className="inline-block rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-blue-700 hover:bg-blue-50">{r.name}<span className="ml-1 font-normal text-slate-500">{r.area}</span></Link></li>)} />}
           </ul>
         </section>
