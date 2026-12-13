@@ -1,6 +1,6 @@
 'use client';
 
-import { managerIdsOf } from '@/lib/team';
+import { managerIdsOf, type StaffTeam } from '@/lib/team';
 import { roleLabel } from '@/lib/staff-roles';
 import PagedList from '@/components/common/PagedList';
 import Portal from '@/components/common/Portal';
@@ -26,15 +26,17 @@ import {
 } from 'lucide-react';
 import { User } from '@/lib/types';
 import { isSuperAdmin } from '@/lib/permissions';
-import { diffAccess, isResolvedAccess, normalizeAccessMap, pagesFromFeatures, pagesOf, resolveAccess, type AccessMap, type StaffRole } from '@/lib/roles';
+import { ROLE_COLORS, diffAccess, isResolvedAccess, normalizeAccessMap, pagesFromFeatures, pagesOf, resolveAccess, type AccessMap, type StaffRole } from '@/lib/roles';
 import { db } from '@/lib/db/db-service';
 import { createUser as apiCreateUser, updateUser as apiUpdateUser, fetchUsersFromSupabase } from '@/lib/db/users-service';
-import { fetchRoles } from '@/lib/db/roles-service';
+import { createRole, fetchRoles } from '@/lib/db/roles-service';
+import { fetchTeams, updateTeam } from '@/lib/db/teams-service';
 import { getBrands } from '@/lib/db/brands-service';
 import { toast } from '@/components/common/Toast';
 import AccessGrid from '@/components/access/AccessGrid';
 import MenuPreview from '@/components/access/MenuPreview';
 import RolesManager from '@/components/access/RolesManager';
+import TeamsManager from '@/components/access/TeamsManager';
 
 /** The role a person is in, and their own access map, read from what is stored on them. */
 function accessOf(user: User): { roleId: string; access: AccessMap } {
@@ -58,7 +60,13 @@ export default function StaffManagement() {
   const [jobTitle, setJobTitle] = useState('');
   const [managerSearch, setManagerSearch] = useState('');
   const [assignedTerritory, setAssignedTerritory] = useState('Kathmandu Valley');
-  const [view, setView] = useState<'PEOPLE' | 'ROLES'>('PEOPLE');
+  const [view, setView] = useState<'PEOPLE' | 'ROLES' | 'TEAMS'>('PEOPLE');
+  const [teams, setTeams] = useState<StaffTeam[]>([]);
+  const [teamsError, setTeamsError] = useState('');
+  const [personTeamIds, setPersonTeamIds] = useState<string[]>([]);
+  const [copyFromId, setCopyFromId] = useState('');
+  const [newRoleName, setNewRoleName] = useState<string | null>(null);
+  const [savingRole, setSavingRole] = useState(false);
   const [roles, setRoles] = useState<StaffRole[]>([]);
   const [rolesError, setRolesError] = useState('');
   const [roleId, setRoleId] = useState('');
@@ -89,10 +97,62 @@ export default function StaffManagement() {
     catch (error) { setRolesError(error instanceof Error ? error.message : 'Roles could not be loaded.'); }
   };
 
+  const refreshTeams = async () => {
+    try { setTeams(await fetchTeams()); setTeamsError(''); }
+    catch (error) { setTeamsError(error instanceof Error ? error.message : 'Teams could not be loaded.'); }
+  };
+
   React.useEffect(() => {
     refreshUsers();
     refreshRoles();
+    refreshTeams();
   }, []);
+
+  /** Start this person from another person's access (their role, their one-off changes and brands), then review and save. */
+  const copyAccessFrom = (id: string) => {
+    setCopyFromId(id);
+    const source = users.find((entry) => entry.id === id);
+    if (!source) return;
+    const current = accessOf(source);
+    const known = current.roleId && roles.some((entry) => entry.id === current.roleId);
+    setRoleId(known ? current.roleId : '');
+    setPersonAccess(current.access);
+    setBrandCodes(Array.isArray(source.assignedBrands) && source.assignedBrands.length ? source.assignedBrands as string[] : ['ALL']);
+    setShowAccess(true);
+    const changes = Object.keys(diffAccess(normalizeAccessMap(roles.find((entry) => entry.id === current.roleId)?.permissions), current.access)).length;
+    toast.success(`Copied ${source.fullName}'s access.`, `${known ? `Role ${roles.find((entry) => entry.id === current.roleId)?.name}${changes ? ` with ${changes} one-off ${changes === 1 ? 'change' : 'changes'}` : ''}` : 'Page by page'} and their brands. Review it, change anything, then Save.`);
+  };
+
+  /** Turn the access set up here into a new role with its own name, and put this person in it. */
+  const saveAsRole = async () => {
+    const name = (newRoleName || '').trim();
+    if (!name) { toast.error('Give the new role a name.'); return; }
+    setSavingRole(true);
+    try {
+      const created = await createRole({ name, description: '', color: ROLE_COLORS[roles.length % ROLE_COLORS.length], permissions: normalizeAccessMap(personAccess) });
+      setRoles((current) => [...current.filter((entry) => entry.id !== created.id), created].sort((a, b) => a.name.localeCompare(b.name)));
+      setRoleId(created.id);
+      setNewRoleName(null);
+      toast.success(`Created the role “${created.name}”.`, 'This person is in it now. Save to keep that, and give it to others from the Role list.');
+    } catch (error) {
+      toast.error('Role not created', error instanceof Error ? error.message : undefined);
+    } finally { setSavingRole(false); }
+  };
+
+  /** Brings the named teams in line with the boxes ticked for this person. */
+  const syncTeams = async (personId: string) => {
+    const changed = teams.filter((team) => personTeamIds.includes(team.id) !== team.memberIds.includes(personId));
+    if (!changed.length) return;
+    try {
+      for (const team of changed) {
+        await updateTeam({ id: team.id, name: team.name, description: team.description, color: team.color,
+          memberIds: personTeamIds.includes(team.id) ? [...team.memberIds, personId] : team.memberIds.filter((id) => id !== personId) });
+      }
+    } catch (error) {
+      toast.error('Teams not updated', `${error instanceof Error ? error.message : 'Please retry.'} The account itself was saved.`);
+    }
+    await refreshTeams();
+  };
 
   const chooseRole = (id: string) => {
     setRoleId(id);
@@ -113,6 +173,7 @@ export default function StaffManagement() {
     setMakeSuperAdmin(false);
     setBrandCodes(['ALL']);
     setShowAccess(false);
+    setPersonTeamIds([]); setCopyFromId(''); setNewRoleName(null);
     const first = roles[0];
     setRoleId(first?.id || '');
     setPersonAccess(first ? normalizeAccessMap(first.permissions) : {});
@@ -134,6 +195,7 @@ export default function StaffManagement() {
     setMakeSuperAdmin(isSuperAdmin(u));
     setBrandCodes(Array.isArray(u.assignedBrands) && u.assignedBrands.length ? u.assignedBrands as string[] : ['ALL']);
     setShowAccess(!current.roleId);
+    setPersonTeamIds(teams.filter((team) => team.memberIds.includes(u.id)).map((team) => team.id)); setCopyFromId(''); setNewRoleName(null);
     setShowAddStaffModal(true);
   };
 
@@ -182,6 +244,7 @@ export default function StaffManagement() {
           ...(staffPassword.trim() ? { password: staffPassword.trim() } : {}), ...access,
         } as Partial<User>);
         db.updateUser(editingUser.id, saved);
+        await syncTeams(editingUser.id);
         toast.success(`Saved ${cleanName}.`, editingUser.id === db.getCurrentUser().id ? undefined : 'Their menu updates the next time their app refreshes.');
       } else {
         const saved = await apiCreateUser({
@@ -189,6 +252,7 @@ export default function StaffManagement() {
           password: staffPassword.trim(), territory: cleanTerritory, reportsToIds, jobTitle: jobTitle.trim() || null, active: true, ...access,
         } as unknown as User);
         db.addNewUser(saved);
+        await syncTeams(saved.id);
         toast.success(`Created ${cleanName}'s account.`, 'They can sign in now.');
       }
 
@@ -220,15 +284,18 @@ export default function StaffManagement() {
   return (
     <div className="space-y-6">
       <div role="tablist" aria-label="Staff and roles" className="inline-flex rounded-xl bg-slate-200/70 p-1 text-sm font-semibold">
-        {(['PEOPLE', 'ROLES'] as const).map((tab) => (
+        {(['PEOPLE', 'ROLES', 'TEAMS'] as const).map((tab) => (
           <button key={tab} type="button" role="tab" aria-selected={view === tab} onClick={() => setView(tab)}
             className={`rounded-lg px-4 py-1.5 transition ${view === tab ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>
-            {tab === 'PEOPLE' ? `People (${users.length})` : `Roles (${roles.length})`}
+            {tab === 'PEOPLE' ? `People (${users.length})` : tab === 'ROLES' ? `Roles (${roles.length})` : `Teams (${teams.length})`}
           </button>
         ))}
       </div>
 
-      {view === 'ROLES' ? <RolesManager roles={roles} people={users} onChanged={() => { refreshRoles(); refreshUsers(); }} /> : <>
+      {view === 'ROLES' ? <RolesManager roles={roles} people={users} onChanged={() => { refreshRoles(); refreshUsers(); }} /> : view === 'TEAMS' ? <>
+        {teamsError && <p className="rounded-xl bg-rose-50 px-4 py-2 text-sm text-rose-800">{teamsError}</p>}
+        <TeamsManager teams={teams} people={users} onChanged={() => { refreshTeams(); refreshUsers(); }} />
+      </> : <>
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
         <div>
@@ -317,6 +384,12 @@ export default function StaffManagement() {
                         <Shield className="w-3.5 h-3.5 text-indigo-400" />
                         Reports to: <strong className="text-slate-900">{managerNames.length ? managerNames.join(', ') : 'No one'}</strong>
                       </span>
+                      {teams.some((team) => team.memberIds.includes(u.id)) && (
+                        <span className="flex items-center gap-1 text-slate-600 font-medium">
+                          <Users className="w-3.5 h-3.5 text-indigo-400" />
+                          Teams: <strong className="text-slate-900">{teams.filter((team) => team.memberIds.includes(u.id)).map((team) => team.name).join(', ')}</strong>
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -484,6 +557,25 @@ export default function StaffManagement() {
                     })()}
                     <p className="mt-1 text-[11px] text-slate-500">Each manager sees this person&apos;s work wherever their role covers &quot;their team&quot;.</p>
                   </div>
+                  <div className="sm:col-span-2">
+                    <span className="block font-bold text-slate-700 mb-1">Teams <span className="font-normal text-slate-500">(optional)</span></span>
+                    {teams.length === 0 ? (
+                      <p className="text-[11px] text-slate-500">{teamsError || 'No teams yet. Create them in the Teams tab, then tick them here.'}</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {teams.map((team) => {
+                          const checked = personTeamIds.includes(team.id);
+                          return (
+                            <label key={team.id} className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${checked ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-slate-200 text-slate-700'}`}>
+                              <input type="checkbox" className="sr-only" checked={checked} onChange={() => setPersonTeamIds(checked ? personTeamIds.filter((id) => id !== team.id) : [...personTeamIds, team.id])} />
+                              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: team.color }} aria-hidden="true" />{team.name}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <p className="mt-1 text-[11px] text-slate-500">People in the same team see each other&apos;s records wherever their role covers &quot;their team&quot;.</p>
+                  </div>
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">Territory / area</label>
                     <input aria-label="Territory / area"
@@ -512,6 +604,14 @@ export default function StaffManagement() {
 
                 {!makeSuperAdmin && (
                   <>
+                    <label className="block rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-3 text-xs">
+                      <span className="mb-1 block font-bold text-slate-700">Start from another person <span className="font-normal text-slate-500">(optional)</span></span>
+                      <select value={copyFromId} onChange={(event) => copyAccessFrom(event.target.value)} aria-label="Copy access from another person" className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+                        <option value="">Choose someone to copy their role, one-off changes and brands</option>
+                        {users.filter((entry) => !isSuperAdmin(entry) && entry.id !== editingUser?.id).map((entry) => <option key={entry.id} value={entry.id}>{entry.fullName} · {roleLabel(entry)}</option>)}
+                      </select>
+                      <span className="mt-1 block text-[11px] text-slate-500">Copies their access into this form. Nothing is saved until you press Save, and you can change anything first.</span>
+                    </label>
                     <div className="grid gap-3 sm:grid-cols-2">
                       <label className="block text-xs">
                         <span className="mb-1 block font-bold text-slate-700">Role</span>
@@ -521,6 +621,15 @@ export default function StaffManagement() {
                         </select>
                         {rolesError && <span className="mt-1 block text-rose-700">{rolesError}</span>}
                         {!rolesError && roles.length === 0 && <span className="mt-1 block text-slate-600">No roles yet. Create them in the Roles tab.</span>}
+                        {newRoleName === null ? (
+                          <button type="button" onClick={() => setNewRoleName('')} className="mt-1.5 font-semibold text-blue-700 hover:underline">+ Save this access as a new role</button>
+                        ) : (
+                          <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <input value={newRoleName} maxLength={60} autoFocus onChange={(event) => setNewRoleName(event.target.value)} placeholder="Name the new role" aria-label="New role name" className="min-w-0 flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs" />
+                            <button type="button" onClick={saveAsRole} disabled={savingRole} className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60">{savingRole ? 'Creating…' : 'Create role'}</button>
+                            <button type="button" onClick={() => setNewRoleName(null)} className="px-2 py-1.5 text-xs font-semibold text-slate-600 hover:underline">Cancel</button>
+                          </span>
+                        )}
                       </label>
                       <fieldset className="text-xs">
                         <legend className="mb-1 block font-bold text-slate-700">Brands</legend>

@@ -29,6 +29,7 @@ import { isFullPhone, phoneDigits } from '../customer-lookup';
 import { collaborationProblem, isCollaborationType, MAX_CREATOR_FEE, sameName } from '../marketing';
 import { mergeRecord } from '../record-merge';
 import { canReadWorkspaceRecord, canWriteWorkspaceRecord, recordBrandCodes, teamMemberIds, type StoredWorkspaceRecord } from './workspace-policy';
+import { teamIdsByPerson, type StaffTeam } from '../team';
 
 export class WorkspaceError extends Error {
   constructor(public status: number, message: string, public currentVersion?: number, public details?: Record<string, unknown>) { super(message); }
@@ -46,14 +47,31 @@ export function mapStoredUser(row: Record<string, any>): User {
   };
 }
 
+export function mapStoredTeam(row: Record<string, any>): StaffTeam {
+  return { id: row.id, name: row.name, description: row.description || '', color: row.color || '#1470b0', memberIds: Array.isArray(row.member_ids) ? row.member_ids : [], createdAt: row.created_at, updatedAt: row.updated_at };
+}
+
+export async function readStoredTeams(): Promise<StaffTeam[]> {
+  const { data, error } = await supabaseAdmin.from('staff_teams').select('*').order('name');
+  if (error) throw new WorkspaceError(503, 'Teams could not be loaded.');
+  return (data || []).map(mapStoredTeam);
+}
+
 export async function readStoredUsers(): Promise<User[]> {
   const result: User[] = [];
   for (let offset = 0; ; offset += 1000) {
     const { data, error } = await supabaseAdmin.from('users').select(USER_COLUMNS).order('id').range(offset, offset + 999);
     if (error) throw new WorkspaceError(503, 'Staff records could not be loaded.');
     result.push(...(data || []).map(mapStoredUser));
-    if (!data || data.length < 1000) return result;
+    if (!data || data.length < 1000) break;
   }
+  // Each person carries the named teams they are in, so every "their team's" check sees them.
+  // If teams cannot be read, people simply have no named team (reporting lines still work).
+  try {
+    const byPerson = teamIdsByPerson(await readStoredTeams());
+    for (const user of result) { const ids = byPerson.get(user.id); if (ids) user.teamIds = ids; }
+  } catch (error) { console.error('[Teams] Could not read teams:', error instanceof Error ? error.message : 'unknown'); }
+  return result;
 }
 
 async function readBrands(): Promise<Brand[]> {
@@ -171,7 +189,7 @@ export function visibleWorkspace(user: User, context: WorkspaceContext) {
   const users = usersWithFlags.filter((entry) => entry.id === user.id || allRoster || teamRoster && team.has(entry.id));
   const safeUsers = hasAccess(user, 'settings') ? users : users.map((entry) => entry.id === user.id ? entry : ({
     id: entry.id, fullName: entry.fullName, role: entry.role, active: entry.active, dutyStatus: entry.dutyStatus,
-    reportsToId: entry.reportsToId, reportsToIds: entry.reportsToIds, jobTitle: entry.jobTitle, customPermissions: { _role: entry.customPermissions?._role }, email: '', phone: '', assignedBrands: [],
+    reportsToId: entry.reportsToId, reportsToIds: entry.reportsToIds, teamIds: entry.teamIds, jobTitle: entry.jobTitle, customPermissions: { _role: entry.customPermissions?._role }, email: '', phone: '', assignedBrands: [],
     fieldOfficer: isFieldOfficer(entry),
     orderflowAssignable: entry.active !== false && hasAccess(entry, 'orderflow'),
     orderflowBrands: getAssignedBrandCodes(entry).includes('ALL') ? getAssignedBrandCodes(user) : getAssignedBrandCodes(entry).filter(code => getAssignedBrandCodes(user).includes('ALL') || getAssignedBrandCodes(user).includes(code)),
@@ -305,7 +323,7 @@ export function validateWorkspaceMutation(value: unknown): asserts value is Work
 }
 
 /** Record an access change (role saved, person's access changed) in the Activity trail. */
-export async function recordAccessChange(user: User, action: 'CREATE' | 'UPDATE' | 'DELETE', entityType: 'staffRoles' | 'users', entityId: string, details: Record<string, unknown>) {
+export async function recordAccessChange(user: User, action: 'CREATE' | 'UPDATE' | 'DELETE', entityType: 'staffRoles' | 'staffTeams' | 'users', entityId: string, details: Record<string, unknown>) {
   const id = `act_access_${randomUUID()}`;
   const { error } = await supabaseAdmin.from('workspace_records').insert({ collection: 'activityLogs', id, created_by: user.id,
     data: { id, userId: user.id, userName: user.fullName, userRole: user.role, action, entityType, entityId, details, createdAt: new Date().toISOString() },

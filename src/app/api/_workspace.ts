@@ -1,4 +1,4 @@
-import { managerIdsOf } from '@/lib/team';
+import { teamIdsOf } from '@/lib/team';
 import { NextResponse } from 'next/server';
 import type { DatabaseService } from '@/lib/db/db-service';
 import { canAccessBrand, getAssignedBrandCodes, getScope, type FeatureKey } from '@/lib/permissions';
@@ -58,15 +58,8 @@ export function allowedValue<T extends string>(value: unknown, allowed: readonly
 export function scopeOfficerIds(db: DatabaseService, user: User, feature: FeatureKey): Set<string> | null {
   const scope = getScope(user, feature);
   if (scope === 'ALL') return null;
-  const ids = new Set([user.id]);
-  if (scope === 'TEAM') {
-    const users = db.getUsers();
-    let previousSize = 0;
-    while (previousSize !== ids.size) {
-      previousSize = ids.size;
-      for (const member of users) if (managerIdsOf(member).some((id) => ids.has(id))) ids.add(member.id);
-    }
-  }
+  // Their team: everyone reporting to them, plus everyone in the same named team.
+  const ids = scope === 'TEAM' ? teamIdsOf(user.id, db.getUsers()) : new Set([user.id]);
   return ids;
 }
 

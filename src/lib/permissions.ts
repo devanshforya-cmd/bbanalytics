@@ -1,5 +1,5 @@
 // Brand Bucket Command Center — access checks. Page-level roles live in roles.ts and access-catalog.ts.
-import { managerIdsOf } from './team';
+import { managerIdsOf, teamIdsOf } from './team';
 import { PAGES, isPageKey, isSensitiveKey, pageDefinition, pageForPath, type PageKey, type SensitiveKey } from './access-catalog';
 
 export type FeatureKey =
@@ -278,11 +278,9 @@ export function canAssignD2C(user: UserWithPermissions & { active?: boolean; ord
 }
 
 export function d2cAssignees<T extends UserWithPermissions & { active?: boolean; orderflowAssignable?: boolean; orderflowBrands?: string[] }>(actor: UserWithPermissions, users: T[], brandCode?: string): T[] {
-  const ids = new Set([actor.id]);
-  if (canPerform(actor, 'orderflow', 'EDIT') && getScope(actor, 'orderflow') === 'TEAM') {
-    let changed = true;
-    while (changed) { changed = false; for (const user of users) if (user.id && managerIdsOf(user as any).some((id) => ids.has(id)) && !ids.has(user.id)) { ids.add(user.id); changed = true; } }
-  }
+  const ids = canPerform(actor, 'orderflow', 'EDIT') && getScope(actor, 'orderflow') === 'TEAM'
+    ? teamIdsOf(actor.id as string, (users.some((user) => user.id === actor.id) ? users : [...users, actor]) as any[])
+    : new Set([actor.id]);
   const all = canPerform(actor, 'orderflow', 'EDIT') && getScope(actor, 'orderflow') === 'ALL';
   return users.filter(user => (all || ids.has(user.id)) && canAssignD2C(user, brandCode));
 }
@@ -436,18 +434,10 @@ export async function getTeamMemberIds(userId: string, allUsers?: any[]): Promis
   if (!userId) return [];
 
   if (allUsers && allUsers.length > 0) {
-    const result: string[] = [];
-    const traverse = (currentId: string) => {
-      const reports = allUsers.filter((u) => managerIdsOf(u).includes(currentId) && u.id !== currentId);
-      for (const r of reports) {
-        if (!result.includes(r.id)) {
-          result.push(r.id);
-          traverse(r.id);
-        }
-      }
-    };
-    traverse(userId);
-    return result;
+    // Everyone under them in the reporting lines, plus everyone in the same named team.
+    const team = teamIdsOf(userId, allUsers);
+    team.delete(userId);
+    return [...team];
   }
 
   if (typeof window === 'undefined') return [];

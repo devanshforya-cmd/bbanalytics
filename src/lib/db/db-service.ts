@@ -2392,7 +2392,7 @@ export class DatabaseService {
 
   /**
    * Whose records this person may see for a feature: null = everyone; otherwise their own, plus
-   * their team (everyone reporting to them, through any of their managers) for team scope.
+   * their team for team scope: everyone reporting to them (through any of their managers) plus everyone in the same named team.
    */
   public visibleOwners(user: User, feature: string): Set<string> | null {
     const scope = getScope(user, feature);

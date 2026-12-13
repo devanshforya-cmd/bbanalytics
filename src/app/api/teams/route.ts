@@ -1,0 +1,72 @@
+import { randomUUID } from 'node:crypto';
+import { NextResponse } from 'next/server';
+import { requireAuth, requireFeatureAccess } from '@/lib/auth-guard';
+import { isSuperAdmin } from '@/lib/permissions';
+import { isSameOriginRequest } from '@/lib/request-origin';
+import { supabaseAdmin } from '@/lib/db/supabase-server';
+import { mapStoredTeam, readStoredTeams, recordAccessChange } from '@/lib/db/server-workspace';
+import { TEAM_ID_PATTERN } from '@/lib/team';
+
+export const dynamic = 'force-dynamic';
+const failure = (message: string, status = 400) => NextResponse.json({ success: false, error: message }, { status, headers: { 'Cache-Control': 'private, no-store' } });
+const PERSON_ID = /^[A-Za-z0-9_:-]{1,180}$/;
+
+async function superAdmin(request: Request) {
+  const auth = await requireAuth(request);
+  if (auth.response) return auth;
+  if (!isSuperAdmin(auth.user)) return { response: failure('Only a Super Admin can manage teams.', 403) };
+  if (!isSameOriginRequest(request, true)) return { response: failure('Invalid request origin.', 403) };
+  return auth;
+}
+
+export async function GET(request: Request) {
+  const auth = await requireFeatureAccess(request, 'settings', 'VIEW');
+  if (auth.response) return auth.response;
+  try { return NextResponse.json({ success: true, data: await readStoredTeams() }, { headers: { 'Cache-Control': 'private, no-store' } }); }
+  catch { return failure('Teams are temporarily unavailable.', 503); }
+}
+
+async function save(request: Request, creating: boolean) {
+  const auth = await superAdmin(request);
+  if (auth.response) return auth.response;
+  let body: any;
+  try { body = await request.json(); } catch { return failure('Invalid JSON request.'); }
+  const name = String(body?.name || '').trim();
+  if (!name || name.length > 60) return failure('Give the team a name of 1–60 characters.');
+  const description = String(body?.description || '').trim().slice(0, 240);
+  const color = /^#[0-9a-f]{6}$/i.test(body?.color || '') ? body.color : '#1470b0';
+  const id = creating ? `team_${randomUUID().replace(/-/g, '').slice(0, 20)}` : String(body?.id || '');
+  if (!TEAM_ID_PATTERN.test(id)) return failure('A valid team is required.');
+  const memberIds: unknown = body?.memberIds ?? [];
+  if (!Array.isArray(memberIds) || memberIds.length > 500 || memberIds.some((member) => typeof member !== 'string' || !PERSON_ID.test(member))) return failure('Choose valid team members.');
+
+  let existing;
+  try { existing = await readStoredTeams(); } catch { return failure('Teams are temporarily unavailable.', 503); }
+  if (!creating && !existing.some((team) => team.id === id)) return failure('Team not found.', 404);
+  if (existing.some((team) => team.id !== id && team.name.toLowerCase() === name.toLowerCase())) return failure('Another team already has this name.', 409);
+
+  const { data, error } = await supabaseAdmin.rpc('save_staff_team', { p_actor: auth.user.id, p_team: { id, name, description, color, memberIds: [...new Set(memberIds as string[])] } });
+  if (error) {
+    if (error.code === '23505') return failure('Another team already has this name.', 409);
+    if (error.code === '22023') return failure(error.message, 403);
+    console.error('[Teams] Save failed:', error.code);
+    return failure('The team was not saved. Please retry.', 503);
+  }
+  const team = mapStoredTeam(data);
+  await recordAccessChange(auth.user, creating ? 'CREATE' : 'UPDATE', 'staffTeams', id, { name, people: team.memberIds.length });
+  return NextResponse.json({ success: true, data: team }, { status: creating ? 201 : 200, headers: { 'Cache-Control': 'private, no-store' } });
+}
+
+export const POST = (request: Request) => save(request, true);
+export const PATCH = (request: Request) => save(request, false);
+
+export async function DELETE(request: Request) {
+  const auth = await superAdmin(request);
+  if (auth.response) return auth.response;
+  const id = new URL(request.url).searchParams.get('id') || '';
+  if (!TEAM_ID_PATTERN.test(id)) return failure('A valid team is required.');
+  const { error } = await supabaseAdmin.rpc('delete_staff_team', { p_actor: auth.user.id, p_id: id });
+  if (error) return failure(error.code === '22023' ? error.message : 'The team was not deleted. Please retry.', error.code === '22023' ? 403 : 503);
+  await recordAccessChange(auth.user, 'DELETE', 'staffTeams', id, {});
+  return NextResponse.json({ success: true });
+}

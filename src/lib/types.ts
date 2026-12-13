@@ -56,6 +56,8 @@ export interface User {
   reports_to_id?: string | null;
   /** Every manager this person reports to (reportsToId is the first). */
   reportsToIds?: string[];
+  /** The named teams this person is in (Settings > Staff > Teams). Sent by the server, never saved on the person. */
+  teamIds?: string[];
   /** Their own job title, shown instead of the role name ("Area sales manager"). */
   jobTitle?: string;
   /** Sent by the server: does this person work stores on beat routes? */
