@@ -59,10 +59,12 @@ export function collectionFeatures(collection: WorkspaceCollection, read = false
   if (read && collection === 'banks') return ['cheque_tracker', 'beat_plans', 'settings', 'stores', 'dashboard'];
   if (read && collection === 'failureReasons') return ['orderflow', 'order_desk', 'settings', 'reviews', 'dashboard'];
   if (read && collection === 'staffLeaves') return ['beat_plans', 'staff_scorecards', 'gps_tracking', 'tasks', 'attendance'];
+  // The B2B monthly sheet reads stock, orders, visits and calls for the stores a person may see.
+  if (read && ['dispatches', 'visits', 'callLogs'].includes(collection)) return [...FEATURES[collection], 'p.b2b_monthly'];
   if (read && collection === 'stockCounts') return ['beat_plans', 'dispatches', 'stock_counts', 'stores'];
   if (read && collection === 'secondaryOrders') return ['beat_plans', 'stock_counts'];
   // Cheques, documents and orders can be for a whole MT chain, so those who take them can see chains.
-  if (read && collection === 'distributors') return ['distributors', 'stores', 'beat_plans', 'cheque_tracker', 'document_handover', 'dispatches'];
+  if (read && collection === 'distributors') return ['distributors', 'stores', 'beat_plans', 'cheque_tracker', 'document_handover', 'dispatches', 'p.b2b_monthly'];
   if (read && (collection === 'retailers' || collection === 'branches')) return ['stores', 'beat_plans', 'cheque_tracker', 'shelf_photos', 'call_tracker', 'document_handover', 'dispatches', 'stock_counts'];
   return FEATURES[collection];
 }

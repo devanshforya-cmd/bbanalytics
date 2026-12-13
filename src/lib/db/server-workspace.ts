@@ -303,6 +303,11 @@ export function validateWorkspaceMutation(value: unknown): asserts value is Work
   }
   if (m.collection === 'products' && m.data && (!m.data.name || !m.data.sku || !m.data.brandCode)) throw new WorkspaceError(400, 'Product name, SKU, and brand are required.');
   if (m.collection === 'sharedAccessLinks' && m.data && !/^bb_[A-Za-z0-9_-]{43,128}$/.test(m.data.token || '')) throw new WorkspaceError(400, 'Regenerate this legacy sharing link before saving it.');
+  if (m.collection === 'sharedAccessLinks' && m.data && m.data.storeScope !== undefined) {
+    const scope = m.data.storeScope;
+    const valid = scope && typeof scope === 'object' && (scope.mode === 'ALL' || (scope.mode === 'SELECTED' && Array.isArray(scope.ids) && scope.ids.length >= 1 && scope.ids.length <= 3000 && scope.ids.every((id: unknown) => typeof id === 'string' && /^[A-Za-z0-9_:.-]{1,180}$/.test(id))));
+    if (!valid) throw new WorkspaceError(400, 'Choose at least one store or chain for this link, or share all stores.');
+  }
   if (m.collection === 'workspaceConfig' && m.data?.orderOptions !== undefined) {
     try { validateOrderOptions(m.data.orderOptions); } catch (error) { throw new WorkspaceError(400, error instanceof Error ? error.message : 'Invalid channel options.'); }
   }

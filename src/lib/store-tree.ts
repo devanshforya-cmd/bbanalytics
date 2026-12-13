@@ -104,3 +104,46 @@ export function planOfficerChange(personId: string, pickedIds: string[], tree: S
   const releaseIds = assignedTo(personId, tree).filter((id) => !keep.has(id));
   return { assignBranchIds, assignRetailerIds, releaseIds, takenFromOthers };
 }
+
+export interface CoveredStore { id: string; name: string; kind: 'outlet' | 'store'; parentId?: string; parentName?: string; place: string; officerName?: string }
+
+/**
+ * Every branch and store a pick covers, with the chain it sits under. `'ALL'` covers everything.
+ * A chain covers everything under it, including branches added to it later; a branch or store covers itself.
+ */
+export function coveredStores(tree: StoreTree, ids: string[] | 'ALL'): CoveredStore[] {
+  const wanted = ids === 'ALL' ? null : new Set(ids);
+  const result: CoveredStore[] = [];
+  const seen = new Set<string>();
+  const visit = (node: StoreNode, inherited: boolean, parent?: StoreNode) => {
+    const on = inherited || wanted === null || wanted.has(node.id);
+    if (on && node.kind !== 'chain' && !seen.has(node.id)) {
+      seen.add(node.id);
+      result.push({ id: node.id, name: node.name, kind: node.kind, parentId: parent?.id, parentName: parent?.name, place: node.sub, officerName: node.officerName });
+    }
+    node.children.forEach((child) => visit(child, on, node.kind === 'chain' ? node : parent));
+  };
+  tree.chains.forEach((node) => visit(node, false));
+  tree.independent.forEach((node) => visit(node, false));
+  return result;
+}
+
+/**
+ * The part of the tree a pick covers, and nothing else: a picked chain with everything under it, and each picked
+ * branch or store on its own. Chains above a picked branch are left out, so their names do not leak.
+ */
+export function pruneTree(tree: StoreTree, ids: string[] | 'ALL'): StoreTree {
+  if (ids === 'ALL') return tree;
+  const wanted = new Set(ids);
+  const top: StoreNode[] = [];
+  const visit = (node: StoreNode) => {
+    if (wanted.has(node.id)) { top.push(node); return; }
+    node.children.forEach(visit);
+  };
+  tree.chains.forEach(visit);
+  tree.independent.forEach(visit);
+  const chains = top.filter((node) => node.kind === 'chain');
+  const independent = top.filter((node) => node.kind !== 'chain');
+  const count = (node: StoreNode): number => 1 + node.children.reduce((sum, child) => sum + count(child), 0);
+  return { chains, independent, total: top.reduce((sum, node) => sum + count(node), 0) };
+}

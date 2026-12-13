@@ -1743,7 +1743,8 @@ export type SharedAccessAllowedPage =
   | 'products'
   | 'delivery-failures'
   | 'returns'
-  | 'monthly-sales';
+  | 'monthly-sales'
+  | 'b2b-monthly-sales';
 
 export interface SharedAccessLink {
   id: string;
@@ -1768,6 +1769,11 @@ export interface SharedAccessLink {
   hideFinancials?: boolean;
   /** Monthly sales sheet: show rupee amounts (MRP, discounts, net sales), not only orders and units. */
   showSalesAmounts?: boolean;
+  /**
+   * B2B monthly sheet: the stores and chains the link covers. A chain covers every branch under it, including
+   * branches added later. Missing or ALL means every store.
+   */
+  storeScope?: { mode: 'ALL' } | { mode: 'SELECTED'; ids: string[] };
   isActive: boolean;
   lastAccessedAt?: string;
   accessCount: number;

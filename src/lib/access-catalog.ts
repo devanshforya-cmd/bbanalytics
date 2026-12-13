@@ -13,7 +13,7 @@ export type PageKey =
   | 'p.sales_offers' | 'p.delivery_failures' | 'p.follow_ups' | 'p.customer_calls'
   | 'p.feedback' | 'p.returns' | 'p.issue_categories'
   | 'p.customers' | 'p.customer_insights'
-  | 'p.beat_plan' | 'p.stores' | 'p.distributors' | 'p.dispatch' | 'p.live_tracking' | 'p.shelf_photos' | 'p.stock_counts'
+  | 'p.beat_plan' | 'p.stores' | 'p.distributors' | 'p.dispatch' | 'p.live_tracking' | 'p.shelf_photos' | 'p.stock_counts' | 'p.b2b_monthly'
   | 'p.calls' | 'p.cheques' | 'p.documents' | 'p.scorecards' | 'p.attendance'
   | 'p.influencers' | 'p.marketing_sends'
   | 'p.calendar_tasks' | 'p.tasks' | 'p.activity' | 'p.reports' | 'p.export'
@@ -99,6 +99,7 @@ export const PAGES: PageDefinition[] = [
   page('p.dispatch', 'Orders & dispatch', 'offline', 'dispatches', 'Store orders as dispatch orders: received, packed, dispatched, delivered; order challans and payment terms', { href: '/offline-sales/dispatch' }),
   page('p.live_tracking', 'Live GPS tracking', 'offline', 'gps_tracking', 'Where field staff are right now', { href: '/offline-sales/live-tracking', actions: ['VIEW', 'EDIT'] }),
   page('p.stock_counts', 'Stock counts', 'offline', 'stock_counts', 'Shelf counts and daily sales at every store, and what is out or running low', { href: '/offline-sales/stock-counts' }),
+  page('p.b2b_monthly', 'B2B monthly sales sheet', 'offline', 'stock_counts', 'Month sheet for stores and chains: units sold, received and in stock by store, product and day, with calls and visits', { href: '/offline-sales/monthly-sales', actions: VIEW_ONLY }),
   page('p.shelf_photos', 'Shelf photos', 'offline', 'shelf_photos', 'Before and after shelf photos', { href: '/offline-sales/shelf-photos' }),
   page('p.calls', 'Call tracker', 'offline', 'call_tracker', 'Calls to stores and their outcome', { href: '/offline-sales/calls' }),
   page('p.cheques', 'Cheque tracker', 'offline', 'cheque_tracker', 'Cheques collected, handed over and banked', { href: '/offline-sales/cheques', needs: ['s.money'] }),

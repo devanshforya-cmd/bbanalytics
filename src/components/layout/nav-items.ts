@@ -25,7 +25,7 @@ const ICONS: Partial<Record<PageKey, React.ComponentType<{ className?: string }>
   'p.orders_monthly': FileSpreadsheet, 'p.sales_offers': BadgePercent, 'p.delivery_failures': TruckIcon, 'p.follow_ups': PhoneOutgoing, 'p.customer_calls': PhoneCall,
   'p.feedback': MessageSquareHeart, 'p.returns': RotateCcw, 'p.issue_categories': Tags,
   'p.customers': Users, 'p.customer_insights': PieChart,
-  'p.beat_plan': Compass, 'p.stores': Store, 'p.dispatch': Truck, 'p.live_tracking': Navigation, 'p.shelf_photos': Camera, 'p.stock_counts': ClipboardList,
+  'p.beat_plan': Compass, 'p.stores': Store, 'p.dispatch': Truck, 'p.live_tracking': Navigation, 'p.shelf_photos': Camera, 'p.stock_counts': ClipboardList, 'p.b2b_monthly': FileSpreadsheet,
   'p.calls': Phone, 'p.cheques': CreditCard, 'p.documents': FileText, 'p.scorecards': Award, 'p.attendance': UserCheck,
   'p.influencers': Megaphone, 'p.marketing_sends': Gift,
   'p.calendar_tasks': Calendar, 'p.tasks': CheckSquare, 'p.activity': History, 'p.reports': Download, 'p.export': FileSpreadsheet,

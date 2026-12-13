@@ -20,9 +20,10 @@ export async function GET(request: Request, context: { params: Promise<{ token: 
     }
     const { db } = await openSystemWorkspace();
     const url = new URL(request.url);
-    // Switching brand or month inside the shared sheet is the same visit, not a new one.
-    if (!url.searchParams.has('brand') && !url.searchParams.has('month')) await recordSharedAccess(link.id);
-    return NextResponse.json({ success: true, data: projectSharedPortal(db, link, { brand: url.searchParams.get('brand'), month: url.searchParams.get('month') }) }, { headers });
+    // Switching brand, month or stores inside a shared sheet is the same visit, not a new one.
+    if (!['brand', 'month', 'b2bBrand', 'b2bMonth', 'stores'].some((name) => url.searchParams.has(name))) await recordSharedAccess(link.id);
+    const query = { brand: url.searchParams.get('brand'), month: url.searchParams.get('month'), b2bBrand: url.searchParams.get('b2bBrand'), b2bMonth: url.searchParams.get('b2bMonth'), stores: url.searchParams.get('stores') };
+    return NextResponse.json({ success: true, data: projectSharedPortal(db, link, query) }, { headers });
   } catch (error) {
     const response = apiFailure(error, 'Shared data could not be loaded.');
     for (const [key, value] of Object.entries(headers)) response.headers.set(key, value);

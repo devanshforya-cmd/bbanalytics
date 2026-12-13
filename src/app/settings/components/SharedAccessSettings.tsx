@@ -24,6 +24,9 @@ import {
 } from 'lucide-react';
 import { toast } from '@/components/common/Toast';
 import { copyText } from '@/lib/clipboard';
+import TeamStorePicker from '@/components/access/TeamStorePicker';
+import { buildStoreTree, coveredStores } from '@/lib/store-tree';
+import type { StoreAccess } from '@/lib/team';
 
 export default function SharedAccessSettings() {
   const [links, setLinks] = useState<SharedAccessLink[]>(db.getSharedAccessLinks());
@@ -46,6 +49,8 @@ export default function SharedAccessSettings() {
     'returns',
   ]);
   const [showSalesAmounts, setShowSalesAmounts] = useState(true);
+  const [storeScope, setStoreScope] = useState<StoreAccess>({ mode: 'ALL' });
+  const [showStaffNames, setShowStaffNames] = useState(false);
   const [expiresInDays, setExpiresInDays] = useState<number | 'never'>(30);
   const [passcode, setPasscode] = useState('');
   const [createdLinkUrl, setCreatedLinkUrl] = useState<string | null>(null);
@@ -88,6 +93,33 @@ export default function SharedAccessSettings() {
     finally { setSaving(false); }
   };
 
+  const [storesFor, setStoresFor] = useState<SharedAccessLink | null>(null);
+  const [storesDraft, setStoresDraft] = useState<StoreAccess>({ mode: 'ALL' });
+  const saveStores = async () => {
+    if (!storesFor) return;
+    if (storesDraft.mode === 'SELECTED' && !storesDraft.ids.length) { toast.error('Pick at least one store or chain, or choose all stores.'); return; }
+    setSaving(true);
+    try {
+      db.setSharedAccessStoreScope(storesFor.id, storesDraft); reloadLinks();
+      await ensureSaved(storesFor.id);
+      toast.success('Stores saved. The same link now shows these stores.');
+      setStoresFor(null);
+    } catch (error) { toast.error('Stores not saved', error instanceof Error ? error.message : undefined); }
+    finally { setSaving(false); reloadLinks(); }
+  };
+  const storeTree = React.useMemo(() => buildStoreTree(db.getDistributors(), db.getBranches(), db.getRetailers()), [links]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** What a link's store scope covers right now, for the list: "Bhatbhateni +1 · 17 stores". */
+  const scopeSummary = (link: SharedAccessLink) => {
+    if (link.storeScope?.mode !== 'SELECTED') return 'All stores';
+    const ids = link.storeScope.ids;
+    const names = new Map<string, string>();
+    const walk = (node: { id: string; name: string; children: any[] }) => { names.set(node.id, node.name); node.children.forEach(walk); };
+    storeTree.chains.forEach(walk); storeTree.independent.forEach(walk);
+    const picked = ids.map((id) => names.get(id)).filter(Boolean) as string[];
+    const stores = coveredStores(storeTree, ids).length;
+    return `${picked.slice(0, 2).join(', ') || 'Nothing picked'}${picked.length > 2 ? ` +${picked.length - 2}` : ''} · ${stores} store${stores === 1 ? '' : 's'}`;
+  };
+
   const handleDeactivate = async (id: string) => {
     if (!(await confirmAction({ title: 'Revoke this shared link?', consequences: ['Anyone using the link loses access straight away. You can create a new link later.'], confirmLabel: 'Revoke link', destructive: true }))) return;
     if (saving) return;
@@ -111,6 +143,11 @@ export default function SharedAccessSettings() {
       toast.error('Please select at least one allowed section');
       return;
     }
+    const b2b = allowedPages.includes('b2b-monthly-sales');
+    if (b2b && storeScope.mode === 'SELECTED' && !storeScope.ids.length) {
+      toast.error('Pick at least one store or chain for the B2B sheet, or choose all stores.');
+      return;
+    }
 
     let expiresAt: string | undefined = undefined;
     if (expiresInDays !== 'never') {
@@ -131,10 +168,11 @@ export default function SharedAccessSettings() {
       expiresAt,
       passcode: passcode.trim() || undefined,
       maskCustomerPii: true,
-      hideFinancials: !(allowedPages.includes('monthly-sales') && showSalesAmounts),
-      showSalesAmounts: allowedPages.includes('monthly-sales') && showSalesAmounts,
+      hideFinancials: !((allowedPages.includes('monthly-sales') || b2b) && showSalesAmounts),
+      showSalesAmounts: (allowedPages.includes('monthly-sales') || b2b) && showSalesAmounts,
+      ...(b2b ? { storeScope: storeScope.mode === 'SELECTED' ? { mode: 'SELECTED' as const, ids: [...new Set(storeScope.ids)] } : { mode: 'ALL' as const } } : {}),
       showCustomerDetails: false,
-      showStaffDetails: false,
+      showStaffDetails: b2b && showStaffNames,
       showOrderRows: true,
       showProductNames: true,
       showComboDetails: true,
@@ -157,6 +195,8 @@ export default function SharedAccessSettings() {
     setBrandScope('ALL');
     setAllowedPages(['dashboard', 'products', 'delivery-failures', 'returns']);
     setShowSalesAmounts(true);
+    setStoreScope({ mode: 'ALL' });
+    setShowStaffNames(false);
     setExpiresInDays(30);
     setPasscode('');
     setCreatedLinkUrl(null);
@@ -279,11 +319,19 @@ export default function SharedAccessSettings() {
                               {page === 'delivery-failures'
                                 ? 'Failures'
                                 : page === 'monthly-sales'
-                                  ? `Monthly sales${link.showSalesAmounts ? ' (with NPR)' : ''}`
-                                  : page.charAt(0).toUpperCase() + page.slice(1)}
+                                  ? `Online monthly sales${link.showSalesAmounts ? ' (with NPR)' : ''}`
+                                  : page === 'b2b-monthly-sales'
+                                    ? `B2B monthly sales${link.showSalesAmounts ? ' (with NPR)' : ''}`
+                                    : page.charAt(0).toUpperCase() + page.slice(1)}
                             </span>
                           ))}
                         </div>
+                        {(link.allowedPages as string[]).includes('b2b-monthly-sales') && (
+                          <div className="mt-1.5 text-[11px] text-slate-600">
+                            <span className="font-semibold text-slate-700">Stores:</span> {scopeSummary(link)}
+                            {link.isActive && <button type="button" onClick={() => { setStoresFor(link); setStoresDraft(link.storeScope?.mode === 'SELECTED' ? { mode: 'SELECTED', ids: [...link.storeScope.ids] } : { mode: 'ALL' }); }} className="ml-2 font-semibold text-blue-700 hover:underline">Change stores</button>}
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-3 px-4">
@@ -508,7 +556,8 @@ export default function SharedAccessSettings() {
                       { id: 'products' as SharedAccessAllowedPage, label: 'Products & performance' },
                       { id: 'delivery-failures' as SharedAccessAllowedPage, label: 'Delivery failure trends' },
                       { id: 'returns' as SharedAccessAllowedPage, label: 'Return rates & reasons' },
-                      { id: 'monthly-sales' as SharedAccessAllowedPage, label: 'Monthly sales sheet & breakdown' },
+                      { id: 'monthly-sales' as SharedAccessAllowedPage, label: 'Online monthly sales sheet & breakdown' },
+                      { id: 'b2b-monthly-sales' as SharedAccessAllowedPage, label: 'B2B monthly sales sheet (stores & chains)' },
                     ].map((sec) => (
                       <label
                         key={sec.id}
@@ -528,13 +577,33 @@ export default function SharedAccessSettings() {
                       </label>
                     ))}
                   </div>
-                  {allowedPages.includes('monthly-sales') && (
+                  {(allowedPages.includes('monthly-sales') || allowedPages.includes('b2b-monthly-sales')) && (
                     <label className="mt-2 flex items-start gap-2 rounded-xl border border-blue-200 bg-blue-50/50 p-2.5 text-xs text-blue-900">
                       <input type="checkbox" checked={showSalesAmounts} onChange={(event) => setShowSalesAmounts(event.target.checked)} className="mt-0.5 rounded text-blue-600" />
-                      <span><strong className="font-semibold">Show rupee amounts in the monthly sheet</strong>
-                        <span className="block text-[11px] text-blue-800">Net sales, MRP value, sale and customer discounts, and discount reasons. Off: only orders and units are shared.</span>
+                      <span><strong className="font-semibold">Show rupee amounts in the monthly sheets</strong>
+                        <span className="block text-[11px] text-blue-800">Net sales, MRP value, discounts and discount reasons, and the value of store orders. Off: only orders and units are shared.</span>
                         <span className="block text-[11px] text-blue-800">The viewer picks the brand and month, within the brands chosen above.</span></span>
                     </label>
+                  )}
+                  {allowedPages.includes('b2b-monthly-sales') && (
+                    <fieldset className="mt-2 space-y-2 rounded-xl border border-blue-200 bg-blue-50/40 p-3 text-xs">
+                      <legend className="px-1 font-semibold text-blue-900">Stores in the B2B sheet</legend>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <label className={`flex cursor-pointer items-start gap-2 rounded-xl border bg-white p-2.5 ${storeScope.mode === 'ALL' ? 'border-blue-500' : 'border-slate-200'}`}>
+                          <input type="radio" name="b2b-store-scope" checked={storeScope.mode === 'ALL'} onChange={() => setStoreScope({ mode: 'ALL' })} className="mt-0.5" />
+                          <span><span className="block font-semibold text-slate-900">All stores</span><span className="block text-[11px] text-slate-600">Every chain, branch and store, including ones added later.</span></span>
+                        </label>
+                        <label className={`flex cursor-pointer items-start gap-2 rounded-xl border bg-white p-2.5 ${storeScope.mode === 'SELECTED' ? 'border-blue-500' : 'border-slate-200'}`}>
+                          <input type="radio" name="b2b-store-scope" checked={storeScope.mode === 'SELECTED'} onChange={() => setStoreScope({ mode: 'SELECTED', ids: storeScope.mode === 'SELECTED' ? storeScope.ids : [] })} className="mt-0.5" />
+                          <span><span className="block font-semibold text-slate-900">Only the ones I pick</span><span className="block text-[11px] text-slate-600">For example one chain and all its branches, or a few stores.</span></span>
+                        </label>
+                      </div>
+                      {storeScope.mode === 'SELECTED' && <TeamStorePicker value={storeScope} onChange={setStoreScope} hideModeChoice labels={{ footnote: 'Tick a chain to share all its branches and stores, now and when new ones are added. Tick single branches or stores to share only those. The link shows nothing about other stores or chains.' }} />}
+                      <label className="flex items-start gap-2 text-slate-800">
+                        <input type="checkbox" checked={showStaffNames} onChange={(event) => setShowStaffNames(event.target.checked)} className="mt-0.5 rounded text-blue-600" />
+                        <span><span className="font-semibold">Show the officer looking after each store</span><span className="block text-[11px] text-slate-600">Off: store lines carry no staff names.</span></span>
+                      </label>
+                    </fieldset>
                   )}
                   <div className="text-[11px] text-slate-500 mt-1.5 ">
                     Note: Customer 360, offline beat plans, cheques, and settings are always restricted.
@@ -602,6 +671,31 @@ export default function SharedAccessSettings() {
               </form>
             )}
           </div>
+        </div></Portal>
+      )}
+      {storesFor && (
+        <Portal><div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" role="dialog" aria-modal="true" aria-labelledby="shared-stores-title">
+          <form onSubmit={(event) => { event.preventDefault(); void saveStores(); }} className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
+            <div>
+              <h3 id="shared-stores-title" className="text-base font-semibold text-slate-900">Stores for “{storesFor.name}”</h3>
+              <p className="mt-1 text-sm text-slate-600">Only these chains, branches and stores appear in the B2B sheet on this link. The link and its password stay the same.</p>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 text-xs">
+              <label className={`flex cursor-pointer items-start gap-2 rounded-xl border p-2.5 ${storesDraft.mode === 'ALL' ? 'border-blue-500 bg-blue-50' : 'border-slate-200'}`}>
+                <input type="radio" name="change-store-scope" checked={storesDraft.mode === 'ALL'} onChange={() => setStoresDraft({ mode: 'ALL' })} className="mt-0.5" />
+                <span><span className="block font-semibold text-slate-900">All stores</span><span className="block text-[11px] text-slate-600">Every chain, branch and store.</span></span>
+              </label>
+              <label className={`flex cursor-pointer items-start gap-2 rounded-xl border p-2.5 ${storesDraft.mode === 'SELECTED' ? 'border-blue-500 bg-blue-50' : 'border-slate-200'}`}>
+                <input type="radio" name="change-store-scope" checked={storesDraft.mode === 'SELECTED'} onChange={() => setStoresDraft({ mode: 'SELECTED', ids: storesDraft.mode === 'SELECTED' ? storesDraft.ids : [] })} className="mt-0.5" />
+                <span><span className="block font-semibold text-slate-900">Only the ones I pick</span><span className="block text-[11px] text-slate-600">A chain covers all its branches.</span></span>
+              </label>
+            </div>
+            {storesDraft.mode === 'SELECTED' && <TeamStorePicker value={storesDraft} onChange={setStoresDraft} hideModeChoice labels={{ footnote: 'Tick a chain to include all its branches and stores, now and when new ones are added.' }} />}
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button type="button" onClick={() => setStoresFor(null)} className="rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">Cancel</button>
+              <button type="submit" disabled={saving} className="btn btn-primary disabled:opacity-60">{saving ? 'Saving…' : 'Save stores'}</button>
+            </div>
+          </form>
         </div></Portal>
       )}
       {passwordFor && (

@@ -5897,6 +5897,17 @@ export class DatabaseService {
     return true;
   }
 
+  /** Change which stores and chains a link's B2B sheet covers. The link and its password stay the same. */
+  public setSharedAccessStoreScope(id: string, scope: NonNullable<SharedAccessLink['storeScope']>): boolean {
+    const link = this.sharedAccessLinks.find((l) => l.id === id);
+    if (!link) return false;
+    if (scope.mode === 'SELECTED' && !scope.ids.length) return false;
+    link.storeScope = scope.mode === 'ALL' ? { mode: 'ALL' } : { mode: 'SELECTED', ids: [...new Set(scope.ids)] };
+    this.persistState();
+    this.logActivity('Shared Access Stores Changed', 'SHARED_ACCESS', id, { stores: scope.mode === 'ALL' ? 'All stores' : `${scope.ids.length} picked` });
+    return true;
+  }
+
   public getSharedAccessByToken(token: string): SharedAccessLink | undefined {
     return this.sharedAccessLinks.find((l) => l.token === token && l.isActive);
   }
