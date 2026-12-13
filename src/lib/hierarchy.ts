@@ -123,3 +123,67 @@ export function planReportingChange(people: OrgPerson[], memberIds: string[], re
   }
   return changes;
 }
+
+/**
+ * The managers a person has after being moved from under one manager to another. The new manager takes the old
+ * one's place in their list (so the person stays under the same primary manager unless that is the one replaced);
+ * `to` null means nobody. A person at the top (no `from`) is given just the new manager.
+ */
+export function movedManagers(person: OrgPerson, fromParentId: string | null, toParentId: string | null): string[] {
+  const current = managerIdsOf(person as never);
+  let next: string[];
+  if (fromParentId && current.includes(fromParentId)) next = toParentId ? current.map((id) => (id === fromParentId ? toParentId : id)) : current.filter((id) => id !== fromParentId);
+  else next = toParentId ? [toParentId] : [];
+  return [...new Set(next)];
+}
+
+/** Everyone who reports to this person, directly or through others (not the person). */
+export function descendantsOf(personId: string, people: OrgPerson[]): Set<string> {
+  const result = new Set<string>();
+  const kids = new Map<string, string[]>();
+  for (const person of people) for (const managerId of managerIdsOf(person as never)) {
+    if (!kids.has(managerId)) kids.set(managerId, []);
+    kids.get(managerId)!.push(person.id);
+  }
+  const stack = [...(kids.get(personId) || [])];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (id === personId || result.has(id)) continue;
+    result.add(id);
+    stack.push(...(kids.get(id) || []));
+  }
+  return result;
+}
+
+/**
+ * Validates a batch of reporting changes from the Hierarchy view: `requested` maps a person to all of their managers.
+ * Everything is checked against the final picture (so swapping two people is fine, a circle is not). Throws a
+ * plain-English Error for a change that is not allowed; returns only the people whose managers actually change.
+ */
+export function planHierarchyChange(people: OrgPerson[], requested: Record<string, string[]>): ReportingChange[] {
+  const byId = new Map(people.map((person) => [person.id, person]));
+  const nameOf = (id: string) => byId.get(id)?.fullName || 'Someone';
+  const changes: ReportingChange[] = [];
+  for (const [personId, asked] of Object.entries(requested)) {
+    const person = byId.get(personId);
+    if (!person) throw new Error('One of the people no longer exists. Refresh and try again.');
+    const managers = [...new Set(asked)];
+    if (managers.length > 10) throw new Error(`${nameOf(personId)} would have more than 10 managers.`);
+    for (const managerId of managers) {
+      const manager = byId.get(managerId);
+      if (managerId === personId) throw new Error(`${nameOf(personId)} cannot report to themselves.`);
+      if (!manager) throw new Error(`A manager for ${nameOf(personId)} no longer exists. Refresh and try again.`);
+      if (manager.active === false) throw new Error(`${manager.fullName} is deactivated, so ${nameOf(personId)} cannot report to them.`);
+    }
+    const current = managerIdsOf(person as never);
+    if (managers.length !== current.length || managers.some((id, at) => id !== current[at])) changes.push({ id: personId, reportsToIds: managers });
+  }
+  const after = people.map((person) => {
+    const change = changes.find((entry) => entry.id === person.id);
+    return change ? { ...person, reportsToIds: change.reportsToIds, reportsToId: change.reportsToIds[0] ?? null } : person;
+  });
+  for (const change of changes) {
+    if (reachesSelf(change.id, after)) throw new Error(`That would put ${nameOf(change.id)} above themselves in the reporting line. Choose a different manager.`);
+  }
+  return changes;
+}

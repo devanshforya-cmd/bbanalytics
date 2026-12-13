@@ -76,3 +76,44 @@ test('moving two people past each other in one save is allowed when the final pi
   const changes = planReportingChange(chain, ['boss', 'x', 'y'], { y: 'boss', x: 'y' });
   assert.equal(changes.length, 2);
 });
+
+import { descendantsOf, movedManagers, planHierarchyChange } from '../src/lib/hierarchy.ts';
+
+test('moving a person replaces the manager they sat under, in the same place in their list', () => {
+  const x = p('x', ['m1', 'm2']);
+  assert.deepEqual(movedManagers(x, 'm1', 'boss'), ['boss', 'm2']);   // still primary under the new manager
+  assert.deepEqual(movedManagers(x, 'm2', 'boss'), ['m1', 'boss']);   // the pointer moved, the primary stays
+  assert.deepEqual(movedManagers(x, 'm1', 'm2'), ['m2']);              // already reported to the target: no duplicate
+  assert.deepEqual(movedManagers(x, 'm1', null), ['m2']);              // taken off one manager only
+  assert.deepEqual(movedManagers(p('solo'), null, 'boss'), ['boss']);  // from the top
+  assert.deepEqual(movedManagers(p('solo'), null, null), []);
+});
+
+test('everyone under a person is found through any number of levels, and never includes the person', () => {
+  const chain = [p('boss'), p('a', ['boss']), p('b', ['a']), p('c', ['b']), p('d', ['boss']), p('x')];
+  assert.deepEqual([...descendantsOf('a', chain)].sort(), ['b', 'c']);
+  assert.deepEqual([...descendantsOf('boss', chain)].sort(), ['a', 'b', 'c', 'd']);
+  assert.equal(descendantsOf('x', chain).size, 0);
+  // a loop does not run forever and does not list the person
+  assert.deepEqual([...descendantsOf('a', [p('a', ['b']), p('b', ['a'])])], ['b']);
+});
+
+test('a batch from the hierarchy view is checked against the final picture', () => {
+  const org = [p('boss'), p('a', ['boss']), p('b', ['a']), p('c', ['boss'])];
+  // moving b to boss and c under b is fine
+  const ok = planHierarchyChange(org, { b: ['boss'], c: ['b'] });
+  assert.deepEqual(ok.map((c) => c.id).sort(), ['b', 'c']);
+  // unchanged people are dropped from the result
+  assert.deepEqual(planHierarchyChange(org, { a: ['boss'] }), []);
+  // a under b, while b is under a, is a circle
+  assert.throws(() => planHierarchyChange(org, { a: ['b'] }), /above themselves/);
+  assert.throws(() => planHierarchyChange(org, { boss: ['c'] }), /above themselves/);
+  // self, missing and deactivated managers, too many managers
+  assert.throws(() => planHierarchyChange(org, { a: ['a'] }), /themselves/);
+  assert.throws(() => planHierarchyChange(org, { a: ['ghost'] }), /no longer exists/);
+  assert.throws(() => planHierarchyChange(org, { ghost: ['boss'] }), /no longer exists/);
+  assert.throws(() => planHierarchyChange([...org, p('off', [], { active: false })], { a: ['off'] }), /deactivated/);
+  assert.throws(() => planHierarchyChange(org, { a: Array.from({ length: 11 }, (_, i) => `m${i}`) }), /more than 10/);
+  // taking everyone's manager away is fine
+  assert.deepEqual(planHierarchyChange(org, { a: [] })[0].reportsToIds, []);
+});

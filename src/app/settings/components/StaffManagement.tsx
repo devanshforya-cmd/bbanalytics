@@ -363,7 +363,7 @@ export default function StaffManagement() {
         <TeamsManager teams={teams} people={users} onChanged={() => { refreshTeams(); refreshUsers(); }} />
       </> : view === 'HIERARCHY' ? <>
         {teamsError && <p className="rounded-xl bg-rose-50 px-4 py-2 text-sm text-rose-800">{teamsError}</p>}
-        <HierarchyView people={users} teams={teams} />
+        <HierarchyView people={users} teams={teams} onChanged={refreshUsers} />
       </> : <>
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
