@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseService } from '../src/lib/db/db-service';
-import { projectSharedPortal } from '../src/app/api/shared/[token]/projection';
+import { projectSharedPortal, sharedB2BSales } from '../src/app/api/shared/[token]/projection';
 import type { Brand, SharedAccessLink } from '../src/lib/types';
 
 const brands = [
@@ -118,4 +118,42 @@ test('a fixed-date link keeps the B2B sheet inside its dates', () => {
   // The 4 Dec sale is before the link's first day.
   assert.equal(sheet.report.days.length, 16);
   assert.equal(sheet.report.stores.find((row) => row.name === 'Boudha')!.sold, 0);
+});
+
+test('the viewer can pick any dates the link allows, and nothing beyond them', () => {
+  const today = '2026-12-15';
+  const rows = (from: string, to: string, extra: Record<string, string> = {}, l = link()) => sharedB2BSales(service(), l, 'ALL', { from, to, ...extra }, today);
+  // Two days: only the sales on those days count.
+  const first = rows('2026-12-04', '2026-12-04');
+  assert.equal(first.from, '2026-12-04'); assert.equal(first.to, '2026-12-04'); assert.equal(first.report.days.length, 1);
+  assert.equal(first.report.stores.find((row) => row.name === 'Boudha')!.sold, 14);
+  assert.equal(first.report.stores.find((row) => row.name === 'Naxal')!.sold, 0);
+  const second = rows('2026-12-05', '2026-12-05');
+  assert.equal(second.report.stores.find((row) => row.name === 'Naxal')!.sold, 7);
+  // It works across brand and store filters too, and the month label follows the start date.
+  const narrowed = rows('2026-12-03', '2026-12-06', { brand: 'PEE', stores: 'b1' });
+  assert.equal(narrowed.report.days.length, 4); assert.equal(narrowed.month, '2026-12'); assert.deepEqual(narrowed.report.stores.map((row) => row.name), ['Boudha']);
+  assert.equal(narrowed.report.stores[0].sold, 13);
+  // A range typed the wrong way round is put right; half a range or nonsense falls back to the month.
+  assert.equal(rows('2026-12-06', '2026-12-03').from, '2026-12-03');
+  assert.equal(sharedB2BSales(service(), link(), 'ALL', { month: '2026-12', from: '2026-12-04' }, today).from, '2026-12-01');
+  assert.equal(sharedB2BSales(service(), link(), 'ALL', { month: '2026-12', from: 'nope', to: '2026-13-45' }, today).from, '2026-12-01');
+});
+
+test('a viewer cannot reach past today, past the look-back, past a year, or outside a fixed link', () => {
+  const today = '2026-12-15';
+  const live = sharedB2BSales(service(), link(), 'ALL', { from: '2026-01-01', to: '2027-06-01' }, today);
+  assert.equal(live.to, today); assert.equal(live.maxDate, today); assert.equal(live.minDate, '2025-01-01'); assert.equal(live.maxDays, 366);
+  assert.equal(live.report.days.length, 349);
+  // Far too long: 366 days at most, counted from the start date.
+  const long = sharedB2BSales(service(), link(), 'ALL', { from: '2025-01-01', to: '2026-12-15' }, today);
+  assert.equal(long.from, '2025-01-01'); assert.equal(long.to, '2026-01-01'); assert.equal(long.report.days.length, 366);
+  // Before the 24-month look-back of a link with no end date.
+  assert.equal(sharedB2BSales(service(), link(), 'ALL', { from: '2019-01-01', to: '2019-01-20' }, today).from, '2025-01-01');
+  // A fixed link keeps its dates, and the 4 Dec sale before them stays out.
+  const fixed = sharedB2BSales(service(), link({ dateRangeType: 'FIXED', dateFrom: '2026-12-05', dateTo: '2026-12-20' }), 'ALL', { from: '2026-12-01', to: '2026-12-30' }, today);
+  assert.equal(fixed.from, '2026-12-05'); assert.equal(fixed.to, '2026-12-15'); assert.equal(fixed.minDate, '2026-12-05');
+  assert.equal(fixed.report.stores.find((row) => row.name === 'Boudha')!.sold, 0);
+  const ended = sharedB2BSales(service(), link({ dateRangeType: 'FIXED', dateFrom: '2026-12-05', dateTo: '2026-12-10' }), 'ALL', { from: '2026-12-01', to: '2026-12-30' }, today);
+  assert.equal(ended.to, '2026-12-10'); assert.equal(ended.maxDate, '2026-12-10');
 });

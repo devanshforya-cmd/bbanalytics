@@ -7,9 +7,10 @@ import type { PortalTab, SharedPortalData } from '@/app/api/shared/[token]/proje
 import { MonthlySalesBreakdown, MonthlySalesCards, MonthlySalesTable, monthlySalesCsv } from '@/components/reports/MonthlySalesView';
 import { downloadCSV } from '@/lib/csv';
 import B2BMonthlySheet from '@/components/reports/B2BMonthlySheet';
+import DateRangeFilter from '@/components/reports/DateRangeFilter';
 import StoreFilter from '@/components/reports/StoreFilter';
 
-type SharedView = { brand?: string; month?: string; b2bBrand?: string; b2bMonth?: string; stores?: string };
+type SharedView = { brand?: string; month?: string; from?: string; to?: string; b2bBrand?: string; b2bMonth?: string; b2bFrom?: string; b2bTo?: string; stores?: string };
 
 const labels: Record<PortalTab, string> = { dashboard: 'Dashboard Overview', products: 'Products & Performance', 'delivery-failures': 'Delivery Failures', returns: 'Returns & Quality', 'monthly-sales': 'Monthly Sales Sheet', 'b2b-monthly-sales': 'B2B Monthly Sales Sheet' };
 
@@ -133,7 +134,8 @@ export default function SharedAccessPortalPage() {
                     {sheet.brands.map((brand) => <option key={brand.code} value={brand.code}>{brand.name}</option>)}
                   </select></label>
                 <label className="text-xs font-semibold text-slate-700">Month
-                  <input type="month" value={sheet.month} min={sheet.firstMonth} max={sheet.lastMonth} onChange={(event) => event.target.value && change({ month: event.target.value })} className="mt-1 block min-h-[42px] rounded-lg border border-slate-300 px-3 text-sm" /></label>
+                  <input type="month" value={sheet.month} min={sheet.firstMonth} max={sheet.lastMonth} onChange={(event) => event.target.value && change({ month: event.target.value, from: '', to: '' })} className="mt-1 block min-h-[42px] rounded-lg border border-slate-300 px-3 text-sm" /></label>
+                <DateRangeFilter from={sheet.from} to={sheet.to} min={sheet.minDate} max={sheet.maxDate} maxDays={sheet.maxDays} disabled={loading} onChange={(from, to) => change({ from, to })} />
                 <button type="button" onClick={() => downloadCSV(monthlySalesCsv(sheet.report, sheet.showMoney), `monthly-sales-${sheet.brand}-${sheet.from}-to-${sheet.to}.csv`)} className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white"><Download className="h-4 w-4" />Download CSV</button>
                 <p className="text-xs text-slate-500">{sheet.from} to {sheet.to}{loading ? ' · updating…' : ''}</p>
               </div>
@@ -155,7 +157,8 @@ export default function SharedAccessPortalPage() {
                   </select></label>
                 <div className="text-xs font-semibold text-slate-700">Stores<StoreFilter tree={sheet.tree} value={sheet.picked} onChange={(ids) => change({ stores: ids.join(',') })} disabled={loading} /></div>
                 <label className="text-xs font-semibold text-slate-700">Month
-                  <input type="month" value={sheet.month} min={sheet.firstMonth} max={sheet.lastMonth} onChange={(event) => event.target.value && change({ b2bMonth: event.target.value })} className="mt-1 block min-h-[42px] rounded-lg border border-slate-300 px-3 text-sm" /></label>
+                  <input type="month" value={sheet.month} min={sheet.firstMonth} max={sheet.lastMonth} onChange={(event) => event.target.value && change({ b2bMonth: event.target.value, b2bFrom: '', b2bTo: '' })} className="mt-1 block min-h-[42px] rounded-lg border border-slate-300 px-3 text-sm" /></label>
+                <DateRangeFilter from={sheet.from} to={sheet.to} min={sheet.minDate} max={sheet.maxDate} maxDays={sheet.maxDays} disabled={loading} onChange={(from, to) => change({ b2bFrom: from, b2bTo: to })} />
                 <p className="text-xs text-slate-500">{sheet.from} to {sheet.to}{loading ? ' · updating…' : ''}</p>
               </div>
               <B2BMonthlySheet report={sheet.report} showMoney={sheet.showMoney} showStaff={sheet.showStaff} fileName={`b2b-monthly-${sheet.brand.replace('/', '-')}-${sheet.from}-to-${sheet.to}`} />

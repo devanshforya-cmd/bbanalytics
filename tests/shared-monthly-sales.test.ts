@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseService } from '../src/lib/db/db-service';
-import { projectSharedPortal } from '../src/app/api/shared/[token]/projection';
+import { projectSharedPortal, sharedMonthlySales } from '../src/app/api/shared/[token]/projection';
 import { DEFAULT_SUPER_ADMIN } from './fixtures';
 import type { Brand, SharedAccessLink } from '../src/lib/types';
 
@@ -42,4 +42,16 @@ test('a fixed-date link keeps the sheet inside its dates', () => {
   const sheet = projectSharedPortal(db(), link({ dateRangeType: 'FIXED', dateFrom: '2026-10-04', dateTo: '2026-10-20', showSalesAmounts: true }), { month: '2026-11' }).monthlySales!;
   assert.equal(sheet.month, '2026-10'); assert.equal(sheet.from, '2026-10-04'); assert.equal(sheet.to, '2026-10-20'); assert.equal(sheet.firstMonth, '2026-10'); assert.equal(sheet.lastMonth, '2026-10');
   assert.equal(sheet.report.days.length, 17);
+});
+
+test('the viewer can pick dates inside the link, up to a month at a time', () => {
+  const today = '2026-11-15';
+  const some = sharedMonthlySales(db(), link({ showSalesAmounts: true }), ['FOR'], { from: '2026-10-04', to: '2026-10-06' }, today);
+  assert.equal(some.from, '2026-10-04'); assert.equal(some.to, '2026-10-06'); assert.equal(some.report.days.length, 3); assert.equal(some.maxDays, 31);
+  const long = sharedMonthlySales(db(), link(), ['FOR'], { from: '2026-09-01', to: '2026-10-31' }, today);
+  assert.equal(long.to, '2026-10-01'); assert.equal(long.report.days.length, 31);
+  const ahead = sharedMonthlySales(db(), link(), ['FOR'], { from: '2026-11-10', to: '2026-12-31' }, today);
+  assert.equal(ahead.to, today);
+  const fixed = sharedMonthlySales(db(), link({ dateRangeType: 'FIXED', dateFrom: '2026-10-04', dateTo: '2026-10-20' }), ['FOR'], { from: '2026-10-01', to: '2026-10-30' }, today);
+  assert.equal(fixed.from, '2026-10-04'); assert.equal(fixed.to, '2026-10-20');
 });

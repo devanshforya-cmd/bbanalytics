@@ -49,7 +49,7 @@ function input(extra: Partial<B2BReportInput> = {}): B2BReportInput {
 test('dates between are inclusive and bounded', () => {
   assert.deepEqual(datesBetween('2026-12-30', '2027-01-02'), ['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02']);
   assert.deepEqual(datesBetween('2026-12-05', '2026-12-01'), []);
-  assert.ok(datesBetween('2020-01-01', '2026-12-31').length <= 93);
+  assert.equal(datesBetween('2020-01-01', '2026-12-31').length, 366);
 });
 
 test('every total matches the store pages and the days add up to the month', () => {

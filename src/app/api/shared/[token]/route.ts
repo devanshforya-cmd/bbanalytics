@@ -20,9 +20,9 @@ export async function GET(request: Request, context: { params: Promise<{ token: 
     }
     const { db } = await openSystemWorkspace();
     const url = new URL(request.url);
-    // Switching brand, month or stores inside a shared sheet is the same visit, not a new one.
-    if (!['brand', 'month', 'b2bBrand', 'b2bMonth', 'stores'].some((name) => url.searchParams.has(name))) await recordSharedAccess(link.id);
-    const query = { brand: url.searchParams.get('brand'), month: url.searchParams.get('month'), b2bBrand: url.searchParams.get('b2bBrand'), b2bMonth: url.searchParams.get('b2bMonth'), stores: url.searchParams.get('stores') };
+    // Switching brand, dates or stores inside a shared sheet is the same visit, not a new one.
+    if (!['brand', 'month', 'from', 'to', 'b2bBrand', 'b2bMonth', 'b2bFrom', 'b2bTo', 'stores'].some((name) => url.searchParams.has(name))) await recordSharedAccess(link.id);
+    const query = { brand: url.searchParams.get('brand'), month: url.searchParams.get('month'), from: url.searchParams.get('from'), to: url.searchParams.get('to'), b2bBrand: url.searchParams.get('b2bBrand'), b2bMonth: url.searchParams.get('b2bMonth'), b2bFrom: url.searchParams.get('b2bFrom'), b2bTo: url.searchParams.get('b2bTo'), stores: url.searchParams.get('stores') };
     return NextResponse.json({ success: true, data: projectSharedPortal(db, link, query) }, { headers });
   } catch (error) {
     const response = apiFailure(error, 'Shared data could not be loaded.');

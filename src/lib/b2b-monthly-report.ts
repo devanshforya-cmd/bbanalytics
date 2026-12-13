@@ -86,10 +86,10 @@ export interface B2BMonthlyReport {
 const DAY_MS = 86400000;
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const day = (value?: string) => (value || '').slice(0, 10);
-const MAX_DAYS = 93;
+const MAX_DAYS = 366;
 const PRODUCTIVE = new Set(['Order Received', 'Payment Promised']);
 
-/** Every date from `from` to `to`, inclusive. At most about three months, so a bad range cannot run away. */
+/** Every date from `from` to `to`, inclusive. At most a year, so a bad range cannot run away. */
 export function datesBetween(from: string, to: string): string[] {
   const start = Date.parse(`${from}T00:00:00Z`), end = Date.parse(`${to}T00:00:00Z`);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
