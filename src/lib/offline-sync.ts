@@ -247,9 +247,18 @@ export class OfflineSyncManager {
             if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('bb-sync-conflict'));
             throw new Error(`${mutation?.collection || 'Record'} ${mutation?.id || ''} changed on the server. Download your pending changes and review the conflict before retrying.`);
           }
+          // A product that reuses another product's SKU can never be saved as it is. Say why, drop it from
+          // the queue (a copy stays on this device) and put the saved catalogue back on screen.
+          if (result?.rejected === 'DUPLICATE_SKU' && mutation) {
+            try { if (this.userId) localStorage.setItem(`bb_queue_backup:${this.userId}:${Date.now()}`, JSON.stringify([current])); } catch {}
+            this.queue = this.queue.filter((entry) => entry.id !== item.id); this.saveQueue(); this.notify();
+            if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('bb-sync-refused', { detail: { collection: mutation.collection, status: response.status, message: result?.error || 'This SKU is already used.' } }));
+            mergedSeen = true;
+            continue;
+          }
           // Refused for good (no permission, invalid): say so on screen, not only in the sync menu.
           if (response.status >= 400 && response.status < 500 && typeof window !== 'undefined' && !current.attempts) {
-            window.dispatchEvent(new CustomEvent('bb-sync-refused', { detail: { collection: mutation?.collection, message: result?.error || 'This change was not saved.' } }));
+            window.dispatchEvent(new CustomEvent('bb-sync-refused', { detail: { collection: mutation?.collection, status: response.status, message: result?.error || 'This change was not saved.' } }));
           }
           throw new Error(result?.error || `Save failed (${response.status}). Check your connection and access, then retry.`);
         }

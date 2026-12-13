@@ -2,7 +2,7 @@ import { DEFAULT_SUPER_ADMIN } from './fixtures';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseService } from '../src/lib/db/db-service';
-import { customerBrandMap, isSellableCombo, matchingCatalogCombo, productUsage, referencesProduct } from '../src/lib/product-catalog';
+import { customerBrandMap, findSkuClash, isSellableCombo, matchingCatalogCombo, productUsage, referencesProduct } from '../src/lib/product-catalog';
 import { canWriteWorkspaceRecord } from '../src/lib/db/workspace-policy';
 import type { Brand, Combo, Customer, Product } from '../src/lib/types';
 
@@ -59,4 +59,15 @@ test('brand overlap and selling prompts follow any saved portfolio and do not in
   assert.equal(map.crossSellOpportunities.length, 1);
   assert.equal(map.crossSellOpportunities[0].targetBrand, 'Orchard');
   assert.deepEqual(customerBrandMap(customers, brands, [{ ...product, active: false }]).crossSellOpportunities, []);
+});
+
+test('a SKU can belong to one product or combo only, whatever its capitals or spaces', () => {
+  const catalogue = [{ id: 'p1', sku: 'BB-FUR-0001', name: 'FURR Acne Relief Patches - 30N' }, { id: 'c1', sku: 'CMB-1', name: 'Pair' }, { id: 'p2', name: 'No SKU yet' }];
+  assert.equal(findSkuClash(catalogue, 'bb-fur-0001')?.name, 'FURR Acne Relief Patches - 30N');
+  assert.equal(findSkuClash(catalogue, '  BB-FUR-0001  ')?.id, 'p1');
+  assert.equal(findSkuClash(catalogue, 'CMB-1')?.id, 'c1');
+  assert.equal(findSkuClash(catalogue, 'BB-FUR-0001', 'p1'), undefined);
+  assert.equal(findSkuClash(catalogue, 'BB-FUR-0002'), undefined);
+  assert.equal(findSkuClash(catalogue, ''), undefined);
+  assert.equal(findSkuClash(catalogue, '   '), undefined);
 });

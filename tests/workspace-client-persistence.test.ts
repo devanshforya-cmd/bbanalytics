@@ -272,3 +272,34 @@ test('server-deleted products stay hidden despite stale offline edits and cache 
   assert.deepEqual(new DatabaseService().getProducts(), []);
   assert.deepEqual(new DatabaseService().getCombos(), []);
 });
+
+test('a product refused for reusing a SKU leaves the queue with a clear message, and the saved catalogue is brought back', async (t) => {
+  const events: { message?: string; status?: number; collection?: string }[] = [];
+  const window = new EventTarget();
+  window.addEventListener('bb-sync-refused', (event) => events.push((event as CustomEvent).detail));
+  let refreshed = 0;
+  const storage = new MemoryStorage(); storage.setItem('bb_auth_user_session_v3', JSON.stringify({ user: { id: 'alice' } }));
+  mockGlobals(t, { window, navigator: { onLine: true }, localStorage: storage, fetch: async () => Response.json({ success: false, rejected: 'DUPLICATE_SKU', error: 'The SKU BB-FUR-0001 is already used by “FURR Acne Relief Patches - 30N”.' }, { status: 400 }) });
+  const manager = new OfflineSyncManager(); manager.setUser('alice'); manager.setRefreshHandler(async () => { refreshed++; return { success: true }; });
+  manager.enqueue('WORKSPACE_MUTATION', mutation('p-new', 'FURR Acne Relief Patches - 30N') as any);
+  await manager.forceSyncNow();
+  // Not a "someone else changed this" conflict, and nothing is left to retry forever.
+  assert.equal(manager.getConflicts().length, 0);
+  assert.equal(manager.getPendingCount(), 0);
+  assert.equal(events.length, 1); assert.equal(events[0].status, 400); assert.equal(events[0].collection, 'products');
+  assert.match(events[0].message || '', /BB-FUR-0001 is already used by/);
+  assert.ok(refreshed >= 1);
+  // A copy of the refused change stays on the device.
+  const backups = [...storage.values.keys()].filter((key) => key.startsWith('bb_queue_backup:alice:'));
+  assert.equal(backups.length, 1);
+});
+
+test('other refusals still stay in the queue to be fixed, only duplicate SKUs are let go', async (t) => {
+  const storage = new MemoryStorage(); storage.setItem('bb_auth_user_session_v3', JSON.stringify({ user: { id: 'alice' } }));
+  mockGlobals(t, { window: new EventTarget(), navigator: { onLine: true }, localStorage: storage, fetch: async () => Response.json({ success: false, error: 'Product name, SKU, and brand are required.' }, { status: 400 }) });
+  const manager = new OfflineSyncManager(); manager.setUser('alice');
+  manager.enqueue('WORKSPACE_MUTATION', mutation('p-bad', 'No SKU') as any);
+  await manager.forceSyncNow();
+  assert.equal(manager.getPendingCount(), 1);
+  assert.equal(manager.getConflicts().length, 0);
+});

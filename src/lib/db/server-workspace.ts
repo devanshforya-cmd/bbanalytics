@@ -892,6 +892,13 @@ export async function saveWorkspaceMutation(user: User, input: unknown, supplied
       ? await supabaseAdmin.from('workspace_records').update(payload).eq('collection', mutation.collection).eq('id', mutation.id).eq('version', mutation.expectedVersion).select('id')
       : await supabaseAdmin.from('workspace_records').insert({ ...payload, collection: mutation.collection, id: mutation.id, created_by: user.id }).select('id');
   }
+  // Two products cannot share a SKU. Say that, and name the one that has it, instead of pretending somebody else edited this record.
+  if (result.error?.code === '23505' && mutation.collection === 'products' && String(result.error.message || '').includes('workspace_product_sku_unique')) {
+    const sku = String(mutation.data?.sku || '').trim();
+    const owner = sku ? await supabaseAdmin.from('workspace_records').select('id,data').eq('collection', 'products').neq('id', mutation.id).ilike('data->>sku', sku.replace(/[\\%_]/g, '\\$&')).limit(1).maybeSingle() : null;
+    const name = typeof owner?.data?.data?.name === 'string' ? owner.data.data.name : '';
+    throw new WorkspaceError(400, `The SKU ${sku.toUpperCase()} is already used by ${name ? `“${name}”` : 'another product'}. Use a different SKU, or edit that product instead.`, undefined, { rejected: 'DUPLICATE_SKU' });
+  }
   if (result.error?.code === '23505' || (!result.error && !result.data?.length)) throw new WorkspaceError(409, 'This record changed on another device. Refresh and review your pending change.');
   if (result.error?.code === '23503') throw new WorkspaceError(409, 'A referenced product no longer exists. Refresh the catalogue before saving.');
   if (result.error) { console.error('[Workspace] Save failed:', result.error.code); throw new WorkspaceError(503, 'The record was not saved. Your pending change is safe on this device.'); }

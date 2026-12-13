@@ -28,8 +28,10 @@ export default function SyncConflictDialog() {
   // A change the server refused (no permission, invalid) is shown at once, in plain words.
   useEffect(() => {
     const refused = (event: Event) => {
-      const detail = (event as CustomEvent<{ collection?: string; message?: string }>).detail || {};
-      toast.error(`Not saved: your change to this ${RECORD[detail.collection || ''] || 'record'} was refused.`, detail.message ? `${detail.message} Ask your manager if you need this access.` : undefined);
+      const detail = (event as CustomEvent<{ collection?: string; message?: string; status?: number }>).detail || {};
+      // Only a permission refusal is a matter for the manager; anything else says what to change.
+      const hint = detail.status === 403 || detail.status === undefined ? ' Ask your manager if you need this access.' : '';
+      toast.error(`Not saved: your change to this ${RECORD[detail.collection || ''] || 'record'} was refused.`, detail.message ? `${detail.message}${hint}` : undefined);
     };
     window.addEventListener('bb-sync-refused', refused);
     return () => window.removeEventListener('bb-sync-refused', refused);

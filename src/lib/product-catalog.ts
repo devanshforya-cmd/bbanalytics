@@ -19,6 +19,12 @@ export function productUsage(product: Product, snapshot: WorkspaceSnapshot) {
   return { references, stockQty: product.stockQty ?? 0, canDelete: true };
 }
 
+/** The product or combo that already uses this SKU, if any. SKUs are unique across products and combos, ignoring capitals and spaces at the ends. */
+export function findSkuClash<T extends { id: string; sku?: string }>(catalogue: T[], sku: string, ownId?: string): T | undefined {
+  const wanted = String(sku || '').trim().toLowerCase();
+  return wanted ? catalogue.find(item => item.id !== ownId && String(item.sku || '').trim().toLowerCase() === wanted) : undefined;
+}
+
 export function isSellableCombo(combo: Combo, products: Product[]) {
   return combo.active !== false && combo.isActive !== false && !!combo.items?.length
     && combo.items.every(item => products.some(product => product.id === item.productId && product.active !== false));

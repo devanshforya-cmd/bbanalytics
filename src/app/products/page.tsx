@@ -49,6 +49,7 @@ import { canPerform } from '@/lib/permissions';
 import EmptyState from '@/components/common/EmptyState';
 import { suggestComboKeywords, suggestProductKeywords } from '@/lib/keyword-suggest';
 import { buildComboItems, comboLinesMrp, newComboLine, type ComboLine } from '@/lib/combo-form';
+import { findSkuClash } from '@/lib/product-catalog';
 import ComboLinesEditor from '@/components/products/ComboLinesEditor';
 import ShowMore from '@/components/products/ShowMore';
 
@@ -236,6 +237,10 @@ export default function ProductsPage() {
     };
   };
 
+  // A SKU can belong to one product or combo only. Say so while typing, before anything is saved.
+  const productSkuTaken = useMemo(() => findSkuClash([...products, ...combos], newProd.sku), [products, combos, newProd.sku]);
+  const comboSkuTaken = useMemo(() => findSkuClash([...products, ...combos], newCombo.sku), [products, combos, newCombo.sku]);
+
   // Calculate Combo Kit Totals in Real-time for Add Combo Form
   const dynamicComboOriginalMrp = useMemo(() => comboLinesMrp(newCombo.lines, products), [newCombo.lines, products]);
 
@@ -248,6 +253,8 @@ export default function ProductsPage() {
   const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newProd.name || !newProd.sku) return;
+    const taken = findSkuClash([...db.getProducts('ALL'), ...db.getCombos('ALL')], newProd.sku);
+    if (taken) { toast.error(`${newProd.sku.trim().toUpperCase()} is already used by “${taken.name}”.`, 'Open that item to edit it, or give this one a different SKU. Nothing was saved.'); return; }
 
     const brand = activeBrandsList.find(item => item.code === newProd.brandCode);
     if (!brand) { toast.error('Add or select an active brand in Settings first.'); return; }
@@ -304,6 +311,8 @@ export default function ProductsPage() {
       toast.error('Please enter the combo name and combo SKU.');
       return;
     }
+    const comboTaken = findSkuClash([...db.getProducts('ALL'), ...db.getCombos('ALL')], newCombo.sku);
+    if (comboTaken) { toast.error(`${newCombo.sku.trim().toUpperCase()} is already used by “${comboTaken.name}”.`, 'Give this combo a different SKU. Nothing was saved.'); return; }
 
     if (!activeBrandsList.some(brand => brand.code === newCombo.brandCode)) { toast.error('Select an active brand first.'); return; }
     const built = buildComboItems(newCombo.lines, products, newCombo.brandCode);
@@ -1127,9 +1136,12 @@ export default function ProductsPage() {
                 value={newProd.sku}
                 onChange={(e) => setNewProd({ ...newProd, sku: e.target.value })}
                 placeholder="FOR-SRM-030"
-                className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-xs font-mono font-medium"
+                aria-invalid={!!productSkuTaken}
+                aria-describedby={productSkuTaken ? 'products-sku-taken' : undefined}
+                className={`w-full px-3.5 py-2.5 border rounded-xl text-xs font-mono font-medium ${productSkuTaken ? 'border-rose-400 bg-rose-50' : 'border-slate-300'}`}
                 required
               />
+              {productSkuTaken && <p id="products-sku-taken" role="alert" className="mt-1 text-[11px] font-semibold text-rose-700">Already used by “{productSkuTaken.name}”. Use a different SKU, or edit that item instead.</p>}
             </div>
             <div>
               <label htmlFor="products-brand" className="block text-xs font-bold text-slate-700 mb-1">
@@ -1398,9 +1410,12 @@ export default function ProductsPage() {
                 value={newCombo.sku}
                 onChange={(e) => setNewCombo({ ...newCombo, sku: e.target.value })}
                 placeholder="CMB-FOR-02"
-                className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-xs font-mono font-medium"
+                aria-invalid={!!comboSkuTaken}
+                aria-describedby={comboSkuTaken ? 'products-combo-sku-taken' : undefined}
+                className={`w-full px-3.5 py-2.5 border rounded-xl text-xs font-mono font-medium ${comboSkuTaken ? 'border-rose-400 bg-rose-50' : 'border-slate-300'}`}
                 required
               />
+              {comboSkuTaken && <p id="products-combo-sku-taken" role="alert" className="mt-1 text-[11px] font-semibold text-rose-700">Already used by “{comboSkuTaken.name}”. Use a different SKU.</p>}
             </div>
             <div>
               <label htmlFor="products-brand-2" className="block text-xs font-bold text-slate-700 mb-1">
