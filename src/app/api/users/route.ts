@@ -11,6 +11,7 @@ import { supabaseAdmin } from '@/lib/db/supabase-server';
 import { mapStoredUser, readStoredUsers, recordAccessChange } from '@/lib/db/server-workspace';
 import { normalizeAccessMap, resolveAccess } from '@/lib/roles';
 import { staffPatch } from '@/lib/staff-validation';
+import { divisionRole, isReservedRoleId } from '@/lib/division-roles';
 
 export const dynamic = 'force-dynamic';
 const failure = (message: string, status = 400) => NextResponse.json({ success: false, error: message }, { status });
@@ -32,6 +33,21 @@ async function save(request: Request, creating: boolean) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return failure('Invalid staff request.');
     const id = creating ? (body.id || `user_${randomUUID()}`) : body.id;
     if (typeof id !== 'string' || !/^[A-Za-z0-9_:-]{1,180}$/.test(id)) return failure('A valid staff ID is required.');
+    // The admin level is the only way to become a D2C or B2B Super Admin; their role is built in.
+    const level = body.adminLevel;
+    delete body.adminLevel;
+    if (level !== undefined && !['NONE', 'ALL', 'D2C', 'B2B'].includes(level)) return failure('Choose a valid admin level.');
+    if (level === 'ALL') body.isSuperAdmin = true;
+    else if (level === 'D2C' || level === 'B2B') {
+      body.isSuperAdmin = false; body.roleId = divisionRole(level).id; body.accessOverrides = {}; body.assignedBrands = ['ALL'];
+      const built = divisionRole(level);
+      let current: { id: string; customPermissions: Record<string, unknown> }[] = [];
+      try { current = (await readStoredUsers()).filter((user) => !isSuperAdmin(user) && (user.customPermissions as any)?._role?.id === built.id).map((user) => ({ id: user.id, customPermissions: resolveAccess(built.permissions, {}, { id: built.id, name: built.name }) as Record<string, unknown> })); }
+      catch { return failure('Staff records are temporarily unavailable.', 503); }
+      // Everyone already at this level gets the catalog's current pages along with it.
+      const { error: roleError } = await supabaseAdmin.rpc('save_staff_role', { p_actor: auth.user.id, p_role: { id: built.id, name: built.name, description: built.description, color: built.color, permissions: built.permissions }, p_users: current.filter((user) => user.id !== id) });
+      if (roleError) return failure(roleError.code === '23505' ? `A role named “${built.name}” already exists. Rename it under Roles, then try again.` : 'The admin level was not saved. Please retry.', roleError.code === '23505' ? 409 : 503);
+    } else if (isReservedRoleId(body.roleId)) return failure('Choose “D2C Super Admin” or “B2B Super Admin” under Admin level instead of as a role.');
     // Access comes from a role plus one-off changes, worked out here, never taken from the browser as-is.
     const access = body.roleId !== undefined || body.accessOverrides !== undefined || body.isSuperAdmin !== undefined;
     if (access) delete body.customPermissions;

@@ -1,4 +1,5 @@
 import { teamIdsOf } from '../team';
+import { adminDivisionOf } from '../admin-level';
 import { canPerform, getAssignedBrandCodes, getScope, hasAccess, isSuperAdmin, type FeatureKey } from '../permissions';
 import type { User } from '../types';
 import type { PageKey } from '../access-catalog';
@@ -101,6 +102,86 @@ function recordOwners(row: StoredWorkspaceRecord): string[] {
   return [recordOwner(row)];
 }
 
+const STORE_ROWS = new Set<WorkspaceCollection>(['retailers', 'branches', 'distributors']);
+/** Records that belong to one store (a visit, a cheque, a stock count...). */
+const STORE_BOUND = new Set<WorkspaceCollection>(['secondaryOrders', 'facingAudits', 'beatItems', 'visits', 'dispatches', 'stockCounts', 'shelfPhotos', 'callLogs', 'cheques', 'documents', 'recurringSchedules']);
+
+interface StoreIndex {
+  stores: Set<string>;
+  createdBy: Map<string, string[]>;
+  childrenOf: Map<string, string[]>;
+  byName: Map<string, string[]>;
+}
+const indexCache = new WeakMap<object, StoreIndex>();
+const limitCache = new WeakMap<object, Map<string, Set<string> | null>>();
+
+function storeIndex(records: StoredWorkspaceRecord[]): StoreIndex {
+  const cached = indexCache.get(records);
+  if (cached) return cached;
+  const index: StoreIndex = { stores: new Set(), createdBy: new Map(), childrenOf: new Map(), byName: new Map() };
+  const push = (map: Map<string, string[]>, key: string, value: string) => { const list = map.get(key); if (list) list.push(value); else map.set(key, [value]); };
+  for (const record of records) {
+    if (!STORE_ROWS.has(record.collection)) continue;
+    index.stores.add(record.id);
+    if (record.created_by) push(index.createdBy, record.created_by, record.id);
+    const parent = record.data.distributorId || record.data.parentDistributorId;
+    if (typeof parent === 'string' && parent && parent !== record.id) push(index.childrenOf, parent, record.id);
+    if (typeof record.data.name === 'string') push(index.byName, record.data.name.trim().toLowerCase(), record.id);
+  }
+  indexCache.set(records, index);
+  return index;
+}
+
+/**
+ * The stores and branches a person's teams limit them to, or null when nothing limits them.
+ * Administrators are never limited. Stores they created themselves stay theirs to work with.
+ */
+export function teamStoreLimit(user: User, users: User[], records: StoredWorkspaceRecord[]): Set<string> | null {
+  if (isSuperAdmin(user) || adminDivisionOf(user)) return null;
+  const me = users.find((entry) => entry.id === user.id) || user;
+  if (adminDivisionOf(me) || !Array.isArray(me.storeLimitIds)) return null;
+  let perUser = limitCache.get(records);
+  if (!perUser) { perUser = new Map(); limitCache.set(records, perUser); }
+  const key = `${user.id}:${me.storeLimitIds.join(',')}`;
+  if (perUser.has(key)) return perUser.get(key)!;
+  const index = storeIndex(records);
+  const allowed = new Set<string>([...me.storeLimitIds, ...(index.createdBy.get(user.id) || [])]);
+  // Picking a distributor or chain means everything under it, including stores added to it later.
+  const queue = [...allowed];
+  for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
+    for (const child of index.childrenOf.get(next) || []) if (!allowed.has(child)) { allowed.add(child); queue.push(child); }
+  }
+  perUser.set(key, allowed);
+  return allowed;
+}
+
+function storeRefOf(row: StoredWorkspaceRecord): string | undefined {
+  const d = row.data;
+  if (row.collection === 'documents' && d.entityType === 'GENERAL') return undefined;
+  const ref = d.storeId || d.entityId || (row.collection === 'dispatches' ? d.distributorId : undefined);
+  return typeof ref === 'string' && ref ? ref : undefined;
+}
+
+/** Does the person's team store limit allow this record? True for everyone a limit does not apply to. */
+export function allowedByTeamStores(user: User, row: StoredWorkspaceRecord, users: User[], records: StoredWorkspaceRecord[]): boolean {
+  const limit = teamStoreLimit(user, users, records);
+  if (!limit) return true;
+  const index = storeIndex(records);
+  if (STORE_ROWS.has(row.collection)) {
+    if (limit.has(row.id) || row.created_by === user.id) return true;
+    // A distributor or chain stays visible while any store under it is allowed, so those stores can say who supplies them.
+    return row.collection === 'distributors' && (index.childrenOf.get(row.id) || []).some((id) => limit.has(id));
+  }
+  if (!STORE_BOUND.has(row.collection)) return true;
+  const ref = storeRefOf(row);
+  if (ref) return limit.has(ref) || !index.stores.has(ref);
+  // Older records saved with only a store name: match that name against the allowed stores.
+  const name = typeof row.data.storeName === 'string' ? row.data.storeName.trim().toLowerCase() : '';
+  if (!name) return true;
+  const named = index.byName.get(name);
+  return !named || named.some((id) => limit.has(id));
+}
+
 export function canReadWorkspaceRecord(user: User, row: StoredWorkspaceRecord, users: User[], records: StoredWorkspaceRecord[]): boolean {
   // Personal preferences belong to one account, including for administrators.
   if (row.collection === 'userPreferences') return row.id === user.id;
@@ -113,6 +194,7 @@ export function canReadWorkspaceRecord(user: User, row: StoredWorkspaceRecord, u
   }
   // A rider sees the deliveries given to them, even without the dispatch page.
   if (row.collection === 'dispatches' && row.data.riderId === user.id) return true;
+  if (!allowedByTeamStores(user, row, users, records)) return false;
   const features = collectionFeatures(row.collection, true).filter((feature) => hasAccess(user, feature));
   if (!features.length) return false;
   const assigned = getAssignedBrandCodes(user);
@@ -152,6 +234,7 @@ export function canWriteWorkspaceRecord(user: User, row: StoredWorkspaceRecord, 
     return scope === 'ALL' || scope === 'OWN' && owners.includes(user.id) || scope === 'TEAM' && owners.some(owner => teamMemberIds(user, users).has(owner));
   })) return false;
   if (!canReadWorkspaceRecord(user, row, users, records)) return false;
+  if (!allowedByTeamStores(user, row, users, records)) return false;
   const storeId = row.data.storeId || row.data.entityId;
   if (storeId && !['retailers', 'branches', 'distributors'].includes(row.collection)) {
     const store = records.find((record) => ['retailers', 'branches', 'distributors'].includes(record.collection) && record.id === storeId);

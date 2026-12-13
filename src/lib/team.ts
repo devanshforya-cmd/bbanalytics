@@ -4,6 +4,8 @@
  *    up the line) counts the person as their team;
  *  - named teams (Settings > Staff > Teams): everyone in a team sees the team's records together.
  */
+import { adminDivisionOf } from './admin-level';
+
 type Person = { id: string; reportsToId?: string | null; reports_to_id?: string | null; reportsToIds?: string[] | null; reports_to_ids?: string[] | null; teamIds?: string[] | null };
 
 /** A named team as the Settings page and the server hold it. */
@@ -12,10 +14,19 @@ export interface StaffTeam {
   name: string;
   description: string;
   color: string;
+  /** People added to the team by hand. Administrators are in every team without being listed (see removedAdminIds). */
   memberIds: string[];
+  /** Which administrators work in this team: everyone, D2C ones or B2B ones. */
+  division?: 'ALL' | 'D2C' | 'B2B';
+  /** Administrators taken out of this team by hand; every other administrator is in it automatically. */
+  removedAdminIds?: string[];
+  /** The stores and branches the team's members can work with. Missing or ALL means every store. */
+  storeAccess?: StoreAccess;
   createdAt?: string;
   updatedAt?: string;
 }
+
+export type StoreAccess = { mode: 'ALL' } | { mode: 'SELECTED'; ids: string[] };
 
 export const TEAM_ID_PATTERN = /^team_[A-Za-z0-9_-]{6,80}$/;
 
@@ -24,6 +35,38 @@ export function teamIdsByPerson(teams: { id: string; memberIds: string[] }[]): M
   const result = new Map<string, string[]>();
   for (const team of teams) for (const memberId of team.memberIds) result.set(memberId, [...(result.get(memberId) || []), team.id]);
   return result;
+}
+
+type AdminPerson = Person & { is_super_admin?: boolean | null; isSuperAdmin?: boolean | null; active?: boolean; customPermissions?: { _role?: { id?: string } | null } | null };
+
+/**
+ * Teams as they work: the people added by hand, plus every administrator (Super Admin, D2C or B2B
+ * Super Admin) who has not been taken out of the team and whose division the team covers.
+ */
+export function withAdmins<T extends { id: string; memberIds: string[]; division?: 'ALL' | 'D2C' | 'B2B'; removedAdminIds?: string[] }>(teams: T[], people: AdminPerson[]): T[] {
+  const admins = people.filter((person) => person.active !== false && adminDivisionOf(person));
+  return teams.map((team) => {
+    const added = admins.filter((admin) => {
+      if ((team.removedAdminIds || []).includes(admin.id)) return false;
+      const division = adminDivisionOf(admin);
+      return !team.division || team.division === 'ALL' || division === 'ALL' || division === team.division;
+    }).map((admin) => admin.id);
+    return { ...team, memberIds: [...new Set([...team.memberIds, ...added])] };
+  });
+}
+
+/**
+ * The stores a person is limited to by their teams, or null when no team limits them.
+ * Limited only when they are in at least one team by hand, every one of those teams lists specific
+ * stores, and they are not an administrator. Several limited teams add up.
+ */
+export function storeLimitFor(personId: string, teams: StaffTeam[], people: AdminPerson[]): string[] | null {
+  const person = people.find((entry) => entry.id === personId);
+  if (!person || adminDivisionOf(person)) return null;
+  const mine = teams.filter((team) => team.memberIds.includes(personId));
+  if (!mine.length) return null;
+  if (mine.some((team) => !team.storeAccess || team.storeAccess.mode !== 'SELECTED')) return null;
+  return [...new Set(mine.flatMap((team) => (team.storeAccess as { ids: string[] }).ids))];
 }
 
 /** Every named team a person is in. */

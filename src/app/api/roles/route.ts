@@ -4,6 +4,7 @@ import { isSuperAdmin } from '@/lib/permissions';
 import { isSameOriginRequest } from '@/lib/request-origin';
 import { supabaseAdmin } from '@/lib/db/supabase-server';
 import { readStoredUsers, recordAccessChange } from '@/lib/db/server-workspace';
+import { isReservedRoleId } from '@/lib/division-roles';
 import { isResolvedAccess, newRoleId, normalizeAccessMap, resolveAccess, type StaffRole } from '@/lib/roles';
 
 export const dynamic = 'force-dynamic';
@@ -40,6 +41,7 @@ async function save(request: Request, creating: boolean) {
   const color = /^#[0-9a-f]{6}$/i.test(body?.color || '') ? body.color : '#1470b0';
   const id = creating ? newRoleId() : String(body?.id || '');
   if (!/^role_[A-Za-z0-9_-]{6,80}$/.test(id)) return failure('A valid role is required.');
+  if (isReservedRoleId(id)) return failure('The D2C and B2B Super Admin roles are managed automatically. Change someone’s admin level on their account instead.', 409);
   const permissions = normalizeAccessMap(body?.permissions);
 
   const { data: existing, error: readError } = await supabaseAdmin.from('staff_roles').select('id,name').order('name');
@@ -75,6 +77,7 @@ export async function DELETE(request: Request) {
   if (auth.response) return auth.response;
   const id = new URL(request.url).searchParams.get('id') || '';
   if (!/^role_[A-Za-z0-9_-]{6,80}$/.test(id)) return failure('A valid role is required.');
+  if (isReservedRoleId(id)) return failure('The D2C and B2B Super Admin roles are managed automatically.', 409);
   const { error } = await supabaseAdmin.rpc('delete_staff_role', { p_actor: auth.user.id, p_id: id });
   if (error) return failure(error.code === '22023' ? error.message : 'The role was not deleted. Please retry.', error.code === '22023' ? 409 : 503);
   await recordAccessChange(auth.user, 'DELETE', 'staffRoles', id, {});

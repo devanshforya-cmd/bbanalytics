@@ -29,7 +29,7 @@ import { isFullPhone, phoneDigits } from '../customer-lookup';
 import { collaborationProblem, isCollaborationType, MAX_CREATOR_FEE, sameName } from '../marketing';
 import { mergeRecord } from '../record-merge';
 import { canReadWorkspaceRecord, canWriteWorkspaceRecord, recordBrandCodes, teamMemberIds, type StoredWorkspaceRecord } from './workspace-policy';
-import { teamIdsByPerson, type StaffTeam } from '../team';
+import { storeLimitFor, teamIdsByPerson, withAdmins, type StaffTeam } from '../team';
 
 export class WorkspaceError extends Error {
   constructor(public status: number, message: string, public currentVersion?: number, public details?: Record<string, unknown>) { super(message); }
@@ -48,7 +48,10 @@ export function mapStoredUser(row: Record<string, any>): User {
 }
 
 export function mapStoredTeam(row: Record<string, any>): StaffTeam {
-  return { id: row.id, name: row.name, description: row.description || '', color: row.color || '#1470b0', memberIds: Array.isArray(row.member_ids) ? row.member_ids : [], createdAt: row.created_at, updatedAt: row.updated_at };
+  const access = row.store_access && row.store_access.mode === 'SELECTED' && Array.isArray(row.store_access.ids)
+    ? { mode: 'SELECTED' as const, ids: row.store_access.ids.filter((id: unknown): id is string => typeof id === 'string') } : { mode: 'ALL' as const };
+  return { id: row.id, name: row.name, description: row.description || '', color: row.color || '#1470b0', memberIds: Array.isArray(row.member_ids) ? row.member_ids : [],
+    division: row.division === 'D2C' || row.division === 'B2B' ? row.division : 'ALL', removedAdminIds: Array.isArray(row.removed_admin_ids) ? row.removed_admin_ids : [], storeAccess: access, createdAt: row.created_at, updatedAt: row.updated_at };
 }
 
 export async function readStoredTeams(): Promise<StaffTeam[]> {
@@ -68,8 +71,13 @@ export async function readStoredUsers(): Promise<User[]> {
   // Each person carries the named teams they are in, so every "their team's" check sees them.
   // If teams cannot be read, people simply have no named team (reporting lines still work).
   try {
-    const byPerson = teamIdsByPerson(await readStoredTeams());
-    for (const user of result) { const ids = byPerson.get(user.id); if (ids) user.teamIds = ids; }
+    const teams = await readStoredTeams();
+    // Administrators are in every team they have not been taken out of; store limits come from hand-added members only.
+    const byPerson = teamIdsByPerson(withAdmins(teams, result));
+    for (const user of result) {
+      const ids = byPerson.get(user.id); if (ids) user.teamIds = ids;
+      const limit = storeLimitFor(user.id, teams, result); if (limit) user.storeLimitIds = limit;
+    }
   } catch (error) { console.error('[Teams] Could not read teams:', error instanceof Error ? error.message : 'unknown'); }
   return result;
 }

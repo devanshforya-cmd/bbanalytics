@@ -7,24 +7,40 @@ import { ROLE_COLORS } from '@/lib/roles';
 import { createTeam, deleteTeam, updateTeam } from '@/lib/db/teams-service';
 import { toast } from '@/components/common/Toast';
 import { confirmAction } from '@/components/common/confirm';
-import type { StaffTeam } from '@/lib/team';
+import TeamStorePicker from '@/components/access/TeamStorePicker';
+import { adminDivisionOf, DIVISION_LABEL, type AdminDivision } from '@/lib/admin-level';
+import { withAdmins, type StaffTeam, type StoreAccess } from '@/lib/team';
 import type { User } from '@/lib/types';
 
-interface Draft { id?: string; name: string; description: string; color: string; memberIds: string[] }
+interface Draft { id?: string; name: string; description: string; color: string; memberIds: string[]; division: AdminDivision; removedAdminIds: string[]; storeAccess: StoreAccess }
+
+const DIVISION_CHOICES: { value: AdminDivision; label: string; hint: string }[] = [
+  { value: 'ALL', label: 'Everything', hint: 'Every Super Admin joins.' },
+  { value: 'D2C', label: 'D2C only', hint: 'Online orders, reviews, customers, marketing. The full and the D2C Super Admins join.' },
+  { value: 'B2B', label: 'B2B only', hint: 'Field and offline sales. The full and the B2B Super Admins join.' },
+];
+const ADMIN_BADGE: Record<AdminDivision, string> = { ALL: 'Super Admin', D2C: 'D2C Super Admin', B2B: 'B2B Super Admin' };
+
+const storeSummary = (team: StaffTeam) => team.storeAccess?.mode === 'SELECTED' ? `Only ${team.storeAccess.ids.length} picked store${team.storeAccess.ids.length === 1 ? '' : 's'} or chain${team.storeAccess.ids.length === 1 ? '' : 's'}` : 'All stores and branches';
 
 /** Settings > Staff > Teams: named groups of people who see each other's records wherever a role is set to "Their team's". */
 export default function TeamsManager({ teams, people, onChanged }: { teams: StaffTeam[]; people: User[]; onChanged: () => void }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
+  const handMembers = (team: StaffTeam) => team.memberIds.filter((id) => !adminDivisionOf(people.find((person) => person.id === id)));
+  const adminCount = (team: StaffTeam) => withAdmins([team], people)[0].memberIds.filter((id) => adminDivisionOf(people.find((person) => person.id === id))).length;
   const nameOf = (id: string) => people.find((person) => person.id === id)?.fullName || 'Former staff';
 
-  const startNew = () => { setSearch(''); setDraft({ name: '', description: '', color: ROLE_COLORS[teams.length % ROLE_COLORS.length], memberIds: [] }); };
-  const edit = (team: StaffTeam) => { setSearch(''); setDraft({ id: team.id, name: team.name, description: team.description, color: team.color, memberIds: team.memberIds }); };
+  const isAdmin = (id: string) => !!adminDivisionOf(people.find((person) => person.id === id));
+  const startNew = () => { setSearch(''); setDraft({ name: '', description: '', color: ROLE_COLORS[teams.length % ROLE_COLORS.length], memberIds: [], division: 'ALL', removedAdminIds: [], storeAccess: { mode: 'ALL' } }); };
+  // Administrators are in every team on their own, so they are not listed among the people added by hand.
+  const edit = (team: StaffTeam) => { setSearch(''); setDraft({ id: team.id, name: team.name, description: team.description, color: team.color, memberIds: team.memberIds.filter((id) => !isAdmin(id)), division: team.division || 'ALL', removedAdminIds: team.removedAdminIds || [], storeAccess: team.storeAccess?.mode === 'SELECTED' ? { mode: 'SELECTED', ids: team.storeAccess.ids } : { mode: 'ALL' } }); };
 
   const save = async () => {
     if (!draft) return;
     if (!draft.name.trim()) { toast.error('Give the team a name.'); return; }
+    if (draft.storeAccess.mode === 'SELECTED' && draft.storeAccess.ids.length === 0) { toast.error('Pick at least one store or branch', 'Or choose “All stores and branches”.'); return; }
     setSaving(true);
     try {
       if (draft.id) await updateTeam({ ...draft, id: draft.id });
@@ -38,13 +54,15 @@ export default function TeamsManager({ teams, people, onChanged }: { teams: Staf
   };
 
   const remove = async (team: StaffTeam) => {
-    if (!(await confirmAction({ title: `Delete “${team.name}”?`, message: `${team.memberIds.length ? `The ${team.memberIds.length} ${team.memberIds.length === 1 ? 'person' : 'people'} in it stay` : 'Nobody is in it'}. They just stop seeing each other's records through this team. Reporting lines are not affected.`, confirmLabel: 'Delete team', destructive: true }))) return;
+    if (!(await confirmAction({ title: `Delete “${team.name}”?`, message: `${handMembers(team).length ? `The ${handMembers(team).length} ${handMembers(team).length === 1 ? 'person' : 'people'} in it stay` : 'Nobody is in it'}. They just stop seeing each other's records through this team. Reporting lines are not affected.`, confirmLabel: 'Delete team', destructive: true }))) return;
     try { await deleteTeam(team.id); toast.success(`Deleted “${team.name}”.`); onChanged(); }
     catch (error) { toast.error('Team not deleted', error instanceof Error ? error.message : undefined); }
   };
 
   const q = search.trim().toLowerCase();
-  const options = draft ? people.filter((person) => person.active !== false && !draft.memberIds.includes(person.id) && (!q || person.fullName.toLowerCase().includes(q))) : [];
+  const adminsFor = (division: AdminDivision) => people.filter((person) => person.active !== false && adminDivisionOf(person)
+    && (division === 'ALL' || adminDivisionOf(person) === 'ALL' || adminDivisionOf(person) === division));
+  const options = draft ? people.filter((person) => person.active !== false && !adminDivisionOf(person) && !draft.memberIds.includes(person.id) && (!q || person.fullName.toLowerCase().includes(q))) : [];
 
   return (
     <div className="space-y-4">
@@ -73,8 +91,12 @@ export default function TeamsManager({ teams, people, onChanged }: { teams: Staf
                 <div className="min-w-0 flex-1">
                   <h4 className="truncate text-sm font-semibold text-slate-900">{team.name}</h4>
                   {team.description && <p className="mt-0.5 text-xs text-slate-600">{team.description}</p>}
-                  <p className="mt-2 text-xs text-slate-700">{team.memberIds.length} {team.memberIds.length === 1 ? 'person' : 'people'}</p>
-                  {team.memberIds.length > 0 && <p className="mt-0.5 text-xs text-slate-600">{team.memberIds.map(nameOf).join(', ')}</p>}
+                  <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-semibold">
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-700">{DIVISION_LABEL[team.division || 'ALL'] === 'Everything' ? 'D2C and B2B' : `${DIVISION_LABEL[team.division || 'ALL']} only`}</span>
+                    <span className={`rounded-full px-2 py-0.5 ${team.storeAccess?.mode === 'SELECTED' ? 'bg-amber-100 text-amber-900' : 'bg-emerald-50 text-emerald-800'}`}>{storeSummary(team)}</span>
+                  </div>
+                  <p className="mt-2 text-xs text-slate-700">{handMembers(team).length} {handMembers(team).length === 1 ? 'person' : 'people'}{adminCount(team) > 0 ? ` + ${adminCount(team)} Super Admin${adminCount(team) === 1 ? '' : 's'}` : ''}</p>
+                  {handMembers(team).length > 0 && <p className="mt-0.5 text-xs text-slate-600">{handMembers(team).map(nameOf).join(', ')}</p>}
                 </div>
               </div>
               <div className="mt-3 flex gap-1 border-t border-slate-100 pt-3 text-xs font-semibold">
@@ -111,6 +133,35 @@ export default function TeamsManager({ teams, people, onChanged }: { teams: Staf
                   ))}
                 </div>
               </fieldset>
+              <fieldset>
+                <legend className="font-medium text-slate-800">This team works on</legend>
+                <div className="mt-1.5 grid gap-2 sm:grid-cols-3">
+                  {DIVISION_CHOICES.map((choice) => (
+                    <label key={choice.value} className={`flex cursor-pointer items-start gap-2 rounded-xl border p-3 ${draft.division === choice.value ? 'border-blue-500 bg-blue-50' : 'border-slate-200'}`}>
+                      <input type="radio" name="team-division" checked={draft.division === choice.value} onChange={() => setDraft({ ...draft, division: choice.value })} className="mt-0.5" />
+                      <span><span className="block text-xs font-semibold text-slate-900">{choice.label}</span><span className="block text-[11px] text-slate-600">{choice.hint}</span></span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <div>
+                <span className="font-medium text-slate-800">Super Admins in this team</span>
+                <p className="mt-0.5 text-[11px] text-slate-500">They join every team on their own and stay until you take them out here.</p>
+                <ul className="mt-1.5 divide-y divide-slate-100 rounded-xl border border-slate-200" aria-label="Super Admins in this team">
+                  {adminsFor(draft.division).map((person) => {
+                    const out = draft.removedAdminIds.includes(person.id);
+                    return (
+                      <li key={person.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                        <span className="min-w-0"><span className={`block truncate font-semibold ${out ? 'text-slate-400 line-through' : 'text-slate-800'}`}>{person.fullName}</span><span className="block text-[11px] text-slate-500">{ADMIN_BADGE[adminDivisionOf(person) || 'ALL']}</span></span>
+                        <button type="button" onClick={() => setDraft({ ...draft, removedAdminIds: out ? draft.removedAdminIds.filter((id) => id !== person.id) : [...draft.removedAdminIds, person.id] })}
+                          className={`shrink-0 rounded-lg px-2.5 py-1 font-semibold ${out ? 'text-blue-700 hover:bg-blue-50' : 'text-rose-700 hover:bg-rose-50'}`}>{out ? 'Put back' : 'Take out'}</button>
+                      </li>
+                    );
+                  })}
+                  {adminsFor(draft.division).length === 0 && <li className="px-3 py-2 text-xs text-slate-500">No Super Admins cover this division yet.</li>}
+                </ul>
+              </div>
+              <TeamStorePicker value={draft.storeAccess} onChange={(storeAccess) => setDraft({ ...draft, storeAccess })} />
               <div>
                 <span className="font-medium text-slate-800">People in this team ({draft.memberIds.length})</span>
                 {draft.memberIds.length > 0 && (

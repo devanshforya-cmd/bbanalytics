@@ -10,6 +10,8 @@ import { TEAM_ID_PATTERN } from '@/lib/team';
 export const dynamic = 'force-dynamic';
 const failure = (message: string, status = 400) => NextResponse.json({ success: false, error: message }, { status, headers: { 'Cache-Control': 'private, no-store' } });
 const PERSON_ID = /^[A-Za-z0-9_:-]{1,180}$/;
+const STORE_ID = /^[A-Za-z0-9_:.-]{1,180}$/;
+const DIVISIONS = new Set(['ALL', 'D2C', 'B2B']);
 
 async function superAdmin(request: Request) {
   const auth = await requireAuth(request);
@@ -40,12 +42,28 @@ async function save(request: Request, creating: boolean) {
   const memberIds: unknown = body?.memberIds ?? [];
   if (!Array.isArray(memberIds) || memberIds.length > 500 || memberIds.some((member) => typeof member !== 'string' || !PERSON_ID.test(member))) return failure('Choose valid team members.');
 
+  let current: Awaited<ReturnType<typeof readStoredTeams>>[number] | undefined;
+  try { current = (await readStoredTeams()).find((team) => team.id === id); } catch { return failure('Teams are temporarily unavailable.', 503); }
+  // An update that leaves a setting out keeps what the team already has.
+  const division = body?.division === undefined ? (current?.division || 'ALL') : String(body.division);
+  if (!DIVISIONS.has(division)) return failure('Choose All, D2C or B2B for what this team works on.');
+  const removedAdminIds: unknown = body?.removedAdminIds ?? current?.removedAdminIds ?? [];
+  if (!Array.isArray(removedAdminIds) || removedAdminIds.length > 200 || removedAdminIds.some((member) => typeof member !== 'string' || !PERSON_ID.test(member))) return failure('Choose valid Super Admins to take out of this team.');
+  const access = body?.storeAccess ?? current?.storeAccess ?? { mode: 'ALL' };
+  let storeAccess: { mode: 'ALL' } | { mode: 'SELECTED'; ids: string[] };
+  if (access?.mode === 'SELECTED') {
+    const ids: unknown = access.ids;
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > 3000 || ids.some((value) => typeof value !== 'string' || !STORE_ID.test(value))) return failure('Pick at least one store or branch, or choose All stores.');
+    storeAccess = { mode: 'SELECTED', ids: [...new Set(ids as string[])] };
+  } else if (access?.mode === 'ALL') storeAccess = { mode: 'ALL' };
+  else return failure('Choose All stores or pick the stores this team can see.');
+
   let existing;
   try { existing = await readStoredTeams(); } catch { return failure('Teams are temporarily unavailable.', 503); }
   if (!creating && !existing.some((team) => team.id === id)) return failure('Team not found.', 404);
   if (existing.some((team) => team.id !== id && team.name.toLowerCase() === name.toLowerCase())) return failure('Another team already has this name.', 409);
 
-  const { data, error } = await supabaseAdmin.rpc('save_staff_team', { p_actor: auth.user.id, p_team: { id, name, description, color, memberIds: [...new Set(memberIds as string[])] } });
+  const { data, error } = await supabaseAdmin.rpc('save_staff_team', { p_actor: auth.user.id, p_team: { id, name, description, color, memberIds: [...new Set(memberIds as string[])], division, removedAdminIds: [...new Set(removedAdminIds as string[])], storeAccess } });
   if (error) {
     if (error.code === '23505') return failure('Another team already has this name.', 409);
     if (error.code === '22023') return failure(error.message, 403);
@@ -53,7 +71,7 @@ async function save(request: Request, creating: boolean) {
     return failure('The team was not saved. Please retry.', 503);
   }
   const team = mapStoredTeam(data);
-  await recordAccessChange(auth.user, creating ? 'CREATE' : 'UPDATE', 'staffTeams', id, { name, people: team.memberIds.length });
+  await recordAccessChange(auth.user, creating ? 'CREATE' : 'UPDATE', 'staffTeams', id, { name, people: team.memberIds.length, division, stores: storeAccess.mode === 'ALL' ? 'all' : storeAccess.ids.length });
   return NextResponse.json({ success: true, data: team }, { status: creating ? 201 : 200, headers: { 'Cache-Control': 'private, no-store' } });
 }
 

@@ -1,4 +1,7 @@
-import type { StaffTeam } from '../team';
+import type { StaffTeam, StoreAccess } from '../team';
+import type { AdminDivision } from '../admin-level';
+
+export interface TeamInput { name: string; description?: string; color?: string; memberIds: string[]; division?: AdminDivision; removedAdminIds?: string[]; storeAccess?: StoreAccess }
 
 async function request<T>(method: string, body?: unknown, query = ''): Promise<T> {
   const response = await fetch(`/api/teams${query}`, { method, credentials: 'same-origin', cache: 'no-store',
@@ -9,10 +12,10 @@ async function request<T>(method: string, body?: unknown, query = ''): Promise<T
 }
 
 export async function fetchTeams(): Promise<StaffTeam[]> { return (await request<{ data: StaffTeam[] }>('GET')).data; }
-export async function createTeam(team: { name: string; description?: string; color?: string; memberIds: string[] }): Promise<StaffTeam> {
+export async function createTeam(team: TeamInput): Promise<StaffTeam> {
   return (await request<{ data: StaffTeam }>('POST', team)).data;
 }
-export async function updateTeam(team: { id: string; name: string; description?: string; color?: string; memberIds: string[] }): Promise<StaffTeam> {
+export async function updateTeam(team: TeamInput & { id: string }): Promise<StaffTeam> {
   return (await request<{ data: StaffTeam }>('PATCH', team)).data;
 }
 export async function deleteTeam(id: string): Promise<void> { await request('DELETE', undefined, `?id=${encodeURIComponent(id)}`); }

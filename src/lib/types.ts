@@ -58,6 +58,8 @@ export interface User {
   reportsToIds?: string[];
   /** The named teams this person is in (Settings > Staff > Teams). Sent by the server, never saved on the person. */
   teamIds?: string[];
+  /** Stores and branches this person is limited to by their teams (ids), or missing when no team limits them. Sent by the server, never saved on the person. */
+  storeLimitIds?: string[];
   /** Their own job title, shown instead of the role name ("Area sales manager"). */
   jobTitle?: string;
   /** Sent by the server: does this person work stores on beat routes? */

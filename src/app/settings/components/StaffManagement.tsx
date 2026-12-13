@@ -26,6 +26,8 @@ import {
 } from 'lucide-react';
 import { User } from '@/lib/types';
 import { isSuperAdmin } from '@/lib/permissions';
+import { adminDivisionOf, ADMIN_LEVEL_LABEL, type AdminLevel } from '@/lib/admin-level';
+import { divisionRole, isReservedRoleId } from '@/lib/division-roles';
 import { ROLE_COLORS, diffAccess, isResolvedAccess, normalizeAccessMap, pagesFromFeatures, pagesOf, resolveAccess, type AccessMap, type StaffRole } from '@/lib/roles';
 import { db } from '@/lib/db/db-service';
 import { createUser as apiCreateUser, updateUser as apiUpdateUser, fetchUsersFromSupabase } from '@/lib/db/users-service';
@@ -71,7 +73,9 @@ export default function StaffManagement() {
   const [rolesError, setRolesError] = useState('');
   const [roleId, setRoleId] = useState('');
   const [personAccess, setPersonAccess] = useState<AccessMap>({});
-  const [makeSuperAdmin, setMakeSuperAdmin] = useState(false);
+  const [adminLevel, setAdminLevel] = useState<AdminLevel>('NONE');
+  const makeSuperAdmin = adminLevel === 'ALL';
+  const divisionAdmin = adminLevel === 'D2C' || adminLevel === 'B2B';
   const [brandCodes, setBrandCodes] = useState<string[]>(['ALL']);
   const [showAccess, setShowAccess] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -93,7 +97,7 @@ export default function StaffManagement() {
   };
 
   const refreshRoles = async () => {
-    try { setRoles(await fetchRoles()); setRolesError(''); }
+    try { setRoles((await fetchRoles()).filter((entry) => !isReservedRoleId(entry.id))); setRolesError(''); }
     catch (error) { setRolesError(error instanceof Error ? error.message : 'Roles could not be loaded.'); }
   };
 
@@ -140,13 +144,28 @@ export default function StaffManagement() {
   };
 
   /** Brings the named teams in line with the boxes ticked for this person. */
+  const teamCoversLevel = (team: StaffTeam, level: AdminLevel) => level !== 'NONE' && (!team.division || team.division === 'ALL' || level === 'ALL' || team.division === level);
+  /** Super Admins are in every matching team on their own; ticking or unticking a team here puts them back or takes them out. */
+  const defaultTeamIds = (level: AdminLevel, personId?: string) => teams.filter((team) => (personId && team.memberIds.includes(personId)) || (teamCoversLevel(team, level) && !(personId && (team.removedAdminIds || []).includes(personId)))).map((team) => team.id);
+  const chooseAdminLevel = (level: AdminLevel) => {
+    setAdminLevel(level);
+    if (level !== 'NONE' && !divisionAdmin && !makeSuperAdmin) setPersonTeamIds(defaultTeamIds(level, editingUser?.id));
+    else if (level === 'NONE') setPersonTeamIds(teams.filter((team) => editingUser && team.memberIds.includes(editingUser.id)).map((team) => team.id));
+    else setPersonTeamIds((current) => [...new Set([...current, ...teams.filter((team) => teamCoversLevel(team, level) && !(editingUser && (team.removedAdminIds || []).includes(editingUser.id))).map((team) => team.id)])]);
+    if (level === 'D2C' || level === 'B2B') { setRoleId(''); setPersonAccess({}); }
+  };
   const syncTeams = async (personId: string) => {
-    const changed = teams.filter((team) => personTeamIds.includes(team.id) !== team.memberIds.includes(personId));
+    const wants = (team: StaffTeam) => personTeamIds.includes(team.id);
+    const nowIn = (team: StaffTeam) => team.memberIds.includes(personId) || (teamCoversLevel(team, adminLevel) && !(team.removedAdminIds || []).includes(personId));
+    const changed = teams.filter((team) => wants(team) !== nowIn(team));
     if (!changed.length) return;
     try {
       for (const team of changed) {
+        const adding = wants(team);
+        const removed = new Set(team.removedAdminIds || []);
+        if (teamCoversLevel(team, adminLevel)) { if (adding) removed.delete(personId); else removed.add(personId); }
         await updateTeam({ id: team.id, name: team.name, description: team.description, color: team.color,
-          memberIds: personTeamIds.includes(team.id) ? [...team.memberIds, personId] : team.memberIds.filter((id) => id !== personId) });
+          memberIds: adding ? [...new Set([...team.memberIds, personId])] : team.memberIds.filter((id) => id !== personId), removedAdminIds: [...removed] });
       }
     } catch (error) {
       toast.error('Teams not updated', `${error instanceof Error ? error.message : 'Please retry.'} The account itself was saved.`);
@@ -170,7 +189,7 @@ export default function StaffManagement() {
     setShowPassword(false);
     setReportsToIds([db.getCurrentUser().id]); setJobTitle(''); setManagerSearch('');
     setAssignedTerritory('');
-    setMakeSuperAdmin(false);
+    setAdminLevel('NONE');
     setBrandCodes(['ALL']);
     setShowAccess(false);
     setPersonTeamIds([]); setCopyFromId(''); setNewRoleName(null);
@@ -190,12 +209,14 @@ export default function StaffManagement() {
     setReportsToIds(managerIdsOf(u)); setJobTitle(u.jobTitle || ''); setManagerSearch('');
     setAssignedTerritory(u.territory || 'Kathmandu Valley');
     const current = accessOf(u);
-    setRoleId(current.roleId);
-    setPersonAccess(current.access);
-    setMakeSuperAdmin(isSuperAdmin(u));
+    const level: AdminLevel = adminDivisionOf(u) ?? 'NONE';
+    const builtIn = level === 'D2C' || level === 'B2B';
+    setRoleId(builtIn ? '' : current.roleId);
+    setPersonAccess(builtIn ? {} : current.access);
+    setAdminLevel(level);
     setBrandCodes(Array.isArray(u.assignedBrands) && u.assignedBrands.length ? u.assignedBrands as string[] : ['ALL']);
-    setShowAccess(!current.roleId);
-    setPersonTeamIds(teams.filter((team) => team.memberIds.includes(u.id)).map((team) => team.id)); setCopyFromId(''); setNewRoleName(null);
+    setShowAccess(!current.roleId && !builtIn);
+    setPersonTeamIds(defaultTeamIds(level, u.id)); setCopyFromId(''); setNewRoleName(null);
     setShowAddStaffModal(true);
   };
 
@@ -221,20 +242,21 @@ export default function StaffManagement() {
     const cleanName = staffName.trim();
     const cleanTerritory = assignedTerritory.trim() || 'Kathmandu Valley';
 
-    if (!makeSuperAdmin && !roleId && !Object.keys(personAccess).length) {
+    if (adminLevel === 'NONE' && !roleId && !Object.keys(personAccess).length) {
       toast.error('Choose a role, or turn on at least one page for this person.');
       return;
     }
-    if (!makeSuperAdmin && !brandCodes.length) {
+    if (adminLevel === 'NONE' && !brandCodes.length) {
       toast.error('Choose at least one brand, or All brands.');
       return;
     }
     // The server works out the final access from the role and these one-off changes.
     const access = {
+      adminLevel,
       isSuperAdmin: makeSuperAdmin,
-      roleId: makeSuperAdmin ? null : (roleId || null),
-      accessOverrides: makeSuperAdmin ? {} : (roleId ? oneOff : personAccess),
-      assignedBrands: makeSuperAdmin ? ['ALL'] : brandCodes,
+      roleId: adminLevel !== 'NONE' ? null : (roleId || null),
+      accessOverrides: adminLevel !== 'NONE' ? {} : (roleId ? oneOff : personAccess),
+      assignedBrands: adminLevel !== 'NONE' ? ['ALL'] : brandCodes,
     };
     setSaving(true);
     try {
@@ -337,6 +359,8 @@ export default function StaffManagement() {
                         <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-purple-100 text-purple-800">
                           Super Admin
                         </span>
+                      ) : adminDivisionOf(u) ? (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-purple-100 text-purple-800">{ADMIN_LEVEL_LABEL[adminDivisionOf(u)!]}</span>
                       ) : (() => {
                         const stored = u.customPermissions as Record<string, any> | undefined;
                         const memberRole = isResolvedAccess(stored) && stored._role ? roles.find((entry) => entry.id === stored._role?.id) : undefined;
@@ -591,24 +615,31 @@ export default function StaffManagement() {
 
               {/* SECTION: ACCESS */}
               <div className="space-y-4">
-                <div className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200 p-4">
-                  <div>
-                    <p className="text-sm font-semibold text-slate-900">Super Admin</p>
-                    <p className="text-xs text-slate-600">Everything, on every brand, including staff and roles. Keep this to the owners.</p>
+                <fieldset className="rounded-2xl border border-slate-200 p-4">
+                  <legend className="px-1 text-sm font-semibold text-slate-900">Admin level</legend>
+                  <div className="mt-1 grid gap-2 sm:grid-cols-2">
+                    {([
+                      ['NONE', 'Regular account', 'What they can open comes from a role, set below.'],
+                      ['ALL', 'Super Admin', 'Everything, on every brand, including staff, roles and teams. Keep this to the owners.'],
+                      ['D2C', 'D2C Super Admin', 'Everything in online orders, reviews, customers and marketing, plus the shared pages. Not staff, roles or teams.'],
+                      ['B2B', 'B2B Super Admin', 'Everything in offline (field) sales, plus the shared pages. Not staff, roles or teams.'],
+                    ] as [AdminLevel, string, string][]).map(([value, label, hint]) => (
+                      <label key={value} className={`flex cursor-pointer items-start gap-2 rounded-xl border p-3 ${adminLevel === value ? 'border-blue-500 bg-blue-50' : 'border-slate-200'}`}>
+                        <input type="radio" name="admin-level" checked={adminLevel === value} onChange={() => chooseAdminLevel(value)} className="mt-0.5" />
+                        <span><span className="block text-xs font-semibold text-slate-900">{label}</span><span className="block text-[11px] text-slate-600">{hint}</span></span>
+                      </label>
+                    ))}
                   </div>
-                  <button type="button" role="switch" aria-checked={makeSuperAdmin} aria-label="Super Admin" onClick={() => setMakeSuperAdmin(!makeSuperAdmin)}
-                    className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full transition-colors ${makeSuperAdmin ? 'bg-emerald-600' : 'bg-slate-300'}`}>
-                    <span className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${makeSuperAdmin ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
-                  </button>
-                </div>
+                  {adminLevel !== 'NONE' && <p className="mt-2 text-[11px] text-slate-600">{ADMIN_LEVEL_LABEL[adminLevel]}s are in every matching team automatically and see every store. Untick a team in the Teams list above to take them out of it.</p>}
+                </fieldset>
 
-                {!makeSuperAdmin && (
+                {adminLevel === 'NONE' && (
                   <>
                     <label className="block rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-3 text-xs">
                       <span className="mb-1 block font-bold text-slate-700">Start from another person <span className="font-normal text-slate-500">(optional)</span></span>
                       <select value={copyFromId} onChange={(event) => copyAccessFrom(event.target.value)} aria-label="Copy access from another person" className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
                         <option value="">Choose someone to copy their role, one-off changes and brands</option>
-                        {users.filter((entry) => !isSuperAdmin(entry) && entry.id !== editingUser?.id).map((entry) => <option key={entry.id} value={entry.id}>{entry.fullName} · {roleLabel(entry)}</option>)}
+                        {users.filter((entry) => !isSuperAdmin(entry) && !adminDivisionOf(entry) && entry.id !== editingUser?.id).map((entry) => <option key={entry.id} value={entry.id}>{entry.fullName} · {roleLabel(entry)}</option>)}
                       </select>
                       <span className="mt-1 block text-[11px] text-slate-500">Copies their access into this form. Nothing is saved until you press Save, and you can change anything first.</span>
                     </label>
@@ -680,7 +711,7 @@ export default function StaffManagement() {
                         </div>
                       )}
                     </div>
-                    {isSuperAdmin(db.getCurrentUser()) && <PersonNotifications userId={editingUser?.id} access={personAccess} superAdmin={makeSuperAdmin} />}
+                    {isSuperAdmin(db.getCurrentUser()) && <PersonNotifications userId={editingUser?.id} access={divisionAdmin ? divisionRole(adminLevel as 'D2C' | 'B2B').permissions : personAccess} superAdmin={makeSuperAdmin} />}
                   </>
                 )}
               </div>
