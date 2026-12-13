@@ -16,16 +16,16 @@ const perms = (features: Record<string, { scope: string; actions?: string[] }>, 
 });
 const person = (id: string, extra: Record<string, unknown> = {}) => ({ id, fullName: id, email: `${id}@x.com`, role: 'STAFF', active: true, brandCodes: ['ALL'], ...extra }) as any;
 
-test('a person can report to several managers; teams follow every reporting line, without loops', () => {
+test('a person has one boss; teams follow the reporting line at every level, without loops', () => {
   const aayush = person('aayush');
   const jai = person('jai');
-  const parthak = person('parthak', { reportsToIds: ['aayush', 'jai'], reportsToId: 'aayush' });
+  const parthak = person('parthak', { reportsToIds: ['aayush'], reportsToId: 'aayush' });
   const ram = person('ram', { reportsToId: 'parthak' });
   const people = [aayush, jai, parthak, ram];
-  assert.deepEqual(managerIdsOf(parthak), ['aayush', 'jai']);
-  assert.deepEqual(managerIdsOf(person('x', { reportsToIds: ['x', 'a'], reportsToId: 'a' })), ['a'], 'deduped, never yourself');
+  assert.deepEqual(managerIdsOf(parthak), ['aayush']);
+  assert.deepEqual(managerIdsOf(person('x', { reportsToIds: ['x', 'a'], reportsToId: 'a' })), ['a'], 'never yourself');
   assert.deepEqual([...teamIdsOf('aayush', people)].sort(), ['aayush', 'parthak', 'ram']);
-  assert.ok(teamIdsOf('jai', people).has('ram'), 'the second manager sees the whole line too');
+  assert.deepEqual([...teamIdsOf('jai', people)], ['jai'], 'someone who is nobody\'s boss sees only themselves');
   assert.equal(makesLoop('aayush', ['ram'], people), true, 'Aayush cannot report to someone under him');
   assert.equal(makesLoop('ram', ['jai'], people), false);
 });
@@ -42,15 +42,17 @@ test('field officers are found by what they can do, not their saved role; custom
   assert.deepEqual(deliveryRiders([officer, planner, person('admin', { isSuperAdmin: true })]).map((u) => u.id), ['m', 'p']);
 });
 
-test('a manager with team scope reads the scorecards and beats of people reporting to him, through any of their managers', () => {
+test('a manager with team scope reads the scorecards and beats of people under him, at any level', () => {
   const aayush = person('aayush', { customPermissions: perms({ beat_plans: { scope: 'TEAM' }, staff_scorecards: { scope: 'TEAM' }, gps_tracking: { scope: 'TEAM' } }) });
-  const parthak = person('parthak', { reportsToIds: ['jai', 'aayush'], reportsToId: 'jai', customPermissions: perms({ beat_plans: { scope: 'OWN' } }) });
+  const parthak = person('parthak', { reportsToIds: ['ram'], reportsToId: 'ram', customPermissions: perms({ beat_plans: { scope: 'OWN' } }) });
+  const ram = person('ram', { reportsToId: 'aayush', reportsToIds: ['aayush'] });
   const stranger = person('s', { customPermissions: perms({ beat_plans: { scope: 'OWN' } }) });
-  const users = [aayush, parthak, stranger, person('jai')];
+  const users = [aayush, parthak, ram, stranger, person('jai')];
   const beat = (officerId: string) => ({ collection: 'beatItems', id: `b_${officerId}`, data: { id: `b_${officerId}`, officerId }, created_by: officerId, version: 1 }) as any;
   assert.equal(canReadWorkspaceRecord(aayush, beat('parthak'), users, []), true);
   assert.equal(canReadWorkspaceRecord(aayush, beat('s'), users, []), false);
   assert.equal(canWriteWorkspaceRecord(aayush, beat('parthak'), 'CREATE', users, []), true, 'he can plan routes for his team');
+  assert.equal(canReadWorkspaceRecord(person('jai', { customPermissions: perms({ beat_plans: { scope: 'TEAM' } }) }), beat('parthak'), users, []), false, 'a person who is not above him does not');
 });
 
 test('the rider a delivery is given to can see and move it, and nobody else gains access', () => {

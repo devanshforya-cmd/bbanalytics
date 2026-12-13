@@ -10,10 +10,10 @@ import { confirmAction } from '@/components/common/confirm';
 import TeamStorePicker from '@/components/access/TeamStorePicker';
 import { adminDivisionOf, DIVISION_LABEL, type AdminDivision } from '@/lib/admin-level';
 import { withAdmins, type StaffTeam, type StoreAccess } from '@/lib/team';
-import { buildHierarchy, managerInTeam, type OrgNode } from '@/lib/hierarchy';
+import { bossOf } from '@/lib/team';
 import type { User } from '@/lib/types';
 
-interface Draft { id?: string; name: string; description: string; color: string; memberIds: string[]; division: AdminDivision; removedAdminIds: string[]; storeAccess: StoreAccess; reporting: Record<string, string | null> }
+interface Draft { id?: string; name: string; description: string; color: string; memberIds: string[]; division: AdminDivision; removedAdminIds: string[]; storeAccess: StoreAccess }
 
 const DIVISION_CHOICES: { value: AdminDivision; label: string; hint: string }[] = [
   { value: 'ALL', label: 'Everything', hint: 'Every Super Admin joins.' },
@@ -24,7 +24,7 @@ const ADMIN_BADGE: Record<AdminDivision, string> = { ALL: 'Super Admin', D2C: 'D
 
 const storeSummary = (team: StaffTeam) => team.storeAccess?.mode === 'SELECTED' ? `Only ${team.storeAccess.ids.length} picked store${team.storeAccess.ids.length === 1 ? '' : 's'} or chain${team.storeAccess.ids.length === 1 ? '' : 's'}` : 'All stores and branches';
 
-/** Settings > Staff > Teams: named groups of people who see each other's records wherever a role is set to "Their team's". */
+/** Settings > Staff > Teams: named groups of people with the stores they work with. They do not decide who sees whose records. */
 export default function TeamsManager({ teams, people, onChanged }: { teams: StaffTeam[]; people: User[]; onChanged: () => void }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
@@ -34,9 +34,9 @@ export default function TeamsManager({ teams, people, onChanged }: { teams: Staf
   const nameOf = (id: string) => people.find((person) => person.id === id)?.fullName || 'Former staff';
 
   const isAdmin = (id: string) => !!adminDivisionOf(people.find((person) => person.id === id));
-  const startNew = () => { setSearch(''); setDraft({ name: '', description: '', color: ROLE_COLORS[teams.length % ROLE_COLORS.length], memberIds: [], division: 'ALL', removedAdminIds: [], storeAccess: { mode: 'ALL' }, reporting: {} }); };
+  const startNew = () => { setSearch(''); setDraft({ name: '', description: '', color: ROLE_COLORS[teams.length % ROLE_COLORS.length], memberIds: [], division: 'ALL', removedAdminIds: [], storeAccess: { mode: 'ALL' } }); };
   // Administrators are in every team on their own, so they are not listed among the people added by hand.
-  const edit = (team: StaffTeam) => { setSearch(''); setDraft({ id: team.id, name: team.name, description: team.description, color: team.color, memberIds: team.memberIds.filter((id) => !isAdmin(id)), division: team.division || 'ALL', removedAdminIds: team.removedAdminIds || [], storeAccess: team.storeAccess?.mode === 'SELECTED' ? { mode: 'SELECTED', ids: team.storeAccess.ids } : { mode: 'ALL' }, reporting: {} }); };
+  const edit = (team: StaffTeam) => { setSearch(''); setDraft({ id: team.id, name: team.name, description: team.description, color: team.color, memberIds: team.memberIds.filter((id) => !isAdmin(id)), division: team.division || 'ALL', removedAdminIds: team.removedAdminIds || [], storeAccess: team.storeAccess?.mode === 'SELECTED' ? { mode: 'SELECTED', ids: team.storeAccess.ids } : { mode: 'ALL' } }); };
 
   const save = async () => {
     if (!draft) return;
@@ -44,14 +44,9 @@ export default function TeamsManager({ teams, people, onChanged }: { teams: Staf
     if (draft.storeAccess.mode === 'SELECTED' && draft.storeAccess.ids.length === 0) { toast.error('Pick at least one store or branch', 'Or choose “All stores and branches”.'); return; }
     setSaving(true);
     try {
-      // Only the reporting choices that differ from what people have today are sent.
-      const { reporting: _picked, ...fields } = draft;
-      const changes: Record<string, string | null> = {};
-      if (reportingView) for (const row of reportingView.rows) if (row.parentId !== row.initialParentId) changes[row.person.id] = row.parentId;
-      const payload = { ...fields, ...(Object.keys(changes).length ? { reporting: changes } : {}) };
-      if (draft.id) await updateTeam({ ...payload, id: draft.id });
-      else await createTeam(payload);
-      toast.success(`Saved “${draft.name.trim()}”.`, 'Members see the team’s records on their next refresh, wherever their role covers “their team’s”.');
+      if (draft.id) await updateTeam({ ...draft, id: draft.id });
+      else await createTeam(draft);
+      toast.success(`Saved “${draft.name.trim()}”.`);
       setDraft(null);
       onChanged();
     } catch (error) {
@@ -60,7 +55,7 @@ export default function TeamsManager({ teams, people, onChanged }: { teams: Staf
   };
 
   const remove = async (team: StaffTeam) => {
-    if (!(await confirmAction({ title: `Delete “${team.name}”?`, message: `${handMembers(team).length ? `The ${handMembers(team).length} ${handMembers(team).length === 1 ? 'person' : 'people'} in it stay` : 'Nobody is in it'}. They just stop seeing each other's records through this team. Reporting lines are not affected.`, confirmLabel: 'Delete team', destructive: true }))) return;
+    if (!(await confirmAction({ title: `Delete “${team.name}”?`, message: `${handMembers(team).length ? `The ${handMembers(team).length} ${handMembers(team).length === 1 ? 'person' : 'people'} in it stay` : 'Nobody is in it'}. They are just no longer grouped, and who reports to whom is not affected.`, confirmLabel: 'Delete team', destructive: true }))) return;
     try { await deleteTeam(team.id); toast.success(`Deleted “${team.name}”.`); onChanged(); }
     catch (error) { toast.error('Team not deleted', error instanceof Error ? error.message : undefined); }
   };
@@ -68,34 +63,6 @@ export default function TeamsManager({ teams, people, onChanged }: { teams: Staf
   const q = search.trim().toLowerCase();
   const adminsFor = (division: AdminDivision) => people.filter((person) => person.active !== false && adminDivisionOf(person)
     && (division === 'ALL' || adminDivisionOf(person) === 'ALL' || adminDivisionOf(person) === division));
-  /** Everyone in the draft team, who each person reports to inside it, and the rows in tree order. */
-  const reportingView = (() => {
-    if (!draft) return null;
-    const effectiveIds = withAdmins([{ id: 'draft', memberIds: draft.memberIds, division: draft.division, removedAdminIds: draft.removedAdminIds }], people)[0].memberIds;
-    const members = effectiveIds.map((id) => people.find((person) => person.id === id)).filter((person): person is User => !!person && person.active !== false);
-    const ids = new Set(members.map((person) => person.id));
-    const initialOf = (person: User) => managerInTeam(person, ids);
-    const parentOf = new Map<string, string | null>();
-    for (const person of members) {
-      const picked = draft.reporting[person.id] !== undefined ? draft.reporting[person.id] : initialOf(person);
-      parentOf.set(person.id, picked && ids.has(picked) && picked !== person.id ? picked : null);
-    }
-    const tree = buildHierarchy(members.map((person) => ({ id: person.id, fullName: person.fullName, active: true, isSuperAdmin: !!adminDivisionOf(person), reportsToIds: parentOf.get(person.id) ? [parentOf.get(person.id)!] : [] })));
-    const rows: { person: User; depth: number; parentId: string | null; initialParentId: string | null }[] = [];
-    const walk = (node: OrgNode, depth: number) => {
-      const person = members.find((entry) => entry.id === node.person.id)!;
-      rows.push({ person, depth, parentId: parentOf.get(person.id) ?? null, initialParentId: initialOf(person) });
-      node.children.forEach((child) => { if (!child.duplicate) walk(child, depth + 1); });
-    };
-    tree.roots.forEach((root) => walk(root, 0));
-    /** Would choosing this parent put the person above themselves? Walk up from the parent. */
-    const wouldLoop = (personId: string, candidate: string) => {
-      const seen = new Set<string>();
-      for (let at: string | null = candidate; at && !seen.has(at); at = parentOf.get(at) ?? null) { if (at === personId) return true; seen.add(at); }
-      return false;
-    };
-    return { rows, members, wouldLoop };
-  })();
   const options = draft ? people.filter((person) => person.active !== false && !adminDivisionOf(person) && !draft.memberIds.includes(person.id) && (!q || person.fullName.toLowerCase().includes(q))) : [];
 
   return (
@@ -103,7 +70,7 @@ export default function TeamsManager({ teams, people, onChanged }: { teams: Staf
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h3 className="text-base font-semibold text-slate-900">Teams</h3>
-          <p className="mt-0.5 text-sm text-slate-600">Put people in a team, and everyone in it sees the team’s records together, wherever their role is set to “Their team’s”. Reporting lines still count too.</p>
+          <p className="mt-0.5 text-sm text-slate-600">A team is a group of people with the stores or branches they work with. It also filters the Hierarchy, Beats and Routes. Who sees whose work comes from who reports to whom, in the Hierarchy tab.</p>
         </div>
         <button type="button" onClick={startNew} className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-blue-700">
           <Plus className="h-4 w-4" aria-hidden="true" /> New team
@@ -217,30 +184,19 @@ export default function TeamsManager({ teams, people, onChanged }: { teams: Staf
                   ))}
                   {options.length === 0 && <li className="px-3 py-2 text-slate-500">{q ? 'No one matches.' : 'Everyone is already in this team.'}</li>}
                 </ul>
-                <p className="mt-1.5 text-[11px] text-slate-500">A person can be in more than one team. Members see each other’s records wherever their role is set to “Their team’s”.</p>
+                <p className="mt-1.5 text-[11px] text-slate-500">A person can be in more than one team.</p>
               </div>
-              {reportingView && reportingView.rows.length > 1 && (
+              {draft.memberIds.length > 0 && (
                 <div>
-                  <span className="font-medium text-slate-800">Reporting inside this team</span>
-                  <p className="mt-0.5 text-[11px] text-slate-500">Choose who each person reports to. It is saved on the person, so their manager sees their work under “Their team’s” without setting it up again on their account. Managers outside this team are not touched.</p>
-                  <ul className="mt-1.5 max-h-72 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200 bg-white" aria-label="Reporting inside this team">
-                    {reportingView.rows.map((row) => (
-                      <li key={row.person.id} className="flex flex-wrap items-center justify-between gap-2 py-2 pr-3 text-xs" style={{ paddingLeft: 12 + row.depth * 20 }}>
-                        <span className="min-w-0">
-                          <span className="block truncate font-semibold text-slate-800">{row.depth > 0 && <span aria-hidden="true" className="mr-1 text-slate-300">└</span>}{row.person.fullName}</span>
-                          <span className="block truncate text-[11px] text-slate-500">{adminDivisionOf(row.person) ? ADMIN_BADGE[adminDivisionOf(row.person)!] : row.person.jobTitle || 'No job title'}</span>
-                        </span>
-                        <label className="flex items-center gap-1.5">
-                          <span className="text-[11px] text-slate-500">Reports to</span>
-                          <select value={row.parentId ?? ''} aria-label={`Who ${row.person.fullName} reports to in this team`} onChange={(event) => draft && setDraft({ ...draft, reporting: { ...draft.reporting, [row.person.id]: event.target.value || null } })} className="max-w-[11rem] rounded-lg border border-slate-200 px-2 py-1 text-xs">
-                            <option value="">No one in this team</option>
-                            {reportingView.members.filter((member) => member.id !== row.person.id).map((member) => (
-                              <option key={member.id} value={member.id} disabled={reportingView.wouldLoop(row.person.id, member.id)}>{member.fullName}{reportingView.wouldLoop(row.person.id, member.id) ? ' (works under them)' : ''}</option>
-                            ))}
-                          </select>
-                        </label>
+                  <span className="font-medium text-slate-800">Who they report to</span>
+                  <p className="mt-0.5 text-[11px] text-slate-500">Each person has one manager, set in the Hierarchy tab. Teams do not change who sees whose work.</p>
+                  <ul className="mt-1.5 max-h-48 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200 bg-white" aria-label="Who each team member reports to">
+                    {draft.memberIds.map((id) => { const person = people.find((entry) => entry.id === id); const boss = bossOf(person as never); return (
+                      <li key={id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                        <span className="truncate font-semibold text-slate-800">{person?.fullName || 'Former staff'}</span>
+                        <span className="shrink-0 text-slate-500">{boss ? `Reports to ${nameOf(boss)}` : 'Reports to no one'}</span>
                       </li>
-                    ))}
+                    ); })}
                   </ul>
                 </div>
               )}

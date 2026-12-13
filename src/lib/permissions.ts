@@ -436,7 +436,7 @@ export async function getTeamMemberIds(userId: string, allUsers?: any[]): Promis
   if (!userId) return [];
 
   if (allUsers && allUsers.length > 0) {
-    // Everyone under them in the reporting lines, plus everyone in the same named team.
+    // Themselves and everyone under them in the reporting line, at every level.
     const team = teamIdsOf(userId, allUsers);
     team.delete(userId);
     return [...team];

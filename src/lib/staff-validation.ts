@@ -38,9 +38,10 @@ export function staffPatch(body: Record<string, any>, creating: boolean): Record
   }
   if (body.territory !== undefined) { patch.territory = String(body.territory).slice(0, 200); patch.assigned_territory = patch.territory; }
   if (body.reportsToIds !== undefined) {
-    // Several managers: the first is also kept as the single manager older screens read.
-    if (!Array.isArray(body.reportsToIds) || body.reportsToIds.length > 10 || body.reportsToIds.some((id: unknown) => typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,180}$/.test(id))) throw new Error('Choose valid managers.');
+    // One boss only. A list is still accepted (older screens send one), but never with a second person in it.
+    if (!Array.isArray(body.reportsToIds) || body.reportsToIds.some((id: unknown) => typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,180}$/.test(id))) throw new Error('Choose a valid manager.');
     const ids = [...new Set(body.reportsToIds as string[])];
+    if (ids.length > 1) throw new Error('A person reports to one manager only. Choose one.');
     patch.reports_to_ids = ids;
     patch.reports_to_id = ids[0] || null;
   } else if (body.reportsToId !== undefined) {

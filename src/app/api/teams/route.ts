@@ -7,7 +7,6 @@ import { isSameOriginRequest } from '@/lib/request-origin';
 import { supabaseAdmin } from '@/lib/db/supabase-server';
 import { mapStoredTeam, readStoredTeams, readStoredUsers, recordAccessChange } from '@/lib/db/server-workspace';
 import { TEAM_ID_PATTERN, withAdmins } from '@/lib/team';
-import { planReportingChange, type ReportingChange } from '@/lib/hierarchy';
 
 export const dynamic = 'force-dynamic';
 const failure = (message: string, status = 400) => NextResponse.json({ success: false, error: message }, { status, headers: { 'Cache-Control': 'private, no-store' } });
@@ -65,24 +64,6 @@ async function save(request: Request, creating: boolean) {
   if (!creating && !existing.some((team) => team.id === id)) return failure('Team not found.', 404);
   if (existing.some((team) => team.id !== id && team.name.toLowerCase() === name.toLowerCase())) return failure('Another team already has this name.', 409);
 
-  // Who reports to whom inside this team. Everything is checked against the final picture before anything is written.
-  let reportingChanges: ReportingChange[] = [];
-  if (body?.reporting !== undefined && body.reporting !== null) {
-    const asked: unknown = body.reporting;
-    const entries = asked && typeof asked === 'object' && !Array.isArray(asked) ? Object.entries(asked as Record<string, unknown>) : null;
-    if (!entries || entries.length > 500 || entries.some(([person, parent]) => !PERSON_ID.test(person) || (parent !== null && (typeof parent !== 'string' || !PERSON_ID.test(parent))))) return failure('Choose valid people to report to.');
-    if (entries.length) {
-      try {
-        const people = await readStoredUsers();
-        const [effective] = withAdmins([{ id, memberIds: [...new Set(memberIds as string[])], division: division as 'ALL' | 'D2C' | 'B2B', removedAdminIds: [...new Set(removedAdminIds as string[])] }], people);
-        reportingChanges = planReportingChange(people, effective.memberIds, Object.fromEntries(entries) as Record<string, string | null>);
-      } catch (error) {
-        if (error instanceof Error && !/could not be loaded/i.test(error.message)) return failure(error.message);
-        return failure('Staff are temporarily unavailable.', 503);
-      }
-    }
-  }
-
   const { data, error } = await supabaseAdmin.rpc('save_staff_team', { p_actor: auth.user.id, p_team: { id, name, description, color, memberIds: [...new Set(memberIds as string[])], division, removedAdminIds: [...new Set(removedAdminIds as string[])], storeAccess } });
   if (error) {
     if (error.code === '23505') return failure('Another team already has this name.', 409);
@@ -91,14 +72,7 @@ async function save(request: Request, creating: boolean) {
     return failure('The team was not saved. Please retry.', 503);
   }
   const team = mapStoredTeam(data);
-  let reportingFailed = 0;
-  for (const change of reportingChanges) {
-    const { error: reportingError } = await supabaseAdmin.rpc('update_staff_user', { p_actor: auth.user.id, p_id: change.id, p_patch: { reports_to_ids: change.reportsToIds, reports_to_id: change.reportsToIds[0] ?? null } });
-    if (reportingError) { reportingFailed += 1; console.error('[Teams] Reporting change failed:', reportingError.code); }
-  }
-  if (reportingChanges.length) forgetTeamLeads();
-  await recordAccessChange(auth.user, creating ? 'CREATE' : 'UPDATE', 'staffTeams', id, { name, people: team.memberIds.length, division, stores: storeAccess.mode === 'ALL' ? 'all' : storeAccess.ids.length, reportingChanges: reportingChanges.length - reportingFailed });
-  if (reportingFailed) return failure(`The team was saved, but ${reportingFailed} reporting ${reportingFailed === 1 ? 'change was' : 'changes were'} not. Open the team and set ${reportingFailed === 1 ? 'it' : 'them'} again.`, 503);
+  await recordAccessChange(auth.user, creating ? 'CREATE' : 'UPDATE', 'staffTeams', id, { name, people: team.memberIds.length, division, stores: storeAccess.mode === 'ALL' ? 'all' : storeAccess.ids.length });
   return NextResponse.json({ success: true, data: team }, { status: creating ? 201 : 200, headers: { 'Cache-Control': 'private, no-store' } });
 }
 

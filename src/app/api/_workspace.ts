@@ -58,7 +58,7 @@ export function allowedValue<T extends string>(value: unknown, allowed: readonly
 export function scopeOfficerIds(db: DatabaseService, user: User, feature: FeatureKey): Set<string> | null {
   const scope = getScope(user, feature);
   if (scope === 'ALL') return null;
-  // Their team: everyone reporting to them, plus everyone in the same named team.
+  // Their team: themselves and everyone under them in the reporting line, at every level.
   const ids = scope === 'TEAM' ? teamIdsOf(user.id, db.getUsers()) : new Set([user.id]);
   return ids;
 }

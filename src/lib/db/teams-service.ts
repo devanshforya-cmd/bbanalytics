@@ -1,7 +1,7 @@
 import type { StaffTeam, StoreAccess } from '../team';
 import type { AdminDivision } from '../admin-level';
 
-export interface TeamInput { name: string; description?: string; color?: string; memberIds: string[]; division?: AdminDivision; removedAdminIds?: string[]; storeAccess?: StoreAccess; reporting?: Record<string, string | null> }
+export interface TeamInput { name: string; description?: string; color?: string; memberIds: string[]; division?: AdminDivision; removedAdminIds?: string[]; storeAccess?: StoreAccess }
 
 async function request<T>(method: string, body?: unknown, query = ''): Promise<T> {
   const response = await fetch(`/api/teams${query}`, { method, credentials: 'same-origin', cache: 'no-store',

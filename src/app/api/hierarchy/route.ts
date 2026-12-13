@@ -23,7 +23,7 @@ export async function PATCH(request: Request) {
   const entries = asked && typeof asked === 'object' && !Array.isArray(asked) ? Object.entries(asked as Record<string, unknown>) : null;
   if (!entries || entries.length < 1 || entries.length > 500) return failure('Choose who should report to whom.');
   for (const [person, managers] of entries) {
-    if (!PERSON_ID.test(person) || !Array.isArray(managers) || managers.length > 10 || managers.some((id) => typeof id !== 'string' || !PERSON_ID.test(id))) return failure('Choose valid people to report to.');
+    if (!PERSON_ID.test(person) || !Array.isArray(managers) || managers.length > 1 || managers.some((id) => typeof id !== 'string' || !PERSON_ID.test(id))) return failure('Choose one valid person to report to.');
   }
 
   let people;

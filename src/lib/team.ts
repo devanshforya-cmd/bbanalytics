@@ -1,8 +1,8 @@
 /**
- * A person's team is made of two things that work together:
- *  - reporting lines: a person can report to several managers; each of them (and their own managers,
- *    up the line) counts the person as their team;
- *  - named teams (Settings > Staff > Teams): everyone in a team sees the team's records together.
+ * Who sees whose work is decided by one thing: the reporting line. Everyone has one boss (or nobody), and a
+ * boss sees everyone under them, however many levels down. Super Admins see everything and sit outside this.
+ * Named teams (Settings > Staff > Teams) are only a group of people with the stores they work with; they
+ * do not change who sees whose records.
  */
 import { adminDivisionOf } from './admin-level';
 
@@ -84,14 +84,24 @@ export function isInNamedTeam(person: Person | null | undefined, teamId: string)
   return namedTeamIdsOf(person).includes(teamId);
 }
 
-/** Every manager a person reports to directly. */
+/**
+ * The one person this person reports to, or an empty list for nobody (the list shape is kept so older callers work).
+ * The saved single boss wins; a list left over from before the one-boss rule contributes its first entry only.
+ */
 export function managerIdsOf(person: Person | null | undefined): string[] {
   if (!person) return [];
-  const list = [...(person.reportsToIds || person.reports_to_ids || []), person.reportsToId || person.reports_to_id || ''];
-  return [...new Set(list.filter((id): id is string => typeof id === 'string' && !!id && id !== person.id))];
+  const single = person.reportsToId || person.reports_to_id || '';
+  const legacy = person.reportsToIds || person.reports_to_ids || [];
+  const boss = [single, ...legacy].find((id): id is string => typeof id === 'string' && !!id && id !== person.id);
+  return boss ? [boss] : [];
 }
 
-/** The manager and everyone who reports to them, directly or through others (reporting lines only). */
+/** The one boss of this person, or null. */
+export function bossOf(person: Person | null | undefined): string | null {
+  return managerIdsOf(person)[0] ?? null;
+}
+
+/** The manager and everyone who reports to them, directly or through others. */
 export function reportingTeamOf(managerId: string, people: Person[]): Set<string> {
   const result = new Set([managerId]);
   let changed = true;
@@ -106,7 +116,7 @@ export function reportingTeamOf(managerId: string, people: Person[]): Set<string
 
 type Leadable = Person & { active?: boolean | null; is_active?: boolean | null };
 
-/** Does at least one active person report to this person (directly)? That makes them a lead, and the reporting lines decide their team. */
+/** Does at least one active person report to this person (directly)? That makes them a lead. */
 export function leadsPeople(personId: string, people: Leadable[]): boolean {
   return people.some((member) => member.id !== personId && member.active !== false && member.is_active !== false && managerIdsOf(member).includes(personId));
 }
@@ -118,14 +128,12 @@ export function withTeamLead<T extends Leadable & { leadsTeam?: boolean }>(perso
 }
 
 /**
- * Everyone whose records this person sees under "Their team's": their reporting-line team, plus every
- * member of each named team they are in.
+ * Everyone whose records this person sees under "Their team's": themselves and everyone under them in the
+ * reporting line. A person who has been deactivated in the middle of the line does not break it: the people
+ * under them still count for the boss above.
  */
 export function teamIdsOf(managerId: string, people: Person[]): Set<string> {
-  const result = reportingTeamOf(managerId, people);
-  const mine = new Set(namedTeamIdsOf(people.find((person) => person.id === managerId)));
-  if (mine.size) for (const person of people) if (namedTeamIdsOf(person).some((id) => mine.has(id))) result.add(person.id);
-  return result;
+  return reportingTeamOf(managerId, people);
 }
 
 /** True when choosing these managers would make someone their own manager, up the line. */

@@ -144,7 +144,7 @@ export default function AccessGrid({ value, onChange, base, idPrefix }: AccessGr
                             {def.scoped && (
                               <label className="flex items-center gap-1.5 text-xs text-slate-700">
                                 Records:
-                                <select value={perm.scope || 'ALL'} title="Their team’s means everyone who reports to them plus everyone in the same team (Settings, Staff, Teams)." onChange={(event) => setPage(def, { ...perm, scope: event.target.value as DataScope })} className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs">
+                                <select value={perm.scope || 'ALL'} title="Their team’s means themselves and everyone under them in the Hierarchy, at every level." onChange={(event) => setPage(def, { ...perm, scope: event.target.value as DataScope })} className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs">
                                   {(['OWN', 'TEAM', 'ALL'] as DataScope[]).map((scope) => <option key={scope} value={scope}>{SCOPE_LABEL[scope]}</option>)}
                                 </select>
                               </label>
