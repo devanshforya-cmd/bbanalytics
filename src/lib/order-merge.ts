@@ -1,4 +1,5 @@
 import type { Order, OrderItem } from './types';
+import { canStillBeAmended } from './order-auto-flow';
 
 const digits = (phone: string) => String(phone || '').replace(/\D/g, '').replace(/^977(?=9)/, '');
 const money = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
@@ -36,7 +37,7 @@ export interface AddOnTarget { order?: Order; problem?: string; others?: number 
 
 /**
  * The order an "order added" message belongs to: same customer phone, same order date, same brand,
- * not yet dispatched. When there are several, the latest one is used.
+ * not yet dispatched (or dispatched by itself within its 24 hours). When there are several, the latest one is used.
  */
 export function findAddOnTarget(orders: Order[], input: { phone: string; dateAd: string; brandCode: string }): AddOnTarget {
   const phone = digits(input.phone);
@@ -46,7 +47,7 @@ export function findAddOnTarget(orders: Order[], input: { phone: string; dateAd:
   if (!sameDay.length) return { problem: `No order for ${phone} on ${input.dateAd} to add to. Check the phone and date, or remove “order added” to save it as a new order.` };
   const sameBrand = sameDay.filter((order) => !input.brandCode || input.brandCode === 'ALL' || order.brandCode === input.brandCode);
   if (!sameBrand.length) return { problem: `The order for ${phone} on ${input.dateAd} is for another brand. Save this as a separate order instead.` };
-  const open = sameBrand.filter((order) => order.status === 'PENDING');
+  const open = sameBrand.filter((order) => canStillBeAmended(order));
   if (!open.length) {
     const latest = sameBrand[0];
     return { problem: `Order ${latest.orderNumber} is already ${latest.status.toLowerCase()}, so items can no longer be added. Remove “order added” to save this as a new order.` };
@@ -101,7 +102,7 @@ export function findChangeTarget(orders: Order[], input: { phone: string; dateAd
   const sameBrand = recent.filter((order) => !input.brandCode || input.brandCode === 'ALL' || order.brandCode === input.brandCode);
   if (!sameBrand.length) return { problem: `The order for ${phone} is for another brand. Save this as a separate order instead.` };
   const newestFirst = (list: Order[]) => [...list].sort((a, b) => b.orderDateAd.localeCompare(a.orderDateAd) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-  const open = newestFirst(sameBrand.filter((order) => order.status === 'PENDING'));
+  const open = newestFirst(sameBrand.filter((order) => canStillBeAmended(order)));
   if (!open.length) {
     const latest = newestFirst(sameBrand)[0];
     return { problem: `Order ${latest.orderNumber} is already ${latest.status.toLowerCase()}, so it can no longer be changed. Change it from All orders, or remove “order changed” to save a new order.` };

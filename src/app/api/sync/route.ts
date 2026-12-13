@@ -1,4 +1,5 @@
 import { isSameOriginRequest } from '@/lib/request-origin';
+import { settleDueDeliveries } from '@/lib/db/order-auto-delivery';
 import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth-guard';
@@ -29,6 +30,8 @@ export async function GET(request: Request) {
   if (auth.response) return auth.response;
   if (request.headers.has('x-workspace-user') && request.headers.get('x-workspace-user') !== auth.user.id) return NextResponse.json({ success: false, error: 'The signed-in account changed. Sign in again before syncing.' }, { status: 409 });
   try {
+    // Online orders whose 24-hour timer ran out are marked Delivered first, so what is sent below already shows it.
+    await settleDueDeliveries();
     // Most refreshes find nothing new: answer from a 12 ms hash instead of reading and sending everything.
     const tag = await workspaceTag(auth.user.id);
     if (tag && request.headers.get('x-workspace-tag') === tag) return NextResponse.json({ success: true, unchanged: true, tag }, { headers: { 'Cache-Control': 'private, no-store' } });

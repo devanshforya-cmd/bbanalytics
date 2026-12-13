@@ -8,7 +8,7 @@ import { syncManager } from '@/lib/offline-sync';
 import ConfirmModal from '@/components/common/ConfirmModal';
 import { toast } from '@/components/common/Toast';
 
-type Collection = 'influencerNiches' | 'marketingOptions' | 'failureReasons' | 'banks';
+type Collection = 'influencerNiches' | 'marketingOptions' | 'failureReasons' | 'banks' | 'purchasePlatforms';
 interface Row { id: string; name: string; isArchived: boolean; usage?: number }
 interface Section { key: string; title: string; description: string; collection: Collection; noun: string; rows: () => Row[]; add: (name: string) => void; niche?: boolean }
 
@@ -38,6 +38,8 @@ export default function ListsSettings() {
       rows: () => db.getFailureReasons(true), add: (name) => { db.addFailureReason(name); } },
     { key: 'bank', title: 'Banks', description: 'Banks offered on cheque forms. Staff can add a bank while entering a cheque. Saved cheques keep the bank name they were entered with.', collection: 'banks', noun: 'bank',
       rows: () => db.getBanks(true), add: (name) => { db.addBank(name); } },
+    { key: 'platform', title: 'Purchase platforms', description: 'Where a customer bought from, offered on feedback and complaint forms next to your own sales channels. Staff can add one while logging an entry. Saved entries keep the name they were logged with.', collection: 'purchasePlatforms', noun: 'platform',
+      rows: () => db.getPurchasePlatforms(true), add: (name) => { db.addPurchasePlatform(name); } },
   ];
 
   /** One action at a time, with the result confirmed against the server. */

@@ -43,7 +43,7 @@ test('a 1 pm “order changed” replaces the 10 am order: items, price and deta
     items: [{ productId: 'shampoo', quantity: 1, expectedUnitPrice: 799 }], statedPrice: 750 })] }, ws);
   assert.equal(ws.db.getOrders().length, 1, 'no second order is created');
   const order = ws.db.getOrders()[0];
-  assert.equal(order.id, original.id); assert.equal(order.orderNumber, first.orderNumbers[0]); assert.equal(order.orderDateAd, '2026-11-18'); assert.equal(order.status, 'PENDING');
+  assert.equal(order.id, original.id); assert.equal(order.orderNumber, first.orderNumbers[0]); assert.equal(order.orderDateAd, '2026-11-18'); assert.equal(order.status, 'DISPATCHED', 'it keeps the status it started with: dispatched by itself, still inside its 24 hours');
   assert.deepEqual(order.items.map((item) => [item.productId, item.quantity]), [['shampoo', 1]]);
   assert.equal(order.totalAmount, 750); assert.equal(order.statedPrice, 750);
   assert.equal(order.address, 'New Baneshwor, Kathmandu'); assert.equal(order.paymentTerms, 'Prepaid'); assert.equal(order.orderTime, '13:00');
@@ -66,15 +66,16 @@ test('pasting the 10 am order and the 1 pm change together saves one order with 
   assert.equal(result.changedOrders[1], result.orderNumbers[0]);
 });
 
-test('a change finds the latest open order in the past week and refuses dispatched or missing orders', async () => {
+test('a change finds the latest open order in the past week and refuses delivered or missing orders', async () => {
   const ws = workspace();
   await assert.rejects(saveExtractedOrders({ orders: [row(id(5), { entryKind: 'CHANGE' })] }, ws), /No order for 9763350725/);
   await saveExtractedOrders({ orders: [row(id(6), { orderDateAd: '2026-11-16' })] }, ws);
   // Two days later, the change still finds it.
   await saveExtractedOrders({ orders: [row(id(7), { entryKind: 'CHANGE', items: [{ productId: 'wash', quantity: 3, expectedUnitPrice: 719 }] })] }, ws);
   assert.equal(ws.db.getOrders()[0].items[0].quantity, 3);
-  ws.db.setOrderStatus(ws.db.getOrders()[0].id, 'DISPATCHED');
-  await assert.rejects(saveExtractedOrders({ orders: [row(id(8), { entryKind: 'CHANGE' })] }, ws), /already dispatched/);
+  // Once it is delivered (here by hand, normally by the 24-hour timer) it can no longer be changed.
+  ws.db.setOrderStatus(ws.db.getOrders()[0].id, 'DELIVERED');
+  await assert.rejects(saveExtractedOrders({ orders: [row(id(8), { entryKind: 'CHANGE' })] }, ws), /already delivered/);
 
   const base = { brandCode: 'BRAND', customerPhone: '9763350725', status: 'PENDING', items: [], totalAmount: 0 } as unknown as Order;
   const orders = [{ ...base, id: 'old', orderNumber: 'OLD', orderDateAd: '2026-11-01' }, { ...base, id: 'mon', orderNumber: 'MON', orderDateAd: '2026-11-16' }, { ...base, id: 'tue', orderNumber: 'TUE', orderDateAd: '2026-11-17' },

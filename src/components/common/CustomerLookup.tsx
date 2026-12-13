@@ -23,9 +23,18 @@ export interface CustomerLookupValue {
 
 export const EMPTY_CUSTOMER_LOOKUP: CustomerLookupValue = { phone: '', name: '', link: null };
 
-/** Why the lookup is not ready to save, or null when it is. */
-export function customerLookupError(value: CustomerLookupValue, options: { allowNoPhone?: boolean } = {}): string | null {
+/** Nothing was entered: no number, no name, no handle, no linked customer. */
+export function isCustomerLookupBlank(value: CustomerLookupValue): boolean {
+  return !value.customer && value.link !== 'LINKED' && value.link !== 'NEW' && !value.phone.trim() && !value.name.trim() && !(value.handle || '').trim();
+}
+
+/**
+ * Why the lookup is not ready to save, or null when it is. With `optional`, leaving everything empty is fine
+ * (a review from someone who bought somewhere else has no number or name); anything half-typed is still checked.
+ */
+export function customerLookupError(value: CustomerLookupValue, options: { allowNoPhone?: boolean; optional?: boolean } = {}): string | null {
   if (value.link === 'LINKED' && value.customer) return null;
+  if (options.optional && isCustomerLookupBlank(value)) return null;
   if (value.link === 'UNLINKED') return options.allowNoPhone && (value.handle || value.name).trim() ? null : 'Enter a name or handle.';
   if (!value.phone.trim()) return 'Enter the customer phone number.';
   if (!isFullPhone(value.phone)) return 'Enter the full 10-digit number (starts with 97 or 98), or pick a suggestion.';
@@ -40,6 +49,8 @@ interface CustomerLookupProps {
   allowNoPhone?: boolean;
   /** Shown under the field after a failed save. */
   error?: string | null;
+  /** The customer details may be left empty (shows "optional" instead of a required star). */
+  optional?: boolean;
   autoFocus?: boolean;
   phoneLabel?: string;
   /** Do not treat this customer as a match (used when editing an order that already belongs to them). */
@@ -53,7 +64,7 @@ interface CustomerLookupProps {
  * failure and returns forms. It always shows whether an entry will attach to
  * an existing customer or create a new one, before anything is saved.
  */
-export default function CustomerLookup({ value, onChange, allowNoPhone, error, autoFocus, phoneLabel = 'Customer phone', ignoreCustomerId, savedPhone }: CustomerLookupProps) {
+export default function CustomerLookup({ value, onChange, allowNoPhone, error, optional, autoFocus, phoneLabel = 'Customer phone', ignoreCustomerId, savedPhone }: CustomerLookupProps) {
   const uid = useId();
   const { preference } = useCalendarPreference();
   const [customers, setCustomers] = useState<Customer[]>(() => db.getCustomers());
@@ -159,7 +170,7 @@ export default function CustomerLookup({ value, onChange, allowNoPhone, error, a
         </div>
       ) : noPhone ? (
         <div className="relative">
-          <label htmlFor={`${uid}-handle`} className="mb-1 block text-xs font-bold text-slate-700">Name or handle <span className="text-rose-600">*</span></label>
+          <label htmlFor={`${uid}-handle`} className="mb-1 block text-xs font-bold text-slate-700">Name or handle {optional ? <span className="font-normal text-slate-500">(optional)</span> : <span className="text-rose-600">*</span>}</label>
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
             <input id={`${uid}-handle`} type="text" role="combobox" aria-expanded={open} aria-controls={`${uid}-list`} autoComplete="off" value={handleQuery} placeholder="e.g. Sita Gurung or @sita.g"
@@ -168,11 +179,11 @@ export default function CustomerLookup({ value, onChange, allowNoPhone, error, a
           </div>
           {suggestionList}
           <p className="mt-1 flex items-start gap-1 text-[11px] text-amber-700"><Link2Off className="mt-0.5 h-3 w-3 shrink-0" />
-            {handleQuery.trim().length >= 3 && !suggestions.length ? 'No customer matches this name. The entry will be saved as Unlinked and appear in the Needs linking queue.' : 'Pick a customer if they appear. Otherwise the entry is saved as Unlinked so staff can attach a customer later.'}</p>
+            {optional && !handleQuery.trim() ? 'Leave this empty if you have no name. The entry is saved without customer details.' : handleQuery.trim().length >= 3 && !suggestions.length ? 'No customer matches this name. The entry will be saved as Unlinked and appear in the Needs linking queue.' : 'Pick a customer if they appear. Otherwise the entry is saved as Unlinked so staff can attach a customer later.'}</p>
         </div>
       ) : (
         <div className="relative">
-          <label htmlFor={`${uid}-phone`} className="mb-1 block text-xs font-bold text-slate-700">{phoneLabel} <span className="text-rose-600">*</span></label>
+          <label htmlFor={`${uid}-phone`} className="mb-1 block text-xs font-bold text-slate-700">{phoneLabel} {optional ? <span className="font-normal text-slate-500">(optional)</span> : <span className="text-rose-600">*</span>}</label>
           <div className="relative">
             <Phone className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
             <input id={`${uid}-phone`} type="tel" inputMode="tel" role="combobox" aria-expanded={open} aria-controls={`${uid}-list`} aria-autocomplete="list" autoComplete="off" autoFocus={autoFocus}

@@ -17,6 +17,8 @@ export const WORKSPACE_COLLECTIONS = [
   'customerCalls',
   // Banks on cheque forms: a shared list staff extend inline.
   'banks',
+  // Where a customer bought from, offered on feedback and complaint forms: a shared list staff extend inline.
+  'purchasePlatforms',
   // Staff leave: who is away, from when to when, and who covers.
   'staffLeaves',
   // Attendance: clock-in / clock-out records with GPS.
@@ -26,7 +28,7 @@ export const WORKSPACE_COLLECTIONS = [
 ] as const;
 
 /** Shared pick-lists that staff can extend inline and admins manage in Settings. */
-export const LOOKUP_COLLECTIONS = ['influencerNiches', 'marketingOptions', 'failureReasons', 'banks'] as const;
+export const LOOKUP_COLLECTIONS = ['influencerNiches', 'marketingOptions', 'failureReasons', 'banks', 'purchasePlatforms'] as const;
 export function isLookupCollection(value: unknown): value is typeof LOOKUP_COLLECTIONS[number] {
   return (LOOKUP_COLLECTIONS as readonly unknown[]).includes(value);
 }

@@ -12,6 +12,7 @@ import { toast } from '@/components/common/Toast';
 import { displayDocumentId } from '@/lib/document-ids';
 import { useCalendarPreference } from '@/lib/hooks/useCalendarPreference';
 import { bsLabel } from '@/components/common/DualDateField';
+import { AUTO_DELIVER_HOURS, nepalDateOf } from '@/lib/order-auto-flow';
 
 interface OrderStatusControlProps {
   order: Order;
@@ -96,6 +97,10 @@ export default function OrderStatusControl({ order, compact = false, onChanged }
           {MANUAL_ORDER_STATUSES.filter((status) => status !== order.status).map((status) => <option key={status} value={status}>{ORDER_STATUS_LABEL[status]}</option>)}
         </select>
       </div>
+      {order.status === 'DISPATCHED' && order.autoDeliverAt && (
+        <p className="text-[11px] text-slate-500">Marked delivered automatically on {day(nepalDateOf(order.autoDeliverAt))} at {new Date(order.autoDeliverAt).toLocaleTimeString('en-US', { timeZone: 'Asia/Kathmandu', hour: 'numeric', minute: '2-digit' })}, unless you change the status first.</p>
+      )}
+      {order.status === 'DELIVERED' && order.autoDelivered && <p className="text-[11px] text-slate-500">Marked delivered automatically, {AUTO_DELIVER_HOURS} hours after the order came in.</p>}
       {order.status === 'FAILED' && <p className="text-[11px] text-slate-500">Delivered after a failed attempt? Mark it delivered and the open delivery failure closes with it.</p>}
       {cancelling && (
         <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50/60 p-3">

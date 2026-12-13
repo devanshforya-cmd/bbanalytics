@@ -790,6 +790,15 @@ export interface Bank {
   createdAt: string;
 }
 
+/** A place a customer bought from (Daraz, a shop, our own WhatsApp ...), offered on feedback and complaint forms. */
+export interface PurchasePlatform {
+  id: string;
+  name: string;
+  isArchived: boolean;
+  createdBy?: string;
+  createdAt: string;
+}
+
 export interface Cheque {
   id: string;
   /** DISTRIBUTOR: a distributor, or a whole MT chain (entityId = the chain). */
@@ -961,6 +970,10 @@ export interface Order {
   contentReceived?: boolean;
   /** The ID this order carried before short IDs. Searchable, never shown as the main ID. */
   legacyOrderNumber?: string;
+  /** Set by the server when an order starts Dispatched on its own: the moment it will be marked Delivered unless someone changes it first. */
+  autoDeliverAt?: string;
+  /** True when the Delivered status came from the 24-hour timer, not from a person. */
+  autoDelivered?: boolean;
   /** Set when staff mark the order Dispatched, Delivered or Cancelled (AD dates). */
   dispatchedDateAd?: string;
   deliveredDateAd?: string;
@@ -1183,6 +1196,8 @@ export interface FeedbackEntry {
   customerLink?: 'LINKED' | 'NEW' | 'UNLINKED';
   /** Name or social handle, kept when no phone number was available. */
   customerHandle?: string;
+  /** Where the customer bought it: one of our own sales channels, or somewhere else (Daraz, a shop ...). Optional. */
+  purchasePlatform?: string;
   dateReceivedAd: string;
   dateReceivedBs: string;
   fullText: string;

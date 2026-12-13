@@ -99,8 +99,8 @@ test('“order added” is refused when there is nothing open to add to, so it c
   await assert.rejects(saveExtractedOrders({ orders: [row(id(5), { entryKind: 'ADD_ON' })] }, workspace()), /No order for 9763350725 on 2026-11-18/);
   const ws = workspace();
   await saveExtractedOrders({ orders: [row(id(6))] }, ws);
-  ws.db.setOrderStatus(ws.db.getOrders()[0].id, 'DISPATCHED');
-  await assert.rejects(saveExtractedOrders({ orders: [row(id(7), { entryKind: 'ADD_ON' })] }, ws), /already dispatched/);
+  ws.db.setOrderStatus(ws.db.getOrders()[0].id, 'DELIVERED');
+  await assert.rejects(saveExtractedOrders({ orders: [row(id(7), { entryKind: 'ADD_ON' })] }, ws), /already delivered/);
   await assert.rejects(saveExtractedOrders({ orders: [row(id(8), { entryKind: 'ADD_ON', orderDateAd: '2026-11-17' })] }, ws), /No order for/);
   // Without the words "order added", the same customer can place a second order the same day. An identical one is asked about first.
   await assert.rejects(saveExtractedOrders({ orders: [row(id(9))] }, ws), /looks like an order already saved/);

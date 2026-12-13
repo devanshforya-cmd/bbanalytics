@@ -36,6 +36,7 @@ const FEATURES: Record<WorkspaceCollection, AccessKey[]> = {
   campaigns: ['p.sales_offers'],
   customerCalls: ['customer_calls'],
   banks: ['cheque_tracker', 'beat_plans', 'p.settings_lists'],
+  purchasePlatforms: ['reviews', 'p.settings_lists'],
   staffLeaves: ['beat_plans'],
   attendanceRecords: ['attendance'],
   beatCatchUps: ['beat_plans'],
@@ -44,7 +45,7 @@ const FEATURES: Record<WorkspaceCollection, AccessKey[]> = {
 const GLOBAL_CATALOG = new Set<WorkspaceCollection>([
   'products', 'combos', 'reviewCategories', 'holidays', 'seasonalPatterns', 'taskTemplates',
   'promotions', 'documentTypes', 'storeCategories', 'workspaceConfig',
-  'influencerNiches', 'marketingOptions', 'failureReasons', 'campaigns', 'banks',
+  'influencerNiches', 'marketingOptions', 'failureReasons', 'campaigns', 'banks', 'purchasePlatforms',
 ]);
 
 export function collectionFeatures(collection: WorkspaceCollection, read = false): AccessKey[] {
@@ -57,6 +58,7 @@ export function collectionFeatures(collection: WorkspaceCollection, read = false
   // Everyone who takes or reviews online orders sees the running sales; the Sales & offers page manages them.
   if (read && collection === 'campaigns') return ['p.sales_offers', 'settings', 'marketing', 'orderflow', 'order_desk', 'dashboard'];
   if (read && collection === 'banks') return ['cheque_tracker', 'beat_plans', 'settings', 'stores', 'dashboard'];
+  if (read && collection === 'purchasePlatforms') return ['reviews', 'order_desk', 'settings', 'dashboard'];
   if (read && collection === 'failureReasons') return ['orderflow', 'order_desk', 'settings', 'reviews', 'dashboard'];
   if (read && collection === 'staffLeaves') return ['beat_plans', 'staff_scorecards', 'gps_tracking', 'tasks', 'attendance'];
   // The B2B monthly sheet reads stock, orders, visits and calls for the stores a person may see.

@@ -112,7 +112,7 @@ export type DimensionKey =
   | 'brand' | 'subBrand' | 'product' | 'channel' | 'province' | 'district' | 'city' | 'area' | 'staff' | 'payment' | 'status'
   | 'customerType' | 'courier' | 'orderSource' | 'weekday' | 'hour' | 'orderSize' | 'reason' | 'category' | 'sentiment' | 'rating'
   | 'outcome' | 'purpose' | 'step' | 'storeType' | 'store' | 'distributor' | 'skipReason' | 'priority' | 'segment' | 'influencer'
-  | 'fulfiller' | 'aging' | 'bank' | 'type' | 'offer';
+  | 'fulfiller' | 'aging' | 'bank' | 'type' | 'offer' | 'purchasedFrom';
 
 export const DIMENSIONS: Record<DimensionKey, string> = {
   brand: 'Brand', subBrand: 'Sub-brand', product: 'Product', channel: 'Channel', province: 'Province', district: 'District', city: 'City',
@@ -120,7 +120,7 @@ export const DIMENSIONS: Record<DimensionKey, string> = {
   orderSource: 'Entered through', weekday: 'Day of week', hour: 'Hour of day', orderSize: 'Order size', reason: 'Reason', category: 'Issue category',
   sentiment: 'Sentiment', rating: 'Rating', outcome: 'Outcome', purpose: 'Call about', step: 'Follow-up call', storeType: 'Store type',
   store: 'Store', distributor: 'Distributor / chain', skipReason: 'Skip reason', priority: 'Priority', segment: 'Customer segment',
-  influencer: 'Influencer', fulfiller: 'Supplied by', aging: 'How late', bank: 'Bank', type: 'Type', offer: 'Offer used',
+  influencer: 'Influencer', fulfiller: 'Supplied by', aging: 'How late', bank: 'Bank', type: 'Type', offer: 'Offer used', purchasedFrom: 'Bought from',
 };
 
 type Accessor<T> = (row: T, p: Prepared) => Group | Group[] | null;
@@ -214,7 +214,7 @@ const feedback: SourceDef<FeedbackEntry> = {
   dims: {
     brand: (f, p) => brand(f.brandCode, p), product: (f) => g(f.productId || f.productName || 'none', f.productName || 'No product'), type: (f) => g(f.type, f.type === 'COMPLAINT' ? 'Complaint' : f.type === 'REVIEW' ? 'Review' : 'Feedback'),
     sentiment: (f) => g(f.sentiment, f.sentiment === 'POSITIVE' ? 'Positive' : f.sentiment === 'NEGATIVE' ? 'Negative' : 'Neutral'), category: (f) => (f.issueCategories?.length ? f.issueCategories.map((c) => g(c)!) : g('none', 'No category')),
-    channel: (f) => text(f.channel), status: (f) => text(f.complaintStatus, f.type === 'COMPLAINT' ? 'Open' : 'Not a complaint'), staff: (f, p) => staff(f.assignedTo, p, f.assignedToName),
+    channel: (f) => text(f.channel), purchasedFrom: (f) => text(f.purchasePlatform, 'Not recorded'), status: (f) => text(f.complaintStatus, f.type === 'COMPLAINT' ? 'Open' : 'Not a complaint'), staff: (f, p) => staff(f.assignedTo, p, f.assignedToName),
     rating: (f) => (f.rating ? g(String(f.rating), `${f.rating} star${f.rating === 1 ? '' : 's'}`) : g('none', 'No rating')),
   },
   describe: (f) => ({ id: f.id, date: f.dateReceivedAd, title: `${f.customerName || 'Customer'} · ${f.productName || f.brandCode}`, detail: f.fullText.slice(0, 120), href: '/reviews/feedback' }),

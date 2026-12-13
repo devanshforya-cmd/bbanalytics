@@ -29,6 +29,7 @@ import { isFullPhone, phoneDigits } from '../customer-lookup';
 import { collaborationProblem, isCollaborationType, MAX_CREATOR_FEE, sameName } from '../marketing';
 import { mergeRecord } from '../record-merge';
 import { canReadWorkspaceRecord, canWriteWorkspaceRecord, recordBrandCodes, teamMemberIds, type StoredWorkspaceRecord } from './workspace-policy';
+import { autoDeliverTimeFor, nepalDateOf, startsDispatched } from '../order-auto-flow';
 import { leadsPeople, storeLimitFor, teamIdsByPerson, withAdmins, withTeamLead, type StaffTeam } from '../team';
 
 export class WorkspaceError extends Error {
@@ -435,7 +436,21 @@ export function prepareRecordData(person: User, mutation: WorkspaceMutation, pri
       if (data.isMarketing) throw new WorkspaceError(400, 'Marketing sends are created from the influencer profile, not as orders.');
       data.editHistory = [];
       delete data.lastEditToken; delete data.lastEditedById; delete data.lastEditedByName; delete data.lastEditedAt;
+      // Online orders run themselves: Dispatched on entry, Delivered 24 hours later (see order-auto-flow). Only the server sets the timer.
+      delete data.autoDeliverAt; delete data.autoDelivered;
+      if (startsDispatched(data as Record<string, any>)) {
+        const now = Date.now();
+        data.status = 'DISPATCHED';
+        data.dispatchedDateAd = typeof data.dispatchedDateAd === 'string' && data.dispatchedDateAd ? data.dispatchedDateAd : nepalDateOf(now);
+        data.autoDeliverAt = autoDeliverTimeFor(now);
+      }
     } else {
+      // The timer is the server's: a browser cannot start, move or remove it. A person changing the status takes over, which ends it.
+      if (prior.data.status !== data.status) { delete data.autoDeliverAt; delete data.autoDelivered; }
+      else {
+        if (prior.data.autoDeliverAt !== undefined) data.autoDeliverAt = prior.data.autoDeliverAt; else delete data.autoDeliverAt;
+        if (prior.data.autoDelivered !== undefined) data.autoDelivered = prior.data.autoDelivered; else delete data.autoDelivered;
+      }
       // The short ID and creation time never change, whatever a browser sends.
       data.orderNumber = prior.data.orderNumber;
       if (prior.data.legacyOrderNumber !== undefined) data.legacyOrderNumber = prior.data.legacyOrderNumber; else delete data.legacyOrderNumber;
@@ -549,6 +564,12 @@ export function prepareRecordData(person: User, mutation: WorkspaceMutation, pri
     if (![1, 2, 3, 4, 5].includes(Number(data.rating))) throw new WorkspaceError(400, 'A rating must be from 1 to 5 stars.');
     data.rating = Number(data.rating);
   } else if (mutation.collection === 'feedbackEntries') delete data.rating;
+  if (mutation.collection === 'feedbackEntries' && data.purchasePlatform !== undefined) {
+    // Where the customer bought from: free text from a shared list, kept short and plain; empty means not known.
+    const platform = typeof data.purchasePlatform === 'string' ? data.purchasePlatform.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim() : '';
+    if (platform.length > 60) throw new WorkspaceError(400, 'Use a purchase platform name of at most 60 characters.');
+    if (platform) data.purchasePlatform = platform; else delete data.purchasePlatform;
+  }
   if (mutation.collection === 'products') {
     if (data.alias !== undefined) { data.alias = String(data.alias || '').trim().replace(/\s+/g, ' ').slice(0, 60); if (!data.alias) delete data.alias; }
     if (data.barcode !== undefined) { data.barcode = String(data.barcode || '').replace(/\s+/g, '').slice(0, 32); if (!data.barcode) delete data.barcode; }

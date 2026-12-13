@@ -102,7 +102,7 @@ export default function OrderPicker({ customerPhone, selectedId, onSelect, onChe
           {idQuery.trim().length >= 2 && !idMatches.length && <p className="rounded-xl border border-dashed border-slate-200 p-3 text-center text-xs text-slate-500">No order has this ID. The old long ID works here too.</p>}
         </div>
       ) : !digits ? (
-        <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-500">Choose the customer first. Their orders will appear here.</p>
+        <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-500">Choose the customer to see their orders here, or search by order ID.</p>
       ) : !customerOrders.length ? (
         <div className="rounded-xl border border-dashed border-amber-300 bg-amber-50/60 p-4 text-center text-xs">
           <PackageSearch className="mx-auto mb-1.5 h-6 w-6 text-amber-500" />

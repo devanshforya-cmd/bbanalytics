@@ -22,7 +22,8 @@ import BulkActionBar from '@/components/common/BulkActionBar';
 import { toast } from '@/components/common/Toast';
 import { capturePhotos } from '@/lib/photo-capture';
 import { validateRequired } from '@/lib/validation';
-import CustomerLookup, { customerLookupError, EMPTY_CUSTOMER_LOOKUP, type CustomerLookupValue } from '@/components/common/CustomerLookup';
+import CustomerLookup, { customerLookupError, isCustomerLookupBlank, EMPTY_CUSTOMER_LOOKUP, type CustomerLookupValue } from '@/components/common/CustomerLookup';
+import PurchasePlatformSelect from '@/components/common/PurchasePlatformSelect';
 import OrderPicker from '@/components/common/OrderPicker';
 import { useSubmitGuard } from '@/hooks/useSubmitGuard';
 import { useCalendarPreference } from '@/lib/hooks/useCalendarPreference';
@@ -117,6 +118,8 @@ function FeedbackContent() {
   };
   const brandName = (code: string) => db.getBrands('ALL').find((b) => b.code === code)?.name || code;
   const [channel, setChannel] = useState('Instagram DM');
+  /** Where the customer bought from. Optional; filled from a linked order. */
+  const [purchasePlatform, setPurchasePlatform] = useState('');
   const [fullText, setFullText] = useState('');
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [sentiment, setSentiment] = useState<Sentiment>('POSITIVE');
@@ -186,6 +189,8 @@ function FeedbackContent() {
     setRelatedOrder(order); setChangeOrderDetails(false);
     if (!order) return;
     setBrandCode(order.brandCode);
+    // The order says which of our channels it came through.
+    if (order.platform) setPurchasePlatform(order.platform);
     // Every product in the order of that brand; remove any the review is not about.
     setProductIds([...new Set(order.items.map((item) => item.productId).filter((id) => products.some((p) => p.id === id && p.brandCode === order.brandCode)))]);
     // An order found by its ID also identifies the customer.
@@ -199,7 +204,8 @@ function FeedbackContent() {
     e.preventDefault();
     void guardedSubmit(async () => {
       const errors: Record<string, string> = {};
-      const lookupErr = customerLookupError(lookup, { allowNoPhone: true });
+      // Customer details are optional: a review can come from someone who bought somewhere else and left no number or name.
+      const lookupErr = customerLookupError(lookup, { allowNoPhone: true, optional: true });
       if (lookupErr) errors.customer = lookupErr;
 
       const textErr = validateRequired(fullText, 'Review or feedback text');
@@ -215,15 +221,17 @@ function FeedbackContent() {
       const chosen = productIds.map((id) => products.find((p) => p.id === id)).filter((p): p is NonNullable<typeof p> => !!p);
       const photosToSave = hasScreenshot ? [...uploadedPhotos] : [];
       const assignee = db.getUsers().find((entry) => entry.id === assignedTo);
-      const unlinked = lookup.link === 'UNLINKED';
+      const noDetails = isCustomerLookupBlank(lookup);
+      const unlinked = noDetails || lookup.link === 'UNLINKED';
       const phone = unlinked ? '' : phoneDigits(lookup.phone);
-      const name = (unlinked ? lookup.handle || lookup.name : lookup.name).trim() || lookup.customer?.name || '';
+      const name = noDetails ? '' : (unlinked ? lookup.handle || lookup.name : lookup.name).trim() || lookup.customer?.name || '';
 
       db.addFeedback({
         customerName: name,
         customerPhone: phone,
-        customerLink: lookup.link || 'LINKED',
-        ...(unlinked ? { customerHandle: name } : {}),
+        customerLink: unlinked ? 'UNLINKED' : lookup.link || 'LINKED',
+        ...(unlinked && name ? { customerHandle: name } : {}),
+        ...(purchasePlatform.trim() ? { purchasePlatform: purchasePlatform.trim() } : {}),
         brandCode,
         productId: chosen[0]?.id || '',
         productIds: chosen.map((p) => p.id),
@@ -252,7 +260,8 @@ function FeedbackContent() {
       setShowLogModal(false);
       setFormErrors({});
       const label = entryType === 'REVIEW' ? 'Review' : entryType === 'COMPLAINT' ? 'Complaint' : 'Feedback';
-      if (unlinked) toast.info(`${label} saved as Unlinked`, 'Find it under Needs linking to attach a customer later.');
+      if (noDetails) toast.info(`${label} saved without customer details`, 'Open it later and attach a customer if you get their number.');
+      else if (unlinked) toast.info(`${label} saved as Unlinked`, 'Find it under Needs linking to attach a customer later.');
       else toast.success(`${label} saved`, lookup.link === 'NEW' ? `A customer profile was created for ${phone}.` : `Added to ${name}’s timeline.`,
         hasAccess(db.getCurrentUser(), 'customers') ? { label: 'View customer', onClick: () => router.push(`/customers/${phone}`) } : undefined);
 
@@ -260,6 +269,7 @@ function FeedbackContent() {
       setLookup(EMPTY_CUSTOMER_LOOKUP);
       setRelatedOrder(null);
       setChangeOrderDetails(false);
+      setPurchasePlatform('');
       setFullText('');
       setSelectedCategories([]);
       setProductIds([]);
@@ -299,7 +309,8 @@ function FeedbackContent() {
 
   const filtered = feedbackList.filter((f) => {
     const matchesSearch =
-      f.customerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (f.customerName || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (f.purchasePlatform || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       f.productName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       f.fullText.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesType = typeFilter === 'ALL' || f.type === typeFilter;
@@ -559,16 +570,17 @@ function FeedbackContent() {
                           onClick={(e) => e.stopPropagation()}
                           className="font-bold text-slate-900 text-sm hover:text-blue-600 hover:underline truncate"
                         >
-                          {item.customerName}
+                          {item.customerName || 'Customer not recorded'}
                         </Link>
                       ) : (
-                        <span className="font-bold text-slate-900 text-sm truncate">{item.customerName}</span>
+                        <span className={`font-bold text-sm truncate ${item.customerName ? 'text-slate-900' : 'text-slate-500 italic'}`}>{item.customerName || 'Customer not recorded'}</span>
                       )}
                       {item.customerLink === 'UNLINKED' && <span className="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">Unlinked</span>}
                     </div>
                   </div>
-                  <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600 shrink-0">
-                    {item.channel}
+                  <span className="flex shrink-0 flex-col items-end gap-0.5">
+                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">{item.channel}</span>
+                    {item.purchasePlatform && <span className="text-[11px] text-slate-500">Bought from {item.purchasePlatform}</span>}
                   </span>
                 </div>
 
@@ -682,10 +694,10 @@ function FeedbackContent() {
                         href={`/customers/${encodeURIComponent(selectedEntry.customerPhone)}`}
                         className="hover:text-blue-600 hover:underline"
                       >
-                        {selectedEntry.customerName}
+                        {selectedEntry.customerName || 'Customer not recorded'}
                       </Link>
                     ) : (
-                      selectedEntry.customerName
+                      selectedEntry.customerName || <span className="italic text-slate-500">Customer not recorded</span>
                     )}
                   </h3>
                   <p className="text-xs text-slate-500">
@@ -695,7 +707,7 @@ function FeedbackContent() {
                         <Link href={`/products/${product.id || encodeURIComponent(product.name)}`} className="font-bold text-slate-700 hover:text-blue-600 hover:underline">{product.name}</Link>
                       </React.Fragment>
                     ))}{' '}
-                    • Channel: {selectedEntry.channel}
+                    • Channel: {selectedEntry.channel}{selectedEntry.purchasePlatform ? <> • Bought from: {selectedEntry.purchasePlatform}</> : null}
                   </p>
                 </div>
               </div>
@@ -711,7 +723,7 @@ function FeedbackContent() {
               {selectedEntry.customerLink === 'UNLINKED' && (
                 <div className="space-y-3 rounded-xl border border-amber-300 bg-amber-50/60 p-4">
                   <p className="font-bold text-amber-900">Needs linking</p>
-                  <p className="text-amber-800">This entry was saved with only a name or handle{selectedEntry.customerHandle ? <> (<strong>{selectedEntry.customerHandle}</strong>)</> : null}. Attach the customer once you have their number.</p>
+                  <p className="text-amber-800">{selectedEntry.customerHandle ? <>This entry was saved with only a name or handle (<strong>{selectedEntry.customerHandle}</strong>).</> : <>This entry was saved without customer details{selectedEntry.purchasePlatform ? <>, for example because they bought from {selectedEntry.purchasePlatform}</> : null}.</>} Attach the customer once you have their number.</p>
                   <CustomerLookup value={linkLookup} onChange={setLinkLookup} />
                   <div className="flex justify-end">
                     <button type="button" onClick={handleAttachCustomer} disabled={isSubmitting || !linkLookup.link} className="btn btn-primary disabled:bg-blue-300 disabled:cursor-not-allowed">
@@ -985,13 +997,14 @@ function FeedbackContent() {
               {/* Customer: phone first, so it is clear who this entry attaches to */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4">
                 <CustomerLookup value={lookup} onChange={(next) => { setLookup(next); if (next.link !== 'LINKED') setRelatedOrder(null); if (formErrors.customer) setFormErrors((p) => ({ ...p, customer: '' })); }}
-                  allowNoPhone autoFocus error={formErrors.customer} />
+                  allowNoPhone optional autoFocus error={formErrors.customer} />
+                <p className="mt-2 text-[11px] text-slate-500">Name and number are optional. Leave them empty for a review from someone who bought somewhere else.</p>
               </div>
 
-              {/* Related order (optional) */}
-              {lookup.link === 'LINKED' && (
+              {/* Related order (optional): from the customer's orders, or by order ID when no customer is entered yet */}
+              {(lookup.link === 'LINKED' || isCustomerLookupBlank(lookup)) && (
                 <div className="rounded-xl border border-slate-200 p-4">
-                  <OrderPicker compact label="Related order (optional)" customerPhone={lookup.phone} selectedId={relatedOrder?.id || ''} onSelect={handleSelectOrder} />
+                  <OrderPicker compact label="Related order (optional)" customerPhone={lookup.link === 'LINKED' ? lookup.phone : ''} selectedId={relatedOrder?.id || ''} onSelect={handleSelectOrder} />
                 </div>
               )}
 
@@ -1057,7 +1070,7 @@ function FeedbackContent() {
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label htmlFor="feedback-channel" className="block font-bold text-slate-700 mb-1">Received through *</label>
                   <select
@@ -1078,6 +1091,7 @@ function FeedbackContent() {
                     <option>Phone call</option>
                   </select>
                 </div>
+                <PurchasePlatformSelect id="feedback-purchase-platform" value={purchasePlatform} onChange={setPurchasePlatform} />
               </div>
 
               {/* Exact Text */}
@@ -1281,7 +1295,7 @@ function FeedbackContent() {
         confirmLabel="Escalate now"
         cancelLabel="Cancel"
         details={selectedEntry ? [
-          { label: 'Customer', value: `${selectedEntry.customerName} (${selectedEntry.customerPhone})` },
+          { label: 'Customer', value: selectedEntry.customerName || selectedEntry.customerPhone ? `${selectedEntry.customerName || 'Name not recorded'}${selectedEntry.customerPhone ? ` (${selectedEntry.customerPhone})` : ''}` : 'Not recorded' },
           { label: 'Product', value: selectedEntry.productName },
           { label: 'Issue category', value: selectedEntry.issueCategories?.join(', ') || 'Quality / Delivery Issue' },
           { label: 'Current priority', value: `${selectedEntry.priority || 'MEDIUM'} → URGENT` },
