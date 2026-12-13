@@ -7,6 +7,7 @@ import React, { useState, useEffect } from 'react';
 import { capturePhoto } from '@/lib/photo-capture';
 import {
   MapPin,
+  MapPinOff,
   Clock,
   CheckCircle,
   X,
@@ -33,6 +34,11 @@ interface CheckInFlowProps {
   calculatedDistance: number;
   /** False when the store has no pinned location: no distance check, the check-in place is still recorded. */
   storePinned?: boolean;
+  /** The rider may save this spot as the store's location (the store has none and they are allowed to set it). */
+  canSetStoreLocation?: boolean;
+  /** Their answer to "save this spot as the store's location?". */
+  saveStoreLocation?: boolean;
+  onSaveStoreLocationChange?: (save: boolean) => void;
   gpsReady: boolean;
   gpsMessage: string;
   overrideReason: string;
@@ -61,7 +67,7 @@ export default function CheckInFlow({
   showCheckInModal,
   showStoreActionDashboard,
   targetBeat,
-  calculatedDistance, storePinned = true, gpsReady, gpsMessage, overrideReason, setOverrideReason,
+  calculatedDistance, storePinned = true, canSetStoreLocation = false, saveStoreLocation = true, onSaveStoreLocationChange, gpsReady, gpsMessage, overrideReason, setOverrideReason,
   completedActions,
   onConfirmArrival,
   onDismissCheckIn,
@@ -155,6 +161,27 @@ export default function CheckInFlow({
               </button>
             </div>
 
+            {!storePinned && canSetStoreLocation && (
+              <fieldset className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
+                <legend className="sr-only">Save this store&apos;s location</legend>
+                <p className="flex items-center gap-1.5 text-sm font-bold"><MapPinOff className="h-4 w-4" aria-hidden="true" />{targetBeat.storeName} has no saved location</p>
+                <p>Are you at the store now? Save this spot as its location, so the next visit gets a distance check and everyone can use Navigate.</p>
+                <label className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2.5 ${saveStoreLocation ? 'border-amber-500 bg-white' : 'border-amber-200 bg-amber-50'}`}>
+                  <input type="radio" name="save-store-location" checked={saveStoreLocation} onChange={() => onSaveStoreLocationChange?.(true)} className="mt-0.5" />
+                  <span><span className="block font-semibold">Yes, I&apos;m at the store. Save my location as the store&apos;s location.</span>
+                    <span className="mt-0.5 block text-[11px] text-slate-700">
+                      {!gpsReady ? 'Waiting for your location…' : gpsAccuracy !== undefined && gpsAccuracy > 100
+                        ? `Your reading is only rough (about ${Math.round(gpsAccuracy)} m), too rough to save. Step outside or wait for a better one. If it stays rough, check in without saving.`
+                        : `Will save this spot${gpsAccuracy !== undefined ? ` (about ${Math.round(gpsAccuracy)} m accurate)` : ''} when you check in.`}
+                    </span></span>
+                </label>
+                <label className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2.5 ${!saveStoreLocation ? 'border-amber-500 bg-white' : 'border-amber-200 bg-amber-50'}`}>
+                  <input type="radio" name="save-store-location" checked={!saveStoreLocation} onChange={() => onSaveStoreLocationChange?.(false)} className="mt-0.5" />
+                  <span className="font-semibold">Not now. Check in without saving a location.</span>
+                </label>
+              </fieldset>
+            )}
+
             <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
               <div className="text-xs font-semibold text-slate-700">
                 {targetBeat.address || 'Kathmandu Beat Route'}
@@ -165,7 +192,7 @@ export default function CheckInFlow({
             </div>
 
             <div role="status" className={`rounded-xl p-3 text-xs ${gpsReady ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`}>
-              {gpsMessage}{gpsReady ? (storePinned ? ` · about ${calculatedDistance} m from the store` : ' · This store has no pinned location, so there is no distance check. Your check-in location is saved.') : ''}
+              {gpsMessage}{gpsReady ? (storePinned ? ` · about ${calculatedDistance} m from the store` : canSetStoreLocation ? ' · No distance check yet, because the store has no saved location.' : ' · This store has no pinned location, so there is no distance check. Your check-in location is saved.') : ''}
               {!gpsReady && onRetryGps && <button type="button" onClick={onRetryGps} className="mt-2 block rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-bold text-amber-900 hover:bg-amber-100">Try again</button>}
             </div>
             {gpsReady && certainlyAway && <label className="block text-xs font-semibold text-slate-700">You are more than 150 m from the store. Say why you are checking in from here.<textarea value={overrideReason} onChange={event => setOverrideReason(event.target.value)} className="mt-1 block w-full rounded-xl border p-2" required maxLength={500} /></label>}

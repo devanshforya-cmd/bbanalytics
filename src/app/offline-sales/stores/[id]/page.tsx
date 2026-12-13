@@ -23,6 +23,7 @@ import OrderPhotos from '@/components/orders/OrderPhotos';
 import { balanceSheet } from '@/lib/store-stock';
 import { formatBsDateOnly, getTodayAd } from '@/lib/nepali-calendar';
 import StoreAreaEditor from '@/components/stores/StoreAreaEditor';
+import { pinnedLocation } from '@/lib/gps-validation';
 import Breadcrumbs from '@/components/common/Breadcrumbs';
 import { toast } from '@/components/common/Toast';
 import {
@@ -317,9 +318,15 @@ export default function StoreDetailPage() {
             </div>
 
             <div className="flex flex-wrap gap-2">
+              {store.coordinates && pinnedLocation(store.coordinates.lat, store.coordinates.lng) && (
+                <a href={`https://www.google.com/maps/dir/?api=1&destination=${store.coordinates.lat},${store.coordinates.lng}`} target="_blank" rel="noopener noreferrer" className="btn btn-primary">
+                  <Navigation className="h-3.5 w-3.5" />
+                  Navigate
+                </a>
+              )}
               <Link
                 href="/offline-sales/beat-plan"
-                className="btn btn-primary"
+                className={store.coordinates && pinnedLocation(store.coordinates.lat, store.coordinates.lng) ? 'btn btn-secondary' : 'btn btn-primary'}
               >
                 <Clock className="h-3.5 w-3.5" />
                 Go to today&apos;s beat

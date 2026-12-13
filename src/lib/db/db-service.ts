@@ -1542,7 +1542,7 @@ export class DatabaseService {
         creditPeriodDays: Number(/(\d+)/.exec(distributor.creditTerms || '')?.[1] || 0),
         paymentTerms: distributor.creditTerms,
         outstandingBalance: 0,
-        coordinates: undefined,
+        coordinates: pinnedLocation(distributor.lat, distributor.lng) ? { lat: distributor.lat, lng: distributor.lng as number } : undefined,
         assignedOfficerId: '',
         assignedOfficerName: '',
         defaultMargins: distributor.defaultMargins,

@@ -201,7 +201,7 @@ export default function BeatRouteList({
                       <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-purple-50 text-purple-800 border border-purple-200" title="This store was on the route earlier this week and was not visited">Catch-up</span>
                     ) : null}
                     {(item.lat === undefined || item.lng === undefined) && (
-                      <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200" title="No pinned location: check-in skips the distance check"><MapPinOff className="h-3 w-3" />No pin</span>
+                      <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200" title="No saved location: check-in will ask to save this spot as the store’s location"><MapPinOff className="h-3 w-3" />No pin</span>
                     )}
                     {item.oneTimeOverride && (
                       <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">

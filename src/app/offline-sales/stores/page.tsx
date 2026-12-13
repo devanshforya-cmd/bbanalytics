@@ -662,6 +662,9 @@ export default function StoresPage() {
                         {canEditAccounts && (
                           <button type="button" onClick={() => setBrandsFor({ type: 'DISTRIBUTOR', id: dist.id, name: dist.name, codes: dist.brandsCarried || [], outletCount: distBranches.length })} className={`${cardAction} text-slate-700`}><Tags className="h-3.5 w-3.5 text-slate-400" />Brands</button>
                         )}
+                        {pinnedLocation(dist.lat, dist.lng) && (
+                          <a href={`https://www.google.com/maps/dir/?api=1&destination=${dist.lat},${dist.lng}`} target="_blank" rel="noopener noreferrer" className={`${cardAction} text-blue-700`}><Navigation className="h-3.5 w-3.5" />Navigate</a>
+                        )}
                         {canPin() && (
                           <button type="button" onClick={() => setLocationFor({ type: 'DISTRIBUTOR', id: dist.id, name: dist.name, lat: dist.lat, lng: dist.lng })}
                             className={`${cardAction} text-slate-700`} title={pinnedLocation(dist.lat, dist.lng) ? 'Correct the location' : 'Add the location'}>

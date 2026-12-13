@@ -35,6 +35,7 @@ import { createRole, fetchRoles } from '@/lib/db/roles-service';
 import { fetchTeams, updateTeam } from '@/lib/db/teams-service';
 import { getBrands } from '@/lib/db/brands-service';
 import { toast } from '@/components/common/Toast';
+import { confirmAction } from '@/components/common/confirm';
 import AccessGrid from '@/components/access/AccessGrid';
 import MenuPreview from '@/components/access/MenuPreview';
 import RolesManager from '@/components/access/RolesManager';
@@ -287,6 +288,9 @@ export default function StaffManagement() {
 
   const handleToggleActive = async (user: User) => {
     const updatedStatus = !(user.active !== false);
+    if (!updatedStatus && adminDivisionOf(user)) {
+      if (!(await confirmAction({ title: `Deactivate ${user.fullName}?`, message: `${ADMIN_LEVEL_LABEL[adminDivisionOf(user)!]} accounts that are deactivated are signed out and cannot sign in until you reactivate them. At least one full Super Admin always stays active.`, confirmLabel: 'Deactivate', destructive: true }))) return;
+    }
     try {
       const saved = await apiUpdateUser(user.id, { active: updatedStatus });
       db.updateUser(user.id, saved);
@@ -429,7 +433,7 @@ export default function StaffManagement() {
                     <span>Edit</span>
                   </button>
 
-                  {!u.isSuperAdmin && (
+                  {u.id !== db.getCurrentUser().id && (
                     <button
                       type="button"
                       onClick={() => handleToggleActive(u)}

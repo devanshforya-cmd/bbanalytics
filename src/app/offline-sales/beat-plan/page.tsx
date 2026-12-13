@@ -35,7 +35,7 @@ import {
 } from '@/lib/types';
 import { db } from '@/lib/db/db-service';
 import { recordGpsPing } from '@/lib/db/gps-service';
-import { freshGpsFix, geolocationMessage, type GpsFix } from '@/lib/gps-validation';
+import { pinnedLocation, freshGpsFix, geolocationMessage, type GpsFix } from '@/lib/gps-validation';
 import Breadcrumbs from '@/components/common/Breadcrumbs';
 import PageGuard from '@/components/common/PageGuard';
 import { canPerform, getScope, hasAccess, isSuperAdmin } from '@/lib/permissions';
@@ -89,7 +89,17 @@ export default function BeatPlanPage() {
   const [currentGpsCoords, setCurrentGpsCoords] = useState<GpsFix | null>(null);
   const [overrideReason, setOverrideReason] = useState('');
   // A stop with no pinned store location has no distance to check: the check-in is recorded where it happened.
-  const targetPinned = !!targetBeat && targetBeat.lat !== undefined && targetBeat.lng !== undefined;
+  const targetPinned = !!targetBeat && pinnedLocation(targetBeat.lat, targetBeat.lng);
+  // For a store with no location, the rider is asked first whether this spot should become the store's location.
+  const [savePin, setSavePin] = useState(true);
+  const canPinTarget = (() => {
+    if (!targetBeat || targetPinned) return false;
+    const store = db.getUnifiedStoreById(targetBeat.entityId);
+    if (!store) return false;
+    const ownOnly = !canPerform(currentUser, 'stores', 'DELETE') && getScope(currentUser, 'stores') === 'OWN';
+    return isSuperAdmin(currentUser) || canPerform(currentUser, 'stores', 'EDIT') || canPerform(currentUser, 'distributors', 'EDIT')
+      || (canPerform(currentUser, 'stores', 'CREATE') && (!ownOnly || store.assignedOfficerId === currentUser.id));
+  })();
   const calculatedDistance = currentGpsCoords && targetBeat && targetPinned ? Math.round(db.calculateDistance(currentGpsCoords.lat, currentGpsCoords.lng, targetBeat.lat!, targetBeat.lng!)) : 0;
 
   // Slide-up Form States
@@ -442,6 +452,7 @@ export default function BeatPlanPage() {
     setTargetBeat(beat);
     setShowCheckInModal(true);
     setOverrideReason('');
+    setSavePin(true);
     startGps();
   };
 
@@ -480,18 +491,21 @@ export default function BeatPlanPage() {
       undefined, currentGpsCoords.capturedAt, currentGpsCoords.accuracy
     );
 
-    // A store with no pin gets one from a precise check-in, so the next visit has a distance check.
+    // A store with no pin gets one when the rider said yes at the start and the reading is precise, so the next visit has a distance check.
     let pinned = false;
-    if (!targetPinned && accuracy !== undefined && accuracy <= 100) {
-      const store = db.getUnifiedStoreById(targetBeat.entityId);
-      const type = store?.type === 'BRANCH' ? 'BRANCH' : store?.type === 'DISTRIBUTOR' ? 'DISTRIBUTOR' : 'RETAILER';
-      try { db.setStoreLocation(type, targetBeat.entityId, { lat, lng }); pinned = true; } catch { /* the check-in still counts */ }
+    let tooRough = false;
+    if (!targetPinned && canPinTarget && savePin) {
+      if (accuracy !== undefined && accuracy <= 100) {
+        const store = db.getUnifiedStoreById(targetBeat.entityId);
+        const type = store?.type === 'BRANCH' ? 'BRANCH' : store?.type === 'DISTRIBUTOR' ? 'DISTRIBUTOR' : 'RETAILER';
+        try { db.setStoreLocation(type, targetBeat.entityId, { lat, lng }); pinned = true; } catch { /* the check-in still counts */ }
+      } else tooRough = true;
     }
 
     setBeatItems(db.getTodayBeat());
     setShowCheckInModal(false);
     setShowStoreActionDashboard(true);
-    toast.success(`Checked in at ${targetBeat.storeName} (${timeStr}).`, pinned ? 'This spot is now saved as the store’s location.' : undefined);
+    toast.success(`Checked in at ${targetBeat.storeName} (${timeStr}).`, pinned ? 'This spot is now saved as the store’s location.' : tooRough ? `Your location was too rough (about ${Math.round(accuracy || 0)} m) to save as the store’s location. Check in again outdoors to save it.` : undefined);
   };
 
   const handleActionComplete = (actionKey: string) => {
@@ -874,6 +888,9 @@ export default function BeatPlanPage() {
           targetBeat={targetBeat}
           calculatedDistance={calculatedDistance}
           storePinned={targetPinned}
+          canSetStoreLocation={canPinTarget}
+          saveStoreLocation={savePin}
+          onSaveStoreLocationChange={setSavePin}
           gpsReady={freshGpsFix(currentGpsCoords)}
           gpsMessage={gpsError || (currentGpsCoords ? (currentGpsCoords.accuracy !== undefined && currentGpsCoords.accuracy > 200 ? `Location found, but only roughly (±${Math.round(currentGpsCoords.accuracy)} m). You can check in; it will be marked for review. Stepping outside makes it more precise.` : `Location found (±${Math.round(currentGpsCoords.accuracy || 0)} m)`) : 'Finding your location…')}
           gpsAccuracy={currentGpsCoords?.accuracy}
