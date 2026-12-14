@@ -16,7 +16,8 @@ import type { StockCount } from '@/lib/types';
 export interface CountTarget {
   storeId: string;
   storeName: string;
-  entityType: 'BRANCH' | 'RETAILER';
+  /** A distributor is counted on its own stock: no "sold today" entry, and no shelf photos are needed. */
+  entityType: 'BRANCH' | 'RETAILER' | 'DISTRIBUTOR';
   visitId?: string;
   dateAd?: string;
   dateBs?: string;
@@ -38,7 +39,7 @@ const CHECK_TEXT = {
  */
 function openingState(target: CountTarget) {
   const empty = { COUNT: {}, SALES: {} } as Record<StockMode, Quantities>;
-  const start = { mode: (target.mode || 'COUNT') as StockMode, byMode: empty, dirty: { COUNT: false, SALES: false } as Record<StockMode, boolean>, extraIds: [] as string[] };
+  const start = { mode: (target.entityType === 'DISTRIBUTOR' ? 'COUNT' : target.mode || 'COUNT') as StockMode, byMode: empty, dirty: { COUNT: false, SALES: false } as Record<StockMode, boolean>, extraIds: [] as string[] };
   if (!target.visitId) return start;
   const stop = { id: target.visitId, entityId: target.storeId, dateAd: target.dateAd || todayAd() };
   const draft = loadStockDraft(db.getCurrentUser().id, target.visitId);
@@ -70,7 +71,7 @@ export default function ShelfCountSheet({ target, onClose, onSaved }: { target: 
   const [adding, setAdding] = useState('');
   const [query, setQuery] = useState('');
   const [confirmPartial, setConfirmPartial] = useState(false);
-  const [mode, setMode] = useState<StockMode>(target?.mode || 'COUNT');
+  const [mode, setMode] = useState<StockMode>(target?.entityType === 'DISTRIBUTOR' ? 'COUNT' : target?.mode || 'COUNT');
   // Callers pass a new object each render: reset only when a different store (or form) is opened.
   const targetKey = target ? `${target.storeId}|${target.visitId || ''}|${target.dateAd || ''}|${target.mode || ''}` : '';
   const [openedFor, setOpenedFor] = useState('');
@@ -97,7 +98,8 @@ export default function ShelfCountSheet({ target, onClose, onSaved }: { target: 
   }, [targetKey, today, mode]);
 
   if (!target) return null;
-  const selling = mode === 'SALES';
+  const distributor = target.entityType === 'DISTRIBUTOR';
+  const selling = !distributor && mode === 'SALES';
 
   const rows: SheetRow[] = [...sheet.rows, ...extraRows(sheet.others, extraIds)];
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -155,11 +157,16 @@ export default function ShelfCountSheet({ target, onClose, onSaved }: { target: 
       <div className="flex max-h-[94vh] w-full max-w-xl flex-col rounded-t-2xl sm:rounded-2xl bg-white shadow-2xl">
         <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div>
-            <h3 id="count-title" className="text-base font-bold text-slate-900">Update stock</h3>
+            <h3 id="count-title" className="text-base font-bold text-slate-900">{distributor ? 'Count distributor stock' : 'Update stock'}</h3>
             <p className="mt-0.5 text-xs text-slate-500">{target.storeName} · {formatDualDate(today).split(' (')[0]}</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5" /></button>
         </div>
+        {distributor ? (
+          <div className="border-b border-slate-100 px-5 py-3">
+            <p className="text-[11px] text-slate-600">Count what is in the distributor&apos;s stock now. The count becomes its stock, and orders billed to the stores it supplies take units off from here. Photos are not needed.</p>
+          </div>
+        ) : (
         <div className="border-b border-slate-100 px-5 py-3">
           <div role="tablist" aria-label="What are you entering?" className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
             {([['COUNT', 'Stock on shelf now', 'Count what is there'], ['SALES', 'Sold today', 'Take sales off the stock']] as const).map(([key, label, hint]) => (
@@ -172,6 +179,7 @@ export default function ShelfCountSheet({ target, onClose, onSaved }: { target: 
           </div>
           <p className="mt-2 text-[11px] text-slate-500">{selling ? 'Each unit sold comes off the store’s current stock.' : 'The count becomes the store’s stock. Any gap from the records shows as a count difference.'}</p>
         </div>
+        )}
 
         {rows.length > 6 && (
           <div className="border-b border-slate-100 px-5 py-2.5">
@@ -189,7 +197,7 @@ export default function ShelfCountSheet({ target, onClose, onSaved }: { target: 
           )}
           {rows.length === 0 ? (
             <div className="px-5 py-8 text-center text-sm text-slate-600">
-              No products listed for this store yet. Give the store its brands, or add a product below.
+              No products listed for this {distributor ? 'distributor' : 'store'} yet. Give it its brands, or add a product below.
             </div>
           ) : (
             <ul className="divide-y divide-slate-100">

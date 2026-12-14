@@ -20,6 +20,7 @@ import StoreDeleteButton from '@/components/stores/StoreDeleteButton';
 import SetLocationModal from '@/components/stores/SetLocationModal';
 import StoreBrandsModal from '@/components/stores/StoreBrandsModal';
 import StockBalanceSheet from '@/components/stock/StockBalanceSheet';
+import DistributorSupplyLog from '@/components/stock/DistributorSupplyLog';
 import OrderPhotos from '@/components/orders/OrderPhotos';
 import { balanceSheet } from '@/lib/store-stock';
 import { formatBsDateOnly, getTodayAd } from '@/lib/nepali-calendar';
@@ -143,6 +144,14 @@ export default function StoreDetailPage() {
     : outletFilter === store.id ? [store]
     : chainOutlets.filter((b) => b.id === outletFilter);
   const scopeKey = scope.map((s) => s.id).join('|');
+  // A distributor that supplies stores keeps stock of its own: it is counted, and goes down as orders are billed to its stores.
+  // (An MT chain's stock is at its outlets, so the head office is not counted.)
+  const countsOwnStock = store?.type === 'DISTRIBUTOR' && !hasOutlets && store.subType !== 'MT chain';
+  const ownCountDays = (() => {
+    if (!store || !countsOwnStock) return null;
+    const last = db.getStockCounts().filter((c) => c.entityId === store.id && c.mode !== 'SALES').map((c) => (c.dateAd || c.createdAt || '').slice(0, 10)).filter(Boolean).sort().pop();
+    return last ? Math.round((Date.parse(`${getTodayAd()}T00:00:00Z`) - Date.parse(`${last}T00:00:00Z`)) / 86400000) : null;
+  })();
   const inScope = (record: { entityId?: string; storeName?: string }) => scope.some((s) => belongsToStore(record, s));
 
   // Load associated operational records
@@ -911,6 +920,13 @@ export default function StoreDetailPage() {
 
       {/* TAB 2: STOCK COUNTS */}
 
+      {activeTab === 'STOCK' && countsOwnStock && (outletFilter === 'ALL' || outletFilter === store.id) && (ownCountDays === null || ownCountDays > 14) && (
+        <div className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between" role="status">
+          <p><strong>{ownCountDays === null ? 'This distributor has never been counted.' : `This distributor was last counted ${ownCountDays} days ago.`}</strong> {ownCountDays === null ? 'Its stock only shows what went out to its stores until the first count sets its opening stock.' : 'Count its stock so the balance matches what is in the godown.'} A distributor is due for a count every 14 days.</p>
+          <button type="button" onClick={() => setCountOpen('COUNT')} className="shrink-0 rounded-lg bg-amber-700 px-3 py-1.5 font-bold text-white hover:bg-amber-800">Count its stock now</button>
+        </div>
+      )}
+
       {activeTab === 'STOCK' && isChain && outletFilter === 'ALL' && chainOutlets.length > 0 && (() => {
         const today = getTodayAd();
         const allDispatches = db.getDispatches();
@@ -929,6 +945,18 @@ export default function StoreDetailPage() {
               <table className="w-full min-w-[560px] text-xs">
                 <thead className="text-[11px] text-slate-500"><tr className="border-b border-slate-100"><th className="py-2 text-left font-semibold">{memberWord === 'outlet' ? 'Outlet' : 'Store'}</th><th className="py-2 text-right font-semibold">Units in stock</th><th className="py-2 text-right font-semibold">Products out</th><th className="py-2 text-left pl-4 font-semibold">Last counted</th><th /></tr></thead>
                 <tbody className="divide-y divide-slate-100">
+                  {countsOwnStock && (() => {
+                    const own = rowFor({ id: store.id, name: store.name, kind: 'Store', place: '' });
+                    return (
+                      <tr key="own-stock" className="bg-blue-50/40">
+                        <td className="py-2 font-semibold text-slate-800">{store.name} <span className="rounded-full bg-blue-100 px-1.5 py-0.5 text-[11px] font-bold text-blue-800">its own stock</span></td>
+                        <td className="py-2 text-right tabular-nums">{own.products ? own.units.toLocaleString() : '–'}</td>
+                        <td className={`py-2 text-right tabular-nums ${own.out ? 'font-bold text-rose-700' : 'text-slate-400'}`}>{own.out || '–'}</td>
+                        <td className="py-2 pl-4 text-slate-600">{own.lastCount ? formatBsDateOnly(`${own.lastCount}T12:00:00`) : 'Never: the first count sets its opening stock'}</td>
+                        <td className="py-2 text-right"><button type="button" onClick={() => setOutletFilter(store.id)} className="rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-blue-700 hover:bg-blue-50">Open its sheet</button></td>
+                      </tr>
+                    );
+                  })()}
                   <PagedList items={chainOutlets} asRow columns={5} pageSize={25} label={`${memberWord}s`} render={(pageRows) => pageRows.map((member) => rowFor(member)).map(({ outlet, units, out, products, lastCount }) => (
                     <tr key={outlet.id}>
                       <td className="py-2 font-semibold text-slate-800">{outlet.name}</td>
@@ -948,7 +976,12 @@ export default function StoreDetailPage() {
       {activeTab === 'STOCK' && (
         <StockBalanceSheet storeIds={scope.map((s) => s.id)} fileLabel={store.name} version={refreshTick * 1000 + stockCounts.length}
           title={isChain ? (outletFilter === 'ALL' ? (hasOutlets && !suppliedStores.length ? 'Stock balance sheet: all outlets' : 'Stock balance sheet: all stores combined') : 'Stock balance sheet') : 'Stock balance sheet'}
-          onCount={(store.type === 'RETAILER' || store.type === 'BRANCH') ? () => setCountOpen('COUNT') : undefined} onSales={(store.type === 'RETAILER' || store.type === 'BRANCH') ? () => setCountOpen('SALES') : undefined} />
+          onCount={(store.type === 'RETAILER' || store.type === 'BRANCH' || (countsOwnStock && (outletFilter === 'ALL' || outletFilter === store.id))) ? () => setCountOpen('COUNT') : undefined}
+          onSales={(store.type === 'RETAILER' || store.type === 'BRANCH') ? () => setCountOpen('SALES') : undefined} />
+      )}
+
+      {activeTab === 'STOCK' && countsOwnStock && (outletFilter === 'ALL' || outletFilter === store.id) && (
+        <DistributorSupplyLog distributorId={store.id} version={refreshTick * 1000 + stockCounts.length} />
       )}
 
       {activeTab === 'STOCK' && (
@@ -1283,7 +1316,7 @@ export default function StoreDetailPage() {
       {brandsOpen && <StoreBrandsModal target={{ type: store.type === 'BRANCH' ? 'BRANCH' : store.type === 'DISTRIBUTOR' ? 'DISTRIBUTOR' : 'RETAILER', id: store.id, name: store.name, codes: store.brandCodes || [], outletCount: chainBranches.length }} onClose={() => setBrandsOpen(false)} onSaved={() => refresh((v) => v + 1)} />}
       {locationOpen && <SetLocationModal type={store.type === 'BRANCH' ? 'BRANCH' : store.type === 'DISTRIBUTOR' ? 'DISTRIBUTOR' : 'RETAILER'} id={store.id} name={store.name} lat={store.coordinates?.lat} lng={store.coordinates?.lng} onClose={() => setLocationOpen(false)} onSaved={() => refresh((v) => v + 1)} />}
       <ShelfCountSheet
-        target={countOpen && store && (store.type === 'RETAILER' || store.type === 'BRANCH') ? { storeId: store.id, storeName: store.name, entityType: store.type as 'RETAILER' | 'BRANCH', mode: countOpen } : null}
+        target={countOpen && store && (store.type === 'RETAILER' || store.type === 'BRANCH' || countsOwnStock) ? { storeId: store.id, storeName: store.name, entityType: store.type as 'RETAILER' | 'BRANCH' | 'DISTRIBUTOR', mode: countOpen } : null}
         onSaved={() => { setActiveTab('STOCK'); refresh((n) => n + 1); }}
         onClose={() => setCountOpen(false)}
       />

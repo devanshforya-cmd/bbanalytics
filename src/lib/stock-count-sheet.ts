@@ -40,6 +40,11 @@ export interface SheetInput {
   brandCodes?: string[] | null;
   /** Units the records say are in the store, per product. Products with stock there are listed too. */
   stock?: Map<string, number>;
+  /**
+   * A distributor: what to expect on the shelf is what its own stock records say (deliveries in, orders
+   * billed to its stores out), not a forecast from its purchase orders. A distributor with no history lists every active product.
+   */
+  distributor?: boolean;
 }
 
 function storeCounts(input: SheetInput) {
@@ -60,7 +65,7 @@ export function countSheet(input: SheetInput): { rows: SheetRow[]; others: Produ
   const stocked = input.stock || new Map<string, number>();
   const known = active.filter((product) => ordered.has(product.id) || counted.has(product.id) || stocked.has(product.id));
   // A new store has no history yet: list every product of its brands so opening stock can be entered.
-  const carried = known.length ? known : (brands ? active : []);
+  const carried = known.length ? known : (brands || input.distributor ? active : []);
 
   const rows = carried.map((product): SheetRow => {
     const last = [...counts].reverse().find((count) => count.items.some((item) => item.productId === product.id));
@@ -69,9 +74,11 @@ export function countSheet(input: SheetInput): { rows: SheetRow[]; others: Produ
     const deliveredSince = orders.filter((order) => !lastDateAd || day(order.orderDateAd) > lastDateAd)
       .reduce((sum, order) => sum + order.items.filter((item) => item.productId === product.id).reduce((acc, item) => acc + (item.totalUnits || 0), 0), 0);
     const perDay = forecast.find((row) => row.productId === product.id)?.perDay ?? null;
-    const expected = lastItem && lastDateAd
-      ? Math.max(0, Math.round(lastItem.shelfQty + deliveredSince - (perDay || 0) * Math.max(0, daysBetween(lastDateAd, input.todayAd))))
-      : null;
+    const expected = input.distributor
+      ? (stocked.has(product.id) ? Math.max(0, Math.round(stocked.get(product.id) || 0)) : null)
+      : lastItem && lastDateAd
+        ? Math.max(0, Math.round(lastItem.shelfQty + deliveredSince - (perDay || 0) * Math.max(0, daysBetween(lastDateAd, input.todayAd))))
+        : null;
     return { productId: product.id, label: productLabel(product), fullName: product.name, brandCode: product.brandCode, subBrandId: product.subBrandId,
       lastQty: lastItem ? lastItem.shelfQty : null, lastDateAd, deliveredSince, perDay, expected };
   }).sort((a, b) => (ordered.get(b.productId) || 0) - (ordered.get(a.productId) || 0) || a.label.localeCompare(b.label));

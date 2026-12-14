@@ -648,7 +648,8 @@ export interface StockCount {
   visitId?: string;
   officerId: string;
   officerName: string;
-  entityType: 'BRANCH' | 'RETAILER';
+  /** A distributor is counted too: its own stock, which goes down as orders are billed to the stores it supplies. */
+  entityType: 'BRANCH' | 'RETAILER' | 'DISTRIBUTOR';
   entityId: string;
   storeName: string;
   dateAd: string;

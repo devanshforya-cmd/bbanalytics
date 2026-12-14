@@ -8,6 +8,7 @@ import { formatDualDate, getTodayAd } from '@/lib/nepali-calendar';
 import { balanceSheet, mergeSheets, type BalanceRow, type StockMovement } from '@/lib/store-stock';
 import { canDownload } from '@/lib/download-access';
 import { downloadCSV, generateCSV } from '@/lib/csv';
+import { statusLabel } from '@/lib/dispatch-flow';
 
 type Period = '7' | '30' | 'MONTH' | '90' | 'ALL' | 'CUSTOM';
 const PERIODS: { key: Period; label: string }[] = [
@@ -36,6 +37,12 @@ const SOURCE: Record<BalanceRow['source'], { label: string; tone: string }> = {
 };
 
 function describe(move: StockMovement) {
+  if (move.kind === 'SUPPLIED') {
+    const delivery = move.deliveryStatus === 'DELIVERED' ? 'delivered to the store' : move.deliveryStatus === 'CANCELLED' ? 'order cancelled afterwards' : `not delivered yet (${statusLabel(move.deliveryStatus || 'DISPATCHED').toLowerCase()})`;
+    const docs = [move.orderNumber, move.dispatchNumber].filter(Boolean).join(' · ');
+    return { what: `Billed to ${move.toStoreName || 'a store'}`, detail: `${docs ? `${docs} · ` : ''}${delivery}${move.preOpening ? ' · billed before the first count, so the count sets the balance instead' : ''}` };
+  }
+  if (move.kind === 'RESTORED') return { what: `Order cancelled: ${move.toStoreName || 'a store'}`, detail: `${[move.orderNumber, move.dispatchNumber].filter(Boolean).join(' · ')} · ${move.note ? move.note.toLowerCase() : move.preOpening ? 'billed before the first count' : 'units back in stock'}` };
   if (move.kind === 'RECEIVED') return { what: 'Delivered', detail: `${move.ref} · billed through this system` };
   if (move.kind === 'SOLD') return { what: 'Sold', detail: move.by ? `entered by ${move.by}` : 'sales entry' };
   const by = move.by ? ` by ${move.by}` : '';
@@ -90,6 +97,8 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
     return merged;
   }, [storeIds.join('|'), range.from, range.to, period, version]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // When several stores are combined, each line says whose stock it moved.
+  const holders = useMemo(() => (storeIds.length > 1 ? new Map(storeIds.map((id) => [id, db.getUnifiedStoreById(id)?.name || ''])) : null), [storeIds.join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
   const name = (row: BalanceRow) => { const product = products.find((p) => p.id === row.productId); return product ? productLabel(product) : row.productName; };
   const brandName = (code: string) => brands.find((b) => b.code === code)?.name || code;
   const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -98,7 +107,9 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
   const notBilledRows = sheet.rows.filter((row) => row.notBilledToDate > 0);
   const notBilledUnits = notBilledRows.reduce((sum, row) => sum + row.notBilledToDate, 0);
   const neverBilled = notBilledRows.filter((row) => row.source === 'NOT_BILLED').length;
-  const totals = rows.reduce((sum, row) => ({ opening: sum.opening + row.opening, received: sum.received + row.received, sold: sum.sold + row.sold, entered: sum.entered + row.soldEntered, byCount: sum.byCount + row.soldByCount, found: sum.found + row.found, closing: sum.closing + row.closing, onOrder: sum.onOrder + row.onOrder }), { opening: 0, received: 0, sold: 0, entered: 0, byCount: 0, found: 0, closing: 0, onOrder: 0 });
+  const totals = rows.reduce((sum, row) => ({ opening: sum.opening + row.opening, received: sum.received + row.received, supplied: sum.supplied + row.supplied, restored: sum.restored + row.restored, sold: sum.sold + row.sold, entered: sum.entered + row.soldEntered, byCount: sum.byCount + row.soldByCount, found: sum.found + row.found, closing: sum.closing + row.closing, onOrder: sum.onOrder + row.onOrder }), { opening: 0, received: 0, supplied: 0, restored: 0, sold: 0, entered: 0, byCount: 0, found: 0, closing: 0, onOrder: 0 });
+  // A distributor's sheet: units billed to the stores it supplies leave its stock.
+  const showSupplied = sheet.rows.some((row) => row.supplied > 0 || row.restored > 0);
   const valueNow = rows.reduce((sum, row) => sum + Math.max(0, row.closing) * (products.find((p) => p.id === row.productId)?.mrp || 0), 0);
   const out = rows.filter((row) => row.status === 'OUT').length;
   const low = rows.filter((row) => row.status === 'LOW').length;
@@ -109,7 +120,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
     const csv = generateCSV<BalanceRow>([
       { key: 'productName', label: 'Product', formatter: (_v, row) => name(row) },
       { key: 'brandCode', label: 'Brand', formatter: (v) => brandName(String(v)) },
-      { key: 'opening', label: `Opening ${range.from}` }, { key: 'received', label: 'Received' }, { key: 'sold', label: 'Sold' },
+      { key: 'opening', label: `Opening ${range.from}` }, { key: 'received', label: 'Received' }, { key: 'supplied', label: 'Billed to stores' }, { key: 'restored', label: 'Back from cancelled orders' }, { key: 'sold', label: 'Sold' },
       { key: 'soldEntered', label: 'Sold: entered' }, { key: 'soldByCount', label: 'Sold: from counts' }, { key: 'found', label: 'Found by counts' },
       { key: 'closing', label: `Closing ${range.to}` }, { key: 'onOrder', label: 'On order' },
       { key: 'perDay', label: 'Goes per day' }, { key: 'daysLeft', label: 'Days left' }, { key: 'lastCountAd', label: 'Last counted' },
@@ -126,7 +137,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
       <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:p-5 lg:flex-row lg:items-start lg:justify-between">
         <div>
           <h3 id="stock-sheet-title" className="text-sm font-bold text-slate-900">{title || 'Stock balance sheet'}</h3>
-          <p className="mt-0.5 text-xs text-slate-500">Opening + received − sold + found = closing. {bs(range.from)} to {bs(range.to)}.</p>
+          <p className="mt-0.5 text-xs text-slate-500">Opening + received {showSupplied ? '− billed to stores ' : ''}− sold + found = closing. {bs(range.from)} to {bs(range.to)}.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {onCount && <button type="button" onClick={onCount} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"><ClipboardList className="h-3.5 w-3.5" />Stock on shelf now</button>}
@@ -150,10 +161,11 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
           )}
         </div>
 
-        <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+        <dl className={`grid grid-cols-2 gap-2 sm:grid-cols-3 ${showSupplied ? 'lg:grid-cols-7' : 'lg:grid-cols-6'}`}>
           {[
             { label: 'Opening', value: totals.opening.toLocaleString(), tone: 'text-slate-900', sub: 'includes first counts' },
             { label: 'Received', value: signed(totals.received), tone: 'text-emerald-700' },
+            ...(showSupplied ? [{ label: 'Billed to stores', value: totals.supplied - totals.restored ? `−${(totals.supplied - totals.restored).toLocaleString()}` : '0', tone: 'text-rose-700', sub: totals.restored ? `${totals.supplied.toLocaleString()} billed, ${totals.restored.toLocaleString()} back from cancelled orders` : 'taken off when the order is billed' }] : []),
             { label: 'Sold', value: totals.sold ? `−${totals.sold.toLocaleString()}` : '0', tone: 'text-slate-900', sub: totals.sold ? `${totals.entered.toLocaleString()} entered · ${totals.byCount.toLocaleString()} from counts` : undefined },
             { label: 'Found by counts', value: totals.found ? `+${totals.found.toLocaleString()}` : '0', tone: 'text-slate-900', sub: 'more than recorded, after the opening count' },
             { label: 'In stock now', value: totals.closing.toLocaleString(), tone: 'text-blue-800', sub: valueNow ? `Rs. ${Math.round(valueNow).toLocaleString()} at MRP` : undefined },
@@ -203,6 +215,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
                   <th className="sticky left-0 z-10 bg-slate-50 px-3 py-2 text-left font-semibold">Product</th>
                   <th className="px-3 py-2 text-right font-semibold">Opening</th>
                   <th className="px-3 py-2 text-right font-semibold" title="Delivered through this system: our dispatches and store orders">Received</th>
+                  {showSupplied && <th className="px-3 py-2 text-right font-semibold" title="Units billed to the stores this distributor supplies, taken off the day the order is billed. Orders cancelled put them back">Billed to stores</th>}
                   <th className="px-3 py-2 text-right font-semibold" title="Entered as sold, plus units gone as found by shelf counts">Sold</th>
                   <th className="px-3 py-2 text-right font-semibold" title="Units a count found above the records: opening stock, an unrecorded delivery, or a miscount">Found</th>
                   <th className="bg-blue-50/70 px-3 py-2 text-right font-bold text-blue-900">Closing</th>
@@ -227,6 +240,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
                         </td>
                         <td className={`${num} text-slate-600`}>{row.opening.toLocaleString()}</td>
                         <td className={`${num} ${row.received ? 'font-semibold text-emerald-700' : 'text-slate-400'}`}>{row.received ? `+${row.received.toLocaleString()}` : '–'}</td>
+                        {showSupplied && <td className={`${num} ${row.supplied - row.restored ? 'font-semibold text-rose-700' : 'text-slate-400'}`} title={row.restored ? `${row.supplied} billed, ${row.restored} back from cancelled orders` : undefined}>{row.supplied - row.restored > 0 ? `−${(row.supplied - row.restored).toLocaleString()}` : '–'}</td>}
                         <td className={`${num} ${row.sold ? 'font-semibold text-slate-900' : 'text-slate-400'}`} title={row.sold ? `${row.soldEntered} entered, ${row.soldByCount} from counts` : undefined}>{row.sold ? `−${row.sold.toLocaleString()}` : '–'}</td>
                         <td className={`${num} ${row.found ? 'font-semibold text-slate-700' : 'text-slate-400'}`}>{row.found ? `+${row.found.toLocaleString()}` : '–'}</td>
                         <td className={`${num} bg-blue-50/40 text-sm font-black ${row.closing < 0 ? 'text-amber-800' : row.closing === 0 ? 'text-rose-700' : 'text-blue-900'}`}>{row.closing.toLocaleString()}</td>
@@ -238,23 +252,24 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
                       </tr>
                       {expanded && (
                         <tr>
-                          <td colSpan={11} className="bg-slate-50/70 px-3 pb-3 pt-0">
+                          <td colSpan={showSupplied ? 12 : 11} className="bg-slate-50/70 px-3 pb-3 pt-0">
                             {row.movements.length === 0 ? (
                               <p className="rounded-lg bg-white p-3 text-[11px] text-slate-500">No movements in this period. Opening and closing are both {row.closing}.</p>
                             ) : (
                               <table className="w-full rounded-lg bg-white text-[11px]">
-                                <thead className="text-slate-500"><tr><th className="px-3 py-1.5 text-left font-semibold">Date</th><th className="px-3 py-1.5 text-left font-semibold">What</th><th className="px-3 py-1.5 text-right font-semibold">In</th><th className="px-3 py-1.5 text-right font-semibold">Out</th><th className="px-3 py-1.5 text-right font-semibold">Balance</th></tr></thead>
+                                <thead className="text-slate-500"><tr><th className="px-3 py-1.5 text-left font-semibold">Date</th><th className="px-3 py-1.5 text-left font-semibold">What</th><th className="px-3 py-1.5 text-right font-semibold">Before</th><th className="px-3 py-1.5 text-right font-semibold">In</th><th className="px-3 py-1.5 text-right font-semibold">Out</th><th className="px-3 py-1.5 text-right font-semibold">Balance</th></tr></thead>
                                 <tbody className="divide-y divide-slate-100">
-                                  <tr className="text-slate-500"><td className="px-3 py-1.5">{bs(sheet.from)}</td><td className="px-3 py-1.5">Opening balance</td><td /><td /><td className="px-3 py-1.5 text-right font-semibold tabular-nums">{row.opening}</td></tr>
+                                  <tr className="text-slate-500"><td className="px-3 py-1.5">{bs(sheet.from)}</td><td className="px-3 py-1.5">Opening balance</td><td /><td /><td /><td className="px-3 py-1.5 text-right font-semibold tabular-nums">{row.opening}</td></tr>
                                   {row.movements.map((move, i) => {
                                     const d = describe(move);
                                     return (
                                       <tr key={i}>
                                         <td className="whitespace-nowrap px-3 py-1.5 text-slate-600">{bs(move.dateAd)}</td>
-                                        <td className="px-3 py-1.5"><span className="font-semibold text-slate-800">{d.what}</span> <span className="text-slate-500">{d.detail}</span></td>
+                                        <td className="px-3 py-1.5">{holders && move.holderId && holders.get(move.holderId) ? <span className="mr-1 rounded bg-slate-100 px-1 py-0.5 text-[10px] font-semibold text-slate-600">{holders.get(move.holderId)}</span> : null}<span className="font-semibold text-slate-800">{d.what}</span> <span className="text-slate-500">{d.detail}</span></td>
+                                        <td className="px-3 py-1.5 text-right tabular-nums text-slate-500">{move.preOpening ? '–' : move.balanceBefore}</td>
                                         <td className="px-3 py-1.5 text-right tabular-nums text-emerald-700">{move.change > 0 ? `+${move.change}` : ''}</td>
                                         <td className="px-3 py-1.5 text-right tabular-nums text-slate-800">{move.change < 0 ? `−${Math.abs(move.change)}` : ''}</td>
-                                        <td className="px-3 py-1.5 text-right font-bold tabular-nums text-slate-900">{move.balanceAfter}</td>
+                                        <td className="px-3 py-1.5 text-right font-bold tabular-nums text-slate-900">{move.preOpening ? '–' : move.balanceAfter}</td>
                                       </tr>
                                     );
                                   })}
@@ -273,6 +288,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
                   <td className="sticky left-0 z-10 bg-slate-50 px-3 py-2.5 text-slate-900">Total ({rows.length} {rows.length === 1 ? 'product' : 'products'})</td>
                   <td className={num}>{totals.opening.toLocaleString()}</td>
                   <td className={`${num} text-emerald-700`}>{totals.received ? `+${totals.received.toLocaleString()}` : '–'}</td>
+                  {showSupplied && <td className={`${num} text-rose-700`}>{totals.supplied - totals.restored > 0 ? `−${(totals.supplied - totals.restored).toLocaleString()}` : '–'}</td>}
                   <td className={num}>{totals.sold ? `−${totals.sold.toLocaleString()}` : '–'}</td>
                   <td className={num}>{totals.found ? `+${totals.found.toLocaleString()}` : '–'}</td>
                   <td className={`${num} bg-blue-50/70 text-sm text-blue-900`}>{totals.closing.toLocaleString()}</td>

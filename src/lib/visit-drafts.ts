@@ -115,7 +115,7 @@ export function visitStockSheet(stop: Pick<VisitStop, 'id' | 'entityId' | 'dateA
   const orders = db.getSecondaryOrders({ allBrands: true });
   const stock = currentStock({ storeId: stop.entityId, dispatches: db.getDispatches(), secondaryOrders: orders, stockCounts: history });
   const store = db.getUnifiedStoreById(stop.entityId);
-  const sheet = countSheet({ storeId: stop.entityId, products: db.getProducts('ALL'), secondaryOrders: orders, stockCounts: history, todayAd: stop.dateAd, brandCodes: store?.brandCodes || null, stock });
+  const sheet = countSheet({ storeId: stop.entityId, products: db.getProducts('ALL'), secondaryOrders: orders, stockCounts: history, todayAd: stop.dateAd, brandCodes: store?.brandCodes || null, stock, distributor: store?.type === 'DISTRIBUTOR' });
   return { sheet, stock, existing };
 }
 

@@ -14,7 +14,7 @@ import { db } from '@/lib/db/db-service';
 import { getScope } from '@/lib/permissions';
 import { formatDualDate } from '@/lib/nepali-calendar';
 import { storeStockStatus } from '@/lib/stock-count-sheet';
-import { currentStock } from '@/lib/store-stock';
+import { balanceSheet, currentStock } from '@/lib/store-stock';
 import { shelfForecast } from '@/lib/store-records';
 import { productLabel } from '@/lib/sub-brands';
 
@@ -23,6 +23,7 @@ const DUE_AFTER_DAYS = 14;
 type Filter = 'ALL' | 'OUT' | 'LOW' | 'DUE' | 'NEVER';
 
 const todayAd = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' });
+const minusDays = (ad: string, days: number) => new Date(Date.parse(`${ad}T00:00:00Z`) - days * 86400000).toISOString().slice(0, 10);
 
 export default function StockCountsPage() {
   const [version, setVersion] = useState(0);
@@ -46,15 +47,25 @@ export default function StockCountsPage() {
     void version;
     const counts = db.getStockCounts();
     const orders = db.getSecondaryOrders({ allBrands: true });
+    // A distributor keeps stock of its own, so it is counted too. An MT chain's stock is at its outlets, so the head office is not.
+    const distributors = db.getDistributors().filter((d) => d.storeType !== 'CHAIN_STORE' && d.type !== 'Retail Chain' && d.type !== 'Pharmacy Chain' && !db.getBranches().some((b) => b.distributorId === d.id));
     const stores = [
-      ...db.getRetailers().map((r) => ({ id: r.id, name: r.name, entityType: 'RETAILER' as const, area: [r.area, r.city].filter(Boolean).join(', '), officerId: r.assignedOfficerId, officerName: r.assignedOfficerName, kind: 'Retailer' })),
-      ...db.getBranches().map((b) => ({ id: b.id, name: b.name, entityType: 'BRANCH' as const, area: [b.area, b.city].filter(Boolean).join(', '), officerId: b.assignedOfficerId, officerName: b.assignedOfficerName, kind: 'Chain branch' })),
+      ...db.getRetailers().map((r) => ({ id: r.id, name: r.name, entityType: 'RETAILER' as 'RETAILER' | 'BRANCH' | 'DISTRIBUTOR', area: [r.area, r.city].filter(Boolean).join(', '), officerId: r.assignedOfficerId as string | undefined, officerName: r.assignedOfficerName as string | undefined, kind: 'Retailer' })),
+      ...db.getBranches().map((b) => ({ id: b.id, name: b.name, entityType: 'BRANCH' as 'RETAILER' | 'BRANCH' | 'DISTRIBUTOR', area: [b.area, b.city].filter(Boolean).join(', '), officerId: b.assignedOfficerId as string | undefined, officerName: b.assignedOfficerName as string | undefined, kind: 'Chain branch' })),
+      ...distributors.map((d) => ({ id: d.id, name: d.name, entityType: 'DISTRIBUTOR' as 'RETAILER' | 'BRANCH' | 'DISTRIBUTOR', area: d.city || '', officerId: undefined as string | undefined, officerName: undefined as string | undefined, kind: 'Distributor' })),
     ].filter((store) => scope !== 'OWN' || store.officerId === user.id);
     const dispatches = db.getDispatches();
     const rows = stores.map((store) => {
       const stock = currentStock({ storeId: store.id, dispatches, secondaryOrders: orders, stockCounts: counts });
       const units = [...stock.values()].reduce((sum, qty) => sum + Math.max(0, qty), 0);
-      return { ...store, status: storeStockStatus(store.id, counts, orders, today), stockUnits: stock.size ? units : null };
+      const status = storeStockStatus(store.id, counts, orders, today);
+      // A distributor's pace comes from what is billed to its stores, not from its own purchase orders.
+      if (store.entityType === 'DISTRIBUTOR') {
+        const sheet = balanceSheet({ storeId: store.id, dispatches, secondaryOrders: orders, stockCounts: counts }, minusDays(today, 29), today);
+        status.outOfStock = sheet.rows.filter((row) => row.status === 'OUT').length;
+        status.runningLow = sheet.rows.filter((row) => row.status === 'LOW').length;
+      }
+      return { ...store, status, stockUnits: stock.size ? units : null };
     });
     const storeIds = new Set(stores.map((store) => store.id));
     const recent = counts.filter((count) => storeIds.has(count.entityId))
@@ -92,7 +103,7 @@ export default function StockCountsPage() {
           <div>
             <h1 className="flex items-center gap-1.5 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
               Stock counts
-              <InfoTip label="About this page">Stock at every store: counts of what is on the shelf, and what each store sold. Open a store for its stock balance sheet. A store is due for a count after {DUE_AFTER_DAYS} days. Running low means about a week of stock or less at the current selling pace.</InfoTip>
+              <InfoTip label="About this page">Stock at every store and distributor: counts of what is on the shelf, and what each store sold. Open one for its stock balance sheet. A distributor&apos;s stock goes down as orders are billed to the stores it supplies, and each one needs a count at least every {DUE_AFTER_DAYS} days. A store is due for a count after {DUE_AFTER_DAYS} days. Running low means about a week of stock or less at the current selling pace.</InfoTip>
             </h1>
             <p className="mt-1 text-sm text-slate-500">Count a store&apos;s shelf or enter what it sold today. Both update the store&apos;s stock.</p>
           </div>
@@ -117,7 +128,7 @@ export default function StockCountsPage() {
         <section className="rounded-2xl border border-slate-200 bg-white shadow-xs">
           <div className="flex flex-col gap-3 border-b border-slate-100 p-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-wrap gap-2">
-              {chip('ALL', 'All stores', data.rows.length)}
+              {chip('ALL', 'All stores and distributors', data.rows.length)}
               {chip('OUT', 'Out of stock', tally.OUT)}
               {chip('LOW', 'Running low', tally.LOW)}
               {chip('DUE', 'Due for a count', tally.DUE)}
@@ -139,7 +150,7 @@ export default function StockCountsPage() {
           </div>
 
           {shown.length === 0 ? (
-            <p className="p-8 text-center text-sm text-slate-500">{data.rows.length ? 'No stores match these filters.' : 'No stores yet. Add stores in Stores & branches.'}</p>
+            <p className="p-8 text-center text-sm text-slate-500">{data.rows.length ? 'No stores or distributors match these filters.' : 'No stores yet. Add stores in Stores & branches.'}</p>
           ) : (
             <div className="overflow-x-auto" tabIndex={0}>
               <table className="w-full text-left text-xs">
@@ -177,8 +188,10 @@ export default function StockCountsPage() {
                         <span className="inline-flex gap-1.5">
                           <button type="button" onClick={() => setTarget({ storeId: row.id, storeName: row.name, entityType: row.entityType, mode: 'COUNT' })}
                             className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"><ClipboardList className="h-3.5 w-3.5 text-blue-600" /> Count</button>
-                          <button type="button" onClick={() => setTarget({ storeId: row.id, storeName: row.name, entityType: row.entityType, mode: 'SALES' })}
-                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"><ShoppingCart className="h-3.5 w-3.5 text-violet-600" /> Sold today</button>
+                          {row.entityType !== 'DISTRIBUTOR' && (
+                            <button type="button" onClick={() => setTarget({ storeId: row.id, storeName: row.name, entityType: row.entityType, mode: 'SALES' })}
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"><ShoppingCart className="h-3.5 w-3.5 text-violet-600" /> Sold today</button>
+                          )}
                         </span>
                       </td>
                     </tr>
