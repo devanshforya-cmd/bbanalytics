@@ -13,6 +13,8 @@ export function customerAfterDelivery(customer: Record<string, any>, orderNumber
 }
 
 const MIN_GAP_MS = 60_000;
+/** Orders settled per run, so a large backlog is cleared a batch a minute and no single request is held up for long. */
+export const SETTLE_BATCH = 40;
 let lastRun = 0;
 let running: Promise<number> | null = null;
 
@@ -32,7 +34,7 @@ export function settleDueDeliveries(nowMs: number = Date.now()): Promise<number>
 /** The database steps, with the client passed in so they can be run against a stand-in. */
 export async function settleWith(supabaseAdmin: typeof import('./supabase-server').supabaseAdmin, nowMs: number): Promise<number> {
   const due = await supabaseAdmin.from('workspace_records').select('id,data,version').eq('collection', 'orders').eq('data->>status', 'DISPATCHED')
-    .not('data->>autoDeliverAt', 'is', null).lte('data->>autoDeliverAt', new Date(nowMs).toISOString()).limit(200);
+    .not('data->>autoDeliverAt', 'is', null).lte('data->>autoDeliverAt', new Date(nowMs).toISOString()).limit(SETTLE_BATCH);
   if (due.error) throw due.error;
   const rows = ((due.data || []) as Row[]).filter((row) => isDueForAutoDelivery(row.data, nowMs));
   if (!rows.length) return 0;

@@ -19,12 +19,13 @@ export function nepalDateOf(value: number | string | Date): string {
 }
 
 /**
- * Does a newly entered order start as Dispatched? Every order still Pending, except the ones that are
- * not a normal sale: a replacement sent for an exchange, or an "exchange:" message waiting for its return.
- * Those keep following the exchange steps by hand.
+ * Does a newly entered order run on the 24-hour timer? Every new order that is Pending or already Dispatched
+ * (the entry screens send it as Dispatched), except the ones that are not a normal sale: a replacement sent
+ * for an exchange, or an "exchange:" message waiting for its return. Those keep following the exchange steps
+ * by hand. An order entered with any other status (Delivered, Cancelled…) keeps it.
  */
 export function startsDispatched(order: OrderShape): boolean {
-  return (!order.status || order.status === 'PENDING') && !order.exchangeRequested && !order.exchangeReturnId && !order.exchangeOfOrderId;
+  return (!order.status || order.status === 'PENDING' || order.status === 'DISPATCHED') && !order.exchangeRequested && !order.exchangeReturnId && !order.exchangeOfOrderId;
 }
 
 /**

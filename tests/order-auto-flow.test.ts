@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { FIELD_SALES_OFFICER_TEMPLATE } from '../src/lib/permissions.ts';
 import { autoDeliverTimeFor, canStillBeAmended, deliveredByTimer, isDueForAutoDelivery, nepalDateOf, startsDispatched } from '../src/lib/order-auto-flow.ts';
 import { prepareRecordData } from '../src/lib/db/server-workspace.ts';
-import { customerAfterDelivery, settleWith } from '../src/lib/db/order-auto-delivery.ts';
+import { SETTLE_BATCH, customerAfterDelivery, settleWith } from '../src/lib/db/order-auto-delivery.ts';
 import { DatabaseService } from '../src/lib/db/db-service.ts';
 import { findAddOnTarget, findChangeTarget } from '../src/lib/order-merge.ts';
 
@@ -16,6 +16,8 @@ const create = (extra: object = {}) => { const mutation: any = { collection: 'or
 test('which new orders start dispatched', () => {
   assert.equal(startsDispatched({ status: 'PENDING' }), true);
   assert.equal(startsDispatched({}), true);
+  assert.equal(startsDispatched({ status: 'DISPATCHED' }), true, 'the entry screens send new orders as Dispatched');
+  assert.equal(startsDispatched({ status: 'DISPATCHED', exchangeReturnId: 'r1' }), false);
   assert.equal(startsDispatched({ status: 'DELIVERED' }), false, 'an order entered with its own status keeps it');
   assert.equal(startsDispatched({ status: 'CANCELLED' }), false);
   assert.equal(startsDispatched({ status: 'PENDING', exchangeRequested: true }), false, 'an exchange message waits for its return');
@@ -31,6 +33,11 @@ test('the server starts a new order as dispatched and sets its own 24-hour timer
   const due = Date.parse(saved.autoDeliverAt);
   assert.ok(due >= before + 24 * HOUR && due <= Date.now() + 24 * HOUR, 'a browser cannot choose the time');
   assert.equal(saved.autoDelivered, undefined);
+  // The app sends a new order already as Dispatched; it still gets the server's timer.
+  const fromApp = create({ status: 'DISPATCHED', dispatchedDateAd: '2026-12-13', autoDeliverAt: '2099-01-01T00:00:00.000Z' });
+  assert.equal(fromApp.status, 'DISPATCHED');
+  assert.ok(Date.parse(fromApp.autoDeliverAt) >= before + 24 * HOUR && Date.parse(fromApp.autoDeliverAt) <= Date.now() + 24 * HOUR, 'timer set even when the order came in as Dispatched');
+  assert.equal(create({ status: 'DISPATCHED', exchangeOfOrderId: 'o0' }).autoDeliverAt, undefined);
   const replacement = create({ exchangeReturnId: 'r1' });
   assert.equal(replacement.status, 'PENDING'); assert.equal(replacement.autoDeliverAt, undefined);
   const explicit = create({ status: 'DELIVERED' });
@@ -119,4 +126,14 @@ test('new orders in the app start dispatched, and stay changeable inside the 24 
   const found = findAddOnTarget([order], { phone: '9800000001', dateAd: '2026-12-13', brandCode: 'A' });
   assert.equal(found.order?.id, order.id);
   assert.equal(findChangeTarget([order], { phone: '9800000001', dateAd: '2026-12-13', brandCode: 'A' }).order?.id, order.id);
+});
+
+test('a large backlog is settled a batch at a time, every order exactly once', async () => {
+  const now = Date.parse('2026-12-15T12:00:00.000Z');
+  const rows: { collection: string; id: string; data: any; version: number }[] = [];
+  for (let i = 0; i < 95; i += 1) rows.push({ collection: 'orders', id: `o${i}`, version: 1, data: { id: `o${i}`, status: 'DISPATCHED', autoDeliverAt: '2026-12-14T09:00:00.000Z', dispatchedDateAd: '2026-12-13', orderNumber: `A-${i}`, customerPhone: '', editHistory: [] } });
+  const db = fakeDatabase(rows);
+  const runs = [await settleWith(db, now), await settleWith(db, now), await settleWith(db, now), await settleWith(db, now)];
+  assert.deepEqual(runs, [SETTLE_BATCH, SETTLE_BATCH, 95 - 2 * SETTLE_BATCH, 0]);
+  assert.ok(rows.every((row) => row.data.status === 'DELIVERED' && row.version === 2), 'each order delivered once');
 });
