@@ -41,8 +41,8 @@
 
 @media (prefers-reduced-motion: reduce) { .bb-store-pin { transition: none; } }
 
-/* The street map is toned down a little so coloured routes stand out from it. */
-.bb-tiles-soft { filter: saturate(0.55) brightness(1.04) contrast(0.94); }
+/* The map's own box: a pale surface under the (slightly see-through) street tiles, so coloured routes stand out. */
+.bb-map-surface { background: #f8fafc; }
 
 /* Direction arrows sit under pins and never take a click; zoomed far out they would only clutter. */
 .bb-route-arrow { pointer-events: none; filter: drop-shadow(0 1px 1px rgba(15, 23, 42, 0.45)); }

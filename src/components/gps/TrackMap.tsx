@@ -59,7 +59,7 @@ export default function TrackMap({ markers = [], lines = [], circles = [], store
   useEffect(() => {
     if (!element.current || map.current) return;
     const instance = L.map(element.current, { center: KATHMANDU, zoom: 12, zoomControl: true, preferCanvas: true, attributionControl: true });
-    const street = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'bb-tiles-soft', attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' });
+    const street = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, opacity: 0.88, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' });
     const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Imagery &copy; Esri' });
     street.addTo(instance);
     L.control.layers({ Street: street, Satellite: satellite }, undefined, { position: 'topright', collapsed: true }).addTo(instance);
@@ -216,5 +216,12 @@ export default function TrackMap({ markers = [], lines = [], circles = [], store
     else instance.fitBounds(L.latLngBounds(points), { padding: [36, 36], maxZoom: 17 });
   }, [fitKey, fitTo, markers, lines, stores]);
 
-  return <div ref={element} role="region" aria-label={label} className={`${className} w-full overflow-hidden bg-slate-100 ${framed ? 'rounded-2xl border border-slate-200' : ''}`} />;
+  // Leaflet adds its own classes (leaflet-container, zoom and drag state) to the element it is given. If React
+  // owned that element's className, going full screen would change the class list and wipe them, which blanks
+  // the map until a reload. So React styles the outer box, and Leaflet gets an inner box whose class never changes.
+  return (
+    <div role="region" aria-label={label} className={`${className} w-full overflow-hidden bg-slate-100 ${framed ? 'rounded-2xl border border-slate-200' : ''}`}>
+      <div ref={element} className="bb-map-surface h-full w-full" />
+    </div>
+  );
 }
