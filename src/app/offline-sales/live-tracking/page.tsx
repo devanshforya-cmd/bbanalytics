@@ -6,7 +6,7 @@ import { db } from '@/lib/db/db-service';
 import { recordGpsPing } from '@/lib/db/gps-service';
 import { getSessionUser } from '@/lib/auth';
 import { geolocationMessage } from '@/lib/gps-validation';
-import { pinnedStores } from '@/lib/store-presence';
+import { buildPlaces } from '@/lib/map-filter';
 import { nepalDay } from '@/lib/field-activity';
 import { canPerform, hasAccess, isSuperAdmin } from '@/lib/permissions';
 import { isFieldOfficer } from '@/lib/staff-roles';
@@ -48,7 +48,12 @@ export default function LiveStaffTrackingPage() {
     return () => window.removeEventListener('bb-db-updated', refresh);
   }, []);
 
-  const stores = useMemo(() => pinnedStores(db.getRetailers(), db.getBranches(), db.getDistributors()),
+  // Every retailer, branch and distributor with a pin, and the ones without (listed in the filter bar).
+  const { places, unpinned } = useMemo(() => buildPlaces(db.getRetailers(), db.getBranches(), db.getDistributors()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [version]);
+  const stores = places;
+  const schedules = useMemo(() => db.getRecurringSchedules(),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [version]);
   const office = db.getOfficeLocation();
@@ -127,7 +132,7 @@ export default function LiveStaffTrackingPage() {
           <>
             <LeaveBoard compact />
             <LiveBoard selectedId={selectedId} onSelect={setSelectedId} onOpenDay={openDay} canEdit={canEditGps} onDutyChange={handleDutyChange}
-              stores={stores} office={office} reloadToken={reloadToken} onSetupPhone={hasAccess(currentUser, 'beat_plans') ? () => setSetupOpen(true) : undefined} />
+              stores={stores} places={places} unpinned={unpinned} schedules={schedules} riders={people.map((p) => ({ id: p.id, name: p.name }))} office={office} reloadToken={reloadToken} onSetupPhone={hasAccess(currentUser, 'beat_plans') ? () => setSetupOpen(true) : undefined} />
           </>
         )}
         {tab === 'DAY' && (showDay

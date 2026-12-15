@@ -5,10 +5,10 @@
  * list that says, per person, what they are doing right now, how far they have gone today and how
  * long they have spent in stores. Choose a person to see their route so far today.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { AlertTriangle, BatteryLow, CalendarSearch, Crosshair, RefreshCw, Smartphone } from 'lucide-react';
-import type { DutyStatus, OfficeLocation } from '@/lib/types';
+import { AlertTriangle, BatteryLow, CalendarSearch, Crosshair, Filter as FilterIcon, Maximize2, Minimize2, RefreshCw, Route as RouteIcon, Smartphone } from 'lucide-react';
+import type { DutyStatus, OfficeLocation, RecurringScheduleEntry } from '@/lib/types';
 import type { PinnedStore } from '@/lib/store-presence';
 import { formatDuration } from '@/lib/gps-analysis';
 import type { DayReport, LiveStaff } from '@/lib/gps-types';
@@ -17,6 +17,9 @@ import { nepalDay } from '@/lib/field-activity';
 import { escapeHtml, type MapCircle, type MapMarker, type MapStore } from './map-types';
 import { MapLegend, staffMarkerHtml, Stat, TONE_COLOR, TONE_PILL } from './staff-ui';
 import { routeLayers } from './route-layers';
+import MapFilterBar from './MapFilters';
+import { placePopupHtml } from './place-popup';
+import { ALL_CHANNELS, NO_FILTER, accountsWithInside, beatsOf, countByChannel, filterPlaces, isFiltered, type MapFilter, type MapPlace, type UnpinnedPlace } from '@/lib/map-filter';
 
 const TrackMap = dynamic(() => import('./TrackMap'), { ssr: false, loading: () => <div className="h-[460px] animate-pulse rounded-2xl bg-slate-100" /> });
 
@@ -29,6 +32,14 @@ interface Props {
   canEdit: boolean;
   onDutyChange: (officerId: string, duty: DutyStatus) => void;
   stores: PinnedStore[];
+  /** Every pinned store, branch and distributor with the account it sits inside (what the filters work on). */
+  places?: MapPlace[];
+  /** Places with no location, so not on the map. */
+  unpinned?: UnpinnedPlace[];
+  /** Standing beat stops, for the "beat of" filter. */
+  schedules?: RecurringScheduleEntry[];
+  /** Field staff, for the "beat of" list. */
+  riders?: { id: string; name: string }[];
   office: OfficeLocation | null;
   /** Bumped by the page to force a reload (Sync button). */
   reloadToken: number;
@@ -39,7 +50,7 @@ type Filter = 'ALL' | 'ACTIVE' | 'ATTENTION';
 
 const km = (value: number) => `${value.toFixed(1)} km`;
 
-export default function LiveBoard({ selectedId, onSelect, onOpenDay, canEdit, onDutyChange, stores, office, reloadToken, onSetupPhone }: Props) {
+export default function LiveBoard({ selectedId, onSelect, onOpenDay, canEdit, onDutyChange, stores, places = [], unpinned = [], schedules = [], riders = [], office, reloadToken, onSetupPhone }: Props) {
   const [staff, setStaff] = useState<LiveStaff[] | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -47,6 +58,10 @@ export default function LiveBoard({ selectedId, onSelect, onOpenDay, canEdit, on
   const [filter, setFilter] = useState<Filter>('ALL');
   const [showStores, setShowStores] = useState(true);
   const [route, setRoute] = useState<DayReport | null>(null);
+  const [mapFilter, setMapFilter] = useState<MapFilter>(NO_FILTER);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(true);
+  const shell = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -122,13 +137,58 @@ export default function LiveBoard({ selectedId, onSelect, onOpenDay, canEdit, on
   // Every store and the office as an icon pin; the places the chosen person stopped at are drawn
   // by their route instead (numbered, in order), so they are left out here.
   const routePlaces = new Set(route && route.officerId === selectedId ? route.analysis.stops.flatMap((stop) => (stop.place ? [stop.place.id] : [])) : []);
+  const riderName = useMemo(() => new Map([...riders.map((r) => [r.id, r.name] as const), ...(staff || []).map((p) => [p.officerId, p.officerName] as const)]), [riders, staff]);
+  // The places the filter bar lets through, and what each kind chip would add on top of the other filters.
+  const shownPlaces = useMemo(() => filterPlaces(places, mapFilter, schedules, today), [places, mapFilter, schedules, today]);
+  const chipCounts = useMemo(() => countByChannel(filterPlaces(places, mapFilter, schedules, today, true)), [places, mapFilter, schedules, today]);
+  const accounts = useMemo(() => accountsWithInside(places), [places]);
+  const beatRiders = useMemo(() => {
+    const stops = new Map<string, Set<string>>();
+    for (const entry of schedules) if (entry.active !== false && (!entry.endDateAd || entry.endDateAd >= today)) stops.set(entry.officerId, (stops.get(entry.officerId) || new Set()).add(entry.storeId));
+    const ids = new Set([...riders.map((r) => r.id), ...stops.keys()]);
+    return [...ids].map((id) => ({ id, name: riderName.get(id) || 'Unknown rider', stops: stops.get(id)?.size || 0 })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [schedules, riders, riderName, today]);
+  const popups = useMemo(() => new Map(shownPlaces.map((place) => [place.id, placePopupHtml(place, beatsOf(place.id, schedules, today).map((b) => ({ name: riderName.get(b.officerId) || 'A rider', days: b.days })))])), [shownPlaces, schedules, today, riderName]);
+  const filtered = isFiltered(mapFilter);
+  const changeFilter = (next: MapFilter) => {
+    setMapFilter(next);
+    // Picking someone's beat also picks them: their position and today's route show on the map too.
+    if (next.officerId && next.officerId !== mapFilter.officerId) onSelect(next.officerId);
+  };
+  const resetFilter = () => setMapFilter({ ...NO_FILTER, channels: ALL_CHANNELS });
+  // Full screen: a fixed overlay (works everywhere, including the phone app), plus the browser's own
+  // full screen where it is allowed. Escape leaves either.
+  const enterFullscreen = () => {
+    setFiltersOpen(typeof window === 'undefined' || window.innerWidth >= 640);
+    setFullscreen(true);
+    try { void shell.current?.requestFullscreen?.().catch(() => {}); } catch { /* the overlay alone is enough */ }
+  };
+  const leaveFullscreen = useCallback(() => {
+    setFullscreen(false);
+    try { if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); } catch { /* already out */ }
+  }, []);
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') leaveFullscreen(); };
+    const onChange = () => { if (!document.fullscreenElement) setFullscreen(false); };
+    const html = document.documentElement;
+    const before = html.style.overflow;
+    html.style.overflow = 'hidden';
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('fullscreenchange', onChange);
+    return () => { html.style.overflow = before; document.removeEventListener('keydown', onKey); document.removeEventListener('fullscreenchange', onChange); };
+  }, [fullscreen, leaveFullscreen]);
+
   const mapStores: MapStore[] = [
-    ...(showStores ? stores.filter((store) => !routePlaces.has(store.id)).map((store) => ({ id: store.id, lat: store.lat, lng: store.lng, name: store.name, kind: store.kind })) : []),
+    ...(showStores ? shownPlaces.filter((place) => !routePlaces.has(place.id)).map((place) => ({ id: place.id, lat: place.lat, lng: place.lng, name: place.name, kind: place.kind, popup: popups.get(place.id) })) : []),
     ...(office && !routePlaces.has('office') ? [{ id: 'office', lat: office.lat, lng: office.lng, name: office.label?.trim() || 'Office', kind: 'OFFICE' as const, z: 50 }] : []),
     ...layers.stores,
   ];
-  const legendKinds = [...new Set([...(showStores ? stores.map((store) => store.kind) : []), ...(office ? ['OFFICE' as const] : [])])];
-  const fitKey = selectedId ? `person:${selectedId}:${route ? 'route' : 'pos'}` : `all:${staff ? staff.length : 0}`;
+  const legendKinds = [...new Set([...(showStores ? shownPlaces.map((place) => place.kind) : []), ...(office ? ['OFFICE' as const] : [])])];
+  const filterSig = filtered ? `${[...mapFilter.channels].sort().join('')}|${mapFilter.officerId}|${mapFilter.day}|${mapFilter.insideId}|${mapFilter.query.trim().toLowerCase()}` : '';
+  const fitKey = `${selectedId ? `person:${selectedId}:${route ? 'route' : 'pos'}` : `all:${staff ? staff.length : 0}`}|${filterSig}`;
+  // With a filter on, the map frames the places that are left; otherwise it frames the people.
+  const fitTo = filtered && shownPlaces.length > 0 ? 'stores' : 'auto';
 
   return (
     <div className="space-y-4">
@@ -191,13 +251,37 @@ export default function LiveBoard({ selectedId, onSelect, onOpenDay, canEdit, on
 
         {/* Map */}
         <div className="space-y-2">
-          <div className="relative">
-            <TrackMap markers={markers} circles={circles} lines={layers.lines} stores={mapStores} fitKey={fitKey} className="h-[460px] lg:h-[560px]" label="Live staff map" />
-            <label className="absolute bottom-10 left-3 z-[500] flex items-center gap-1.5 rounded-lg bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow">
-              <input type="checkbox" checked={showStores} onChange={(e) => setShowStores(e.target.checked)} />Show store pins ({stores.length})
-            </label>
+          <div ref={shell} role="region" aria-label={fullscreen ? 'Full-screen map' : 'Map and filters'} className={fullscreen ? 'fixed inset-0 z-[1200] flex flex-col gap-2 bg-slate-100 p-2 sm:p-3' : 'space-y-2'}>
+            {fullscreen && (
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-slate-900">Live map</h2>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => setFiltersOpen((open) => !open)} aria-expanded={filtersOpen} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700">
+                    <FilterIcon className="h-3.5 w-3.5" />Filters{filtered ? ' (on)' : ''}
+                  </button>
+                  <button type="button" onClick={leaveFullscreen} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white"><Minimize2 className="h-3.5 w-3.5" />Exit full screen</button>
+                </div>
+              </div>
+            )}
+            {(!fullscreen || filtersOpen) && (
+              <div className={fullscreen ? 'max-h-[40vh] overflow-y-auto' : ''}>
+                <MapFilterBar filter={mapFilter} onChange={changeFilter} counts={chipCounts} riders={beatRiders} accounts={accounts} shown={shownPlaces.length} total={places.length}
+                  unpinned={unpinned} filtered={filtered} onReset={resetFilter} compact={fullscreen} />
+              </div>
+            )}
+            <div className={fullscreen ? 'relative min-h-0 flex-1' : 'relative'}>
+              <TrackMap markers={markers} circles={circles} lines={layers.lines} stores={mapStores} fitKey={fitKey} fitTo={fitTo} className={fullscreen ? 'h-full' : 'h-[460px] lg:h-[560px]'} framed={!fullscreen} label="Live staff map" />
+              <label className="absolute bottom-10 left-3 z-[500] flex items-center gap-1.5 rounded-lg bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow">
+                <input type="checkbox" checked={showStores} onChange={(e) => setShowStores(e.target.checked)} />Show store pins ({shownPlaces.length}{filtered ? ` of ${places.length}` : ''})
+              </label>
+              {!fullscreen && (
+                <button type="button" onClick={enterFullscreen} aria-label="Open the map full screen" title="Full screen" className="absolute right-[10px] top-[56px] z-[500] flex h-[34px] w-[34px] items-center justify-center rounded-md border-2 border-black/20 bg-white text-slate-700 shadow-sm hover:bg-slate-50">
+                  <Maximize2 className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+            {legendKinds.length > 0 && <div className={fullscreen ? 'rounded-xl bg-white/90 px-3 py-1.5' : ''}><MapLegend kinds={legendKinds} /></div>}
           </div>
-          {legendKinds.length > 0 && <MapLegend kinds={legendKinds} />}
 
           {selected ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
@@ -213,6 +297,9 @@ export default function LiveBoard({ selectedId, onSelect, onOpenDay, canEdit, on
                         {(Object.keys(DUTY_LABEL) as DutyStatus[]).map((duty) => <option key={duty} value={duty}>{DUTY_LABEL[duty]}</option>)}
                       </select>
                     </label>
+                  )}
+                  {places.length > 0 && mapFilter.officerId !== selected.person.officerId && (
+                    <button type="button" onClick={() => setMapFilter({ ...mapFilter, officerId: selected.person.officerId, day: 'ANY' })} className="btn btn-secondary text-xs"><RouteIcon className="h-3.5 w-3.5" />Show only their beat</button>
                   )}
                   <button type="button" onClick={() => onOpenDay(selected.person.officerId, today)} className="btn btn-primary text-xs"><CalendarSearch className="h-3.5 w-3.5" />Full day report</button>
                 </div>

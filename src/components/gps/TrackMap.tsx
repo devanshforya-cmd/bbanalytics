@@ -20,10 +20,14 @@ export interface TrackMapProps {
   markers?: MapMarker[]; lines?: MapLine[]; circles?: MapCircle[]; stores?: MapStore[];
   /** Change this to re-fit the view (e.g. the selected person or day). */
   fitKey: string;
+  /** What to frame when re-fitting: the people and routes (default), or the store pins (a filter is on). */
+  fitTo?: 'auto' | 'stores';
   /** Open this marker's or store's popup after drawing. */
   openId?: string | null;
   className?: string;
   label?: string;
+  /** Rounded corners and a border (default). Off when the map fills the screen. */
+  framed?: boolean;
 }
 
 const KATHMANDU: [number, number] = [27.7172, 85.324];
@@ -31,7 +35,7 @@ const KATHMANDU: [number, number] = [27.7172, 85.324];
 const NEAR_ZOOM = 15;
 const FAR_ZOOM = 12;
 
-export default function TrackMap({ markers = [], lines = [], circles = [], stores = [], fitKey, openId, className = 'h-[420px]', label = 'Map' }: TrackMapProps) {
+export default function TrackMap({ markers = [], lines = [], circles = [], stores = [], fitKey, fitTo = 'auto', openId, className = 'h-[420px]', label = 'Map', framed = true }: TrackMapProps) {
   const element = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const layers = useRef<{ lines: L.LayerGroup; circles: L.LayerGroup; markers: L.LayerGroup; stores: L.LayerGroup } | null>(null);
@@ -181,14 +185,16 @@ export default function TrackMap({ markers = [], lines = [], circles = [], store
     const instance = map.current;
     if (!instance || fitted.current === fitKey) return;
     const own: L.LatLngExpression[] = [...markers.map((m) => [m.lat, m.lng] as [number, number]), ...lines.flatMap((l) => l.points)];
-    // With nobody on the map, show the stores instead of an empty city.
-    const points = own.length ? own : stores.map((s) => [s.lat, s.lng] as [number, number]);
+    const storePoints = stores.map((s) => [s.lat, s.lng] as [number, number]);
+    const placePoints = stores.filter((s) => s.kind !== 'OFFICE').map((s) => [s.lat, s.lng] as [number, number]);
+    // With a filter on, frame what is left; with nobody on the map, show the stores instead of an empty city.
+    const points = fitTo === 'stores' && placePoints.length ? placePoints : own.length ? own : storePoints;
     if (!points.length) return;
     fitted.current = fitKey;
     instance.invalidateSize();
     if (points.length === 1) instance.setView(points[0], 16);
     else instance.fitBounds(L.latLngBounds(points), { padding: [36, 36], maxZoom: 17 });
-  }, [fitKey, markers, lines, stores]);
+  }, [fitKey, fitTo, markers, lines, stores]);
 
-  return <div ref={element} role="region" aria-label={label} className={`${className} w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-100`} />;
+  return <div ref={element} role="region" aria-label={label} className={`${className} w-full overflow-hidden bg-slate-100 ${framed ? 'rounded-2xl border border-slate-200' : ''}`} />;
 }
