@@ -266,8 +266,9 @@ export default function OrderPage() {
 
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              Ordered {formatDate(order.orderDateAd, order.orderDateBs)} · {order.source === 'WHATSAPP_EXTRACTOR' || order.source === 'Extractor' ? 'WhatsApp extractor' : order.source === 'FIELD_CALL' || order.source === 'Field' ? 'Field call' : 'Manual entry'}
-              {order.legacyOrderNumber && <> · earlier ID <span className="font-mono">{order.legacyOrderNumber}</span></>}
+              Ordered {formatDate(order.orderDateAd, order.orderDateBs)} · {order.source === 'WHATSAPP_EXTRACTOR' || order.source === 'Extractor' ? 'WhatsApp extractor' : order.source === 'WEBSITE_CSV' ? 'Website CSV import' : order.source === 'FIELD_CALL' || order.source === 'Field' ? 'Field call' : 'Manual entry'}
+              {order.websiteOrderNumber && <> · website order <span className="font-mono">{order.websiteOrderNumber}</span></>}
+              {order.legacyOrderNumber && order.legacyOrderNumber !== order.websiteOrderNumber && <> · earlier ID <span className="font-mono">{order.legacyOrderNumber}</span></>}
             </p>
           </div>
           <Link href="/orderflow/daily-orders" className="inline-flex items-center gap-1.5 self-start rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50 sm:self-center"><ArrowLeft className="h-3.5 w-3.5" /> Daily orders</Link>

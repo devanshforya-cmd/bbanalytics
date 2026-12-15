@@ -950,6 +950,8 @@ export interface Order {
   customerPhone: string;
   alternatePhone?: string;
   extractorRequestHash?: string;
+  /** The website's own order number (for example FN-4199), when the order came from the website shipping CSV. */
+  websiteOrderNumber?: string;
   province: string;
   district: string;
   address: string;
@@ -963,7 +965,7 @@ export interface Order {
   assignedToId?: string;
   assignedToName?: string;
   status: OrderStatus;
-  source: 'WHATSAPP_EXTRACTOR' | 'MANUAL' | 'FIELD_CALL' | 'Extractor' | 'Manual' | 'Field';
+  source: 'WHATSAPP_EXTRACTOR' | 'WEBSITE_CSV' | 'MANUAL' | 'FIELD_CALL' | 'Extractor' | 'Manual' | 'Field';
   linkedCallId?: string;
   orderDocUrl?: string;
   notes?: string;

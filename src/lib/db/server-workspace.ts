@@ -443,6 +443,12 @@ export function prepareRecordData(person: User, mutation: WorkspaceMutation, pri
         data.status = 'DISPATCHED';
         data.dispatchedDateAd = typeof data.dispatchedDateAd === 'string' && data.dispatchedDateAd ? data.dispatchedDateAd : nepalDateOf(now);
         data.autoDeliverAt = autoDeliverTimeFor(now);
+        // A website order imported for an earlier day runs its 24 hours from that day, not from the import, so it settles
+        // as Delivered at once instead of waiting another day (see the Website CSV page).
+        if (data.source === 'WEBSITE_CSV' && typeof data.orderDateAd === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.orderDateAd) && data.orderDateAd < nepalDateOf(now)) {
+          const anchor = Date.parse(`${data.orderDateAd}T12:00:00+05:45`);
+          if (Number.isFinite(anchor)) { data.dispatchedDateAd = data.orderDateAd; data.autoDeliverAt = autoDeliverTimeFor(anchor); }
+        }
       }
     } else {
       // The timer is the server's: a browser cannot start, move or remove it. A person changing the status takes over, which ends it.

@@ -592,7 +592,7 @@ export default function DailyOrdersPage() {
                             <OrderStatusControl order={ord} compact />
                           </td>
                           <td className="py-3 px-3 text-[11px] text-slate-500">
-                            {ord.source === 'WHATSAPP_EXTRACTOR' ? 'Extractor' : ord.source === 'MANUAL' ? 'Manual' : 'Field'}
+                            {ord.source === 'WHATSAPP_EXTRACTOR' ? 'Extractor' : ord.source === 'WEBSITE_CSV' ? 'Website' : ord.source === 'MANUAL' ? 'Manual' : 'Field'}
                           </td>
                           <td className="py-3 px-3 text-right">
                             <div className="flex items-center justify-end gap-1.5">

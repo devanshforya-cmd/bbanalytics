@@ -9,7 +9,7 @@ import type { FeatureKey } from './permissions';
 
 export type PageKey =
   | 'p.dashboard' | 'p.products'
-  | 'p.orders_extractor' | 'p.orders_manual' | 'p.orders_all' | 'p.orders_daily' | 'p.orders_monthly'
+  | 'p.orders_extractor' | 'p.orders_website' | 'p.orders_manual' | 'p.orders_all' | 'p.orders_daily' | 'p.orders_monthly'
   | 'p.sales_offers' | 'p.delivery_failures' | 'p.follow_ups' | 'p.customer_calls'
   | 'p.feedback' | 'p.returns' | 'p.issue_categories'
   | 'p.customers' | 'p.customer_insights'
@@ -77,6 +77,7 @@ export const PAGES: PageDefinition[] = [
   page('p.products', 'Products & combos', 'overview', 'products', 'Catalogue, prices, stock and combos', { href: '/products', scoped: false }),
 
   page('p.orders_extractor', 'WhatsApp extractor', 'online', 'orderflow', 'Paste WhatsApp messages and save them as orders', { href: '/orderflow/extractor', actions: NO_DELETE, needs: ['s.money', 's.customers'] }),
+  page('p.orders_website', 'Website orders', 'online', 'orderflow', 'Upload a day’s website shipping CSV and save it as orders, linked to existing customers', { href: '/orderflow/website-orders', actions: NO_DELETE, needs: ['s.money', 's.customers'] }),
   page('p.orders_manual', 'Manual order entry', 'online', 'orderflow', 'Type in an order by hand', { href: '/orderflow/manual-entry', actions: NO_DELETE, needs: ['s.money', 's.customers'] }),
   page('p.orders_all', 'All orders', 'online', 'order_desk', 'Search orders, change delivery status, log failures, returns and exchanges', { href: '/orderflow/orders', answers: ['order_desk', 'orderflow'] }),
   page('p.orders_daily', 'Daily orders', 'online', 'orderflow', 'Each day’s orders checked against the sheet', { href: '/orderflow/daily-orders', actions: VIEW_ONLY }),
