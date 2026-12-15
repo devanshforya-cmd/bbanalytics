@@ -85,8 +85,8 @@ test('customers are linked by phone, whatever the way the number was written', (
   assert.equal(linkCustomer('9801110099', 'Gita Magar', customers, orders).status, 'POSSIBLE', 'same name, other number: shown, never merged');
   assert.equal(linkCustomer('9801110098', 'New Person', customers, orders).status, 'NEW');
   assert.equal(linkCustomer('9801110001', 'Sita', [customer('9801110001', 'Sita'), customer('+9779801110001', 'Sita R')], []).status, 'DUPLICATE_PROFILES');
-  assert.deepEqual(['Anjila', 'Anjila Poudel'].map(name => nameRelation(name, 'Anjila Poudel')), ['SIMILAR', 'SAME']);
-  assert.equal(nameRelation('Nana Limbu', 'Ichhingma Limbu'), 'DIFFERENT', 'a shared surname alone is not the same person');
+  assert.deepEqual(['Binita', 'Binita Sharma'].map(name => nameRelation(name, 'Binita Sharma')), ['SIMILAR', 'SAME']);
+  assert.equal(nameRelation('Rina Tamang', 'Sunita Tamang'), 'DIFFERENT', 'a shared surname alone is not the same person');
 });
 
 test('already imported, sent twice and already saved orders are held back; the rest are ready', () => {
