@@ -53,6 +53,13 @@ export function storePinHtml(options: StorePinOptions): string {
 /** Diameter of the count bubble: grows slowly with the number of stores in it. */
 export function clusterSize(count: number): number { return Math.round(Math.min(54, 34 + Math.log2(Math.max(1, count)) * 5)); }
 
+/** A small arrow showing which way a route goes. White with a coloured edge, so it reads on any line colour. */
+export function arrowHtml(bearing: number, color: string): string {
+  const safe = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#0f172a';
+  const turn = Number.isFinite(bearing) ? Math.round(bearing) : 0;
+  return `<div style="width:16px;height:16px;transform:rotate(${turn}deg)"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 L13 13 L8 10.2 L3 13 Z" fill="#ffffff" stroke="${safe}" stroke-width="1.6" stroke-linejoin="round"/></svg></div>`;
+}
+
 /** A round count bubble for several overlapping stores; coloured by the most common kind among them. */
 export function clusterHtml(count: number, kind: PlaceKind): string {
   const size = clusterSize(count);

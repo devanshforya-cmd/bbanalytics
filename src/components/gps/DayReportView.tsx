@@ -16,9 +16,11 @@ import { downloadCsv } from '@/lib/csv-download';
 import type { DayReport } from '@/lib/gps-types';
 import { BASIS_NOTE, matchVisits, VERDICT_TEXT, type VisitVerdict } from '@/lib/gps-view';
 import type { PinnedStore } from '@/lib/store-presence';
-import type { MapMarker, MapStore, StoreState } from './map-types';
+import type { MapArrow, MapMarker, MapStore, StoreState } from './map-types';
 import { MapLegend, PLACE_COLOR, Stat } from './staff-ui';
-import { routeLayers, TRIP_COLOR, TRIP_LABEL } from './route-layers';
+import { routeLayers, TRIP_LABEL } from './route-layers';
+import RouteStyleBar, { useRouteStyle } from './RouteStyleBar';
+import { tripColor } from '@/lib/route-style';
 
 const TrackMap = dynamic(() => import('./TrackMap'), { ssr: false, loading: () => <div className="h-[460px] animate-pulse rounded-2xl bg-slate-100" /> });
 
@@ -74,13 +76,16 @@ export default function DayReportView({ people, officerId, day, onChange, canDow
     if (report?.office) map.set('office', report.office);
     return map;
   }, [stores, report]);
+  const [routeStyle, setRouteStyle] = useRouteStyle();
+  const [focusTrip, setFocusTrip] = useState<number | null>(null);
+  useEffect(() => { setFocusTrip(null); }, [officerId, day]);
   const layers = useMemo(() => {
-    if (!analysis) return { lines: [], markers: [], stores: [] as MapStore[] };
+    if (!analysis) return { lines: [], markers: [], stores: [] as MapStore[], arrows: [] as MapArrow[], summary: null };
     const state = new Map<number, StoreState>();
     for (const row of visits?.rows || []) if (row.stop) state.set(row.stop.index, row.verdict === 'CONFIRMED' ? 'VISITED' : 'UNLOGGED');
     for (const stop of visits?.unplanned || []) state.set(stop.index, 'UNLOGGED');
-    return routeLayers(analysis, { onStop: (index) => setOpenId(`stop-${index}`), placeAt: (id) => where.get(id), stateOf: (stop) => state.get(stop.index) });
-  }, [analysis, visits, where]);
+    return routeLayers(analysis, { onStop: (index) => setOpenId(`stop-${index}`), placeAt: (id) => where.get(id), stateOf: (stop) => state.get(stop.index), style: routeStyle, focus: focusTrip });
+  }, [analysis, visits, where, routeStyle, focusTrip]);
 
   const markers: MapMarker[] = [...layers.markers];
   const mapStores: MapStore[] = [...layers.stores];
@@ -170,7 +175,8 @@ export default function DayReportView({ people, officerId, day, onChange, canDow
           </div>
 
           <div className="space-y-2">
-            <TrackMap markers={markers} lines={[...trace, ...layers.lines]} stores={mapStores} fitKey={`${officerId}:${day}`} openId={openId} className="h-[420px] lg:h-[520px]" label="Route map" />
+            {analysis && <RouteStyleBar trips={analysis.trips} style={routeStyle} onStyle={setRouteStyle} focus={focusTrip} onFocus={setFocusTrip} summary={layers.summary} />}
+            <TrackMap markers={markers} lines={[...trace, ...layers.lines]} arrows={layers.arrows} stores={mapStores} fitKey={`${officerId}:${day}`} openId={openId} className="h-[420px] lg:h-[520px]" label="Route map" />
             <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
               <MapLegend kinds={legendKinds} states={legendStates} />
               {stores.length > 0 && (
@@ -197,7 +203,7 @@ export default function DayReportView({ people, officerId, day, onChange, canDow
                   </li>
                 ) : item.kind === 'trip' ? (
                   <li key={`t${item.trip.index}`} className="flex items-start gap-3 px-3 py-1 text-xs text-slate-600">
-                    <span className="mt-1 h-3 w-1.5 shrink-0 rounded-full" style={{ background: TRIP_COLOR[item.trip.kind] }} aria-hidden="true" />
+                    <span className="mt-1 h-3 w-1.5 shrink-0 rounded-full" style={{ background: tripColor(item.trip.index) }} aria-hidden="true" />
                     <span><strong className="text-slate-800">{item.trip.km.toFixed(1)} km</strong>{item.trip.road ? ' by road' : ' straight-line'} · {formatDuration(item.trip.seconds)} · {TRIP_LABEL[item.trip.kind].toLowerCase()}{item.trip.avgSpeedKmh ? ` · avg ${Math.round(item.trip.avgSpeedKmh)} km/h` : ''}{item.trip.ongoing ? ' · now' : ''}</span>
                   </li>
                 ) : (

@@ -14,9 +14,10 @@ import { formatDuration } from '@/lib/gps-analysis';
 import type { DayReport, LiveStaff } from '@/lib/gps-types';
 import { ageLabel, freshness, liveHeadline } from '@/lib/gps-view';
 import { nepalDay } from '@/lib/field-activity';
-import { escapeHtml, type MapCircle, type MapMarker, type MapStore } from './map-types';
+import { escapeHtml, type MapArrow, type MapCircle, type MapMarker, type MapStore } from './map-types';
 import { MapLegend, staffMarkerHtml, Stat, TONE_COLOR, TONE_PILL } from './staff-ui';
 import { routeLayers } from './route-layers';
+import RouteStyleBar, { useRouteStyle } from './RouteStyleBar';
 import MapFilterBar from './MapFilters';
 import { placePopupHtml } from './place-popup';
 import { ALL_CHANNELS, NO_FILTER, accountsWithInside, beatsOf, countByChannel, filterPlaces, isFiltered, type MapFilter, type MapPlace, type UnpinnedPlace } from '@/lib/map-filter';
@@ -127,12 +128,15 @@ export default function LiveBoard({ selectedId, onSelect, onOpenDay, canEdit, on
     });
     if (isSelected && position.accuracyM != null) circles.push({ id: `acc-${person.officerId}`, lat: position.lat, lng: position.lng, radius: position.accuracyM, color: '#2563eb' });
   }
+  const [routeStyle, setRouteStyle] = useRouteStyle();
+  const [focusTrip, setFocusTrip] = useState<number | null>(null);
+  useEffect(() => { setFocusTrip(null); }, [selectedId]);
   const layers = useMemo(() => {
-    if (!route || route.officerId !== selectedId) return { lines: [], markers: [], stores: [] as MapStore[] };
+    if (!route || route.officerId !== selectedId) return { lines: [], markers: [], stores: [] as MapStore[], arrows: [] as MapArrow[], summary: null };
     const where = new Map<string, { lat: number; lng: number }>(stores.map((store) => [store.id, store]));
     if (office) where.set('office', office);
-    return routeLayers(route.analysis, { placeAt: (id) => where.get(id) });
-  }, [route, selectedId, stores, office]);
+    return routeLayers(route.analysis, { placeAt: (id) => where.get(id), style: routeStyle, focus: focusTrip });
+  }, [route, selectedId, stores, office, routeStyle, focusTrip]);
   markers.push(...layers.markers);
   // Every store and the office as an icon pin; the places the chosen person stopped at are drawn
   // by their route instead (numbered, in order), so they are left out here.
@@ -270,7 +274,7 @@ export default function LiveBoard({ selectedId, onSelect, onOpenDay, canEdit, on
               </div>
             )}
             <div className={fullscreen ? 'relative min-h-0 flex-1' : 'relative'}>
-              <TrackMap markers={markers} circles={circles} lines={layers.lines} stores={mapStores} fitKey={fitKey} fitTo={fitTo} className={fullscreen ? 'h-full' : 'h-[460px] lg:h-[560px]'} framed={!fullscreen} label="Live staff map" />
+              <TrackMap markers={markers} circles={circles} lines={layers.lines} arrows={layers.arrows} stores={mapStores} fitKey={fitKey} fitTo={fitTo} className={fullscreen ? 'h-full' : 'h-[460px] lg:h-[560px]'} framed={!fullscreen} label="Live staff map" />
               <label className="absolute bottom-10 left-3 z-[500] flex items-center gap-1.5 rounded-lg bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow">
                 <input type="checkbox" checked={showStores} onChange={(e) => setShowStores(e.target.checked)} />Show store pins ({shownPlaces.length}{filtered ? ` of ${places.length}` : ''})
               </label>
@@ -280,6 +284,9 @@ export default function LiveBoard({ selectedId, onSelect, onOpenDay, canEdit, on
                 </button>
               )}
             </div>
+            {route && route.officerId === selectedId && route.analysis.trips.length > 0 && (
+              <RouteStyleBar trips={route.analysis.trips} style={routeStyle} onStyle={setRouteStyle} focus={focusTrip} onFocus={setFocusTrip} summary={layers.summary} />
+            )}
             {legendKinds.length > 0 && <div className={fullscreen ? 'rounded-xl bg-white/90 px-3 py-1.5' : ''}><MapLegend kinds={legendKinds} /></div>}
           </div>
 

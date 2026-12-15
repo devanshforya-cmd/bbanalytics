@@ -2,7 +2,16 @@
 import type { PlaceKind } from '@/lib/gps-analysis';
 
 export interface MapMarker { id: string; lat: number; lng: number; html: string; size?: number; popup?: string; title?: string; z?: number; onClick?: () => void }
-export interface MapLine { id: string; points: [number, number][]; color: string; weight?: number; dash?: string; opacity?: number; /** HTML shown when the line is tapped. */ popup?: string }
+export interface MapLine {
+  id: string; points: [number, number][]; color: string; weight?: number; dash?: string; opacity?: number;
+  /** HTML shown when the line is tapped. */ popup?: string;
+  /** A white edge under the line, so a coloured route stands out from the street map and from the routes beside it. */
+  casing?: boolean;
+  /** Flat line ends, for stripes (round ends would join the dashes into a solid line). */
+  butt?: boolean;
+}
+/** A small arrow on a route showing which way it goes. Decorative: it takes no clicks and no keyboard focus. */
+export interface MapArrow { id: string; lat: number; lng: number; /** Compass degrees, 0 = north. */ bearing: number; color: string }
 export interface MapCircle { id: string; lat: number; lng: number; radius: number; color: string; fill?: number; dash?: string }
 /**
  * How a store stands for the day, shown as a small badge on its pin:

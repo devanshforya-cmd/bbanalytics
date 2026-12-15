@@ -13,11 +13,11 @@ import 'leaflet/dist/leaflet.css';
 import './track-map.css';
 import { clusterPoints } from '@/lib/map-cluster';
 import type { PlaceKind } from '@/lib/gps-analysis';
-import type { MapCircle, MapLine, MapMarker, MapStore } from './map-types';
-import { clusterHtml, clusterSize, PIN, stackPopupHtml, storePinHtml, storePopupHtml } from './store-icons';
+import type { MapArrow, MapCircle, MapLine, MapMarker, MapStore } from './map-types';
+import { arrowHtml, clusterHtml, clusterSize, PIN, stackPopupHtml, storePinHtml, storePopupHtml } from './store-icons';
 
 export interface TrackMapProps {
-  markers?: MapMarker[]; lines?: MapLine[]; circles?: MapCircle[]; stores?: MapStore[];
+  markers?: MapMarker[]; lines?: MapLine[]; circles?: MapCircle[]; stores?: MapStore[]; arrows?: MapArrow[];
   /** Change this to re-fit the view (e.g. the selected person or day). */
   fitKey: string;
   /** What to frame when re-fitting: the people and routes (default), or the store pins (a filter is on). */
@@ -35,10 +35,10 @@ const KATHMANDU: [number, number] = [27.7172, 85.324];
 const NEAR_ZOOM = 15;
 const FAR_ZOOM = 12;
 
-export default function TrackMap({ markers = [], lines = [], circles = [], stores = [], fitKey, fitTo = 'auto', openId, className = 'h-[420px]', label = 'Map', framed = true }: TrackMapProps) {
+export default function TrackMap({ markers = [], lines = [], circles = [], stores = [], arrows = [], fitKey, fitTo = 'auto', openId, className = 'h-[420px]', label = 'Map', framed = true }: TrackMapProps) {
   const element = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
-  const layers = useRef<{ lines: L.LayerGroup; circles: L.LayerGroup; markers: L.LayerGroup; stores: L.LayerGroup } | null>(null);
+  const layers = useRef<{ lines: L.LayerGroup; arrows: L.LayerGroup; circles: L.LayerGroup; markers: L.LayerGroup; stores: L.LayerGroup } | null>(null);
   const fitted = useRef<string | null>(null);
   const opened = useRef<Map<string, L.Marker>>(new Map());
   const storeDrawn = useRef('');
@@ -47,7 +47,8 @@ export default function TrackMap({ markers = [], lines = [], circles = [], store
   // What the layers look like, as text: a layer is only redrawn when this changes, so the live page's
   // periodic refresh does not close a popup someone has open.
   const markerSig = useMemo(() => JSON.stringify(markers.map((m) => [m.id, m.lat, m.lng, m.html, m.popup, m.z, m.size, m.title])), [markers]);
-  const lineSig = useMemo(() => JSON.stringify(lines.map((l) => [l.id, l.color, l.weight, l.dash, l.opacity, l.popup, l.points.length, l.points[0], l.points[l.points.length - 1]])), [lines]);
+  const lineSig = useMemo(() => JSON.stringify(lines.map((l) => [l.id, l.color, l.weight, l.dash, l.opacity, l.casing, l.popup, l.points.length, l.points[0], l.points[l.points.length >> 1], l.points[l.points.length - 1]])), [lines]);
+  const arrowSig = useMemo(() => JSON.stringify(arrows.map((a) => [a.id, a.lat, a.lng, a.bearing, a.color])), [arrows]);
   const circleSig = useMemo(() => JSON.stringify(circles.map((c) => [c.id, c.lat, c.lng, c.radius, c.color, c.fill, c.dash])), [circles]);
   const storeSig = useMemo(() => JSON.stringify(stores.map((s) => [s.id, s.lat, s.lng, s.name, s.kind, s.state, s.number, s.showLabel, s.emphasis, s.popup, s.z])), [stores]);
   // Click handlers change identity on every render; keep the newest ones where Leaflet can reach them.
@@ -58,12 +59,12 @@ export default function TrackMap({ markers = [], lines = [], circles = [], store
   useEffect(() => {
     if (!element.current || map.current) return;
     const instance = L.map(element.current, { center: KATHMANDU, zoom: 12, zoomControl: true, preferCanvas: true, attributionControl: true });
-    const street = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' });
+    const street = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'bb-tiles-soft', attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' });
     const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Imagery &copy; Esri' });
     street.addTo(instance);
     L.control.layers({ Street: street, Satellite: satellite }, undefined, { position: 'topright', collapsed: true }).addTo(instance);
     L.control.scale({ imperial: false }).addTo(instance);
-    layers.current = { circles: L.layerGroup().addTo(instance), lines: L.layerGroup().addTo(instance), stores: L.layerGroup().addTo(instance), markers: L.layerGroup().addTo(instance) };
+    layers.current = { circles: L.layerGroup().addTo(instance), lines: L.layerGroup().addTo(instance), arrows: L.layerGroup().addTo(instance), stores: L.layerGroup().addTo(instance), markers: L.layerGroup().addTo(instance) };
     map.current = instance;
     const sync = () => {
       const level = instance.getZoom();
@@ -98,13 +99,32 @@ export default function TrackMap({ markers = [], lines = [], circles = [], store
     const group = layers.current;
     if (!group) return;
     group.lines.clearLayers();
+    // All the white edges first, then all the coloured lines, so no edge ever covers another route.
+    for (const line of lines) {
+      if (line.points.length < 2 || !line.casing) continue;
+      L.polyline(line.points, { color: '#ffffff', weight: (line.weight ?? 4) + 3, opacity: 0.9, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(group.lines);
+    }
     for (const line of lines) {
       if (line.points.length < 2) continue;
-      const drawn = L.polyline(line.points, { color: line.color, weight: line.weight ?? 4, opacity: line.opacity ?? 0.85, dashArray: line.dash, lineCap: 'round', lineJoin: 'round', interactive: !!line.popup }).addTo(group.lines);
+      const drawn = L.polyline(line.points, { color: line.color, weight: line.weight ?? 4, opacity: line.opacity ?? 0.85, dashArray: line.dash, lineCap: line.butt ? 'butt' : 'round', lineJoin: 'round', interactive: !!line.popup }).addTo(group.lines);
       if (line.popup) drawn.bindPopup(line.popup);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lineSig]);
+
+  // Direction arrows on the routes.
+  useEffect(() => {
+    const group = layers.current;
+    if (!group) return;
+    group.arrows.clearLayers();
+    for (const arrow of arrows) {
+      L.marker([arrow.lat, arrow.lng], {
+        icon: L.divIcon({ html: arrowHtml(arrow.bearing, arrow.color), className: 'bb-map-marker bb-route-arrow', iconSize: [16, 16], iconAnchor: [8, 8] }),
+        interactive: false, keyboard: false, zIndexOffset: -100,
+      }).addTo(group.arrows);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arrowSig]);
 
   // People and other one-off markers.
   useEffect(() => {
