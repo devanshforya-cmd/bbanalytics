@@ -17,6 +17,7 @@ import { storeStockStatus } from '@/lib/stock-count-sheet';
 import { balanceSheet, currentStock } from '@/lib/store-stock';
 import { shelfForecast } from '@/lib/store-records';
 import { productLabel } from '@/lib/sub-brands';
+import CountGapBadge from '@/components/stock/CountGapBadge';
 
 /** A store counted longer ago than this is due for a count. */
 const DUE_AFTER_DAYS = 14;
@@ -224,7 +225,7 @@ export default function StockCountsPage() {
                     )}
                     {open && (
                       <table className="mt-2 w-full text-left text-xs">
-                        <thead><tr className="text-[11px] text-slate-500"><th className="py-1 font-semibold">Product</th>{count.mode === 'SALES' && <th className="py-1 text-right font-semibold">Sold</th>}<th className="py-1 text-right font-semibold">{count.mode === 'SALES' ? 'Stock after' : 'Shelf'}</th><th className="py-1 text-right font-semibold">Before</th><th className="py-1 text-right font-semibold">Sells a day</th></tr></thead>
+                        <thead><tr className="text-[11px] text-slate-500"><th className="py-1 font-semibold">Product</th>{count.mode === 'SALES' && <th className="py-1 text-right font-semibold">Sold</th>}<th className="py-1 text-right font-semibold">{count.mode === 'SALES' ? 'Stock after' : 'Shelf'}</th><th className="py-1 text-right font-semibold">Before</th>{count.mode !== 'SALES' && <><th className="py-1 text-right font-semibold" title="What the system showed in stock just before this count">System had</th><th className="py-1 pl-2 text-right font-semibold" title="Counted minus what the system showed">Difference</th></>}<th className="py-1 text-right font-semibold">Sells a day</th></tr></thead>
                         <tbody className="divide-y divide-slate-50">
                           {count.items.map((item) => {
                             const product = products.find((p) => p.id === item.productId);
@@ -235,6 +236,10 @@ export default function StockCountsPage() {
                                 {count.mode === 'SALES' && <td className="py-1.5 text-right font-bold text-violet-800">{item.soldQty || 0}</td>}
                                 <td className={`py-1.5 text-right font-bold ${item.shelfQty === 0 ? 'text-rose-700' : 'text-slate-900'}`}>{item.shelfQty}</td>
                                 <td className="py-1.5 text-right text-slate-500">{item.previousQty}</td>
+                                {count.mode !== 'SALES' && <>
+                                  <td className="py-1.5 text-right text-slate-500">{item.systemQty ?? '–'}</td>
+                                  <td className="py-1.5 pl-2 text-right">{item.systemQty === undefined ? <span className="text-slate-400">–</span> : <CountGapBadge counted={item.shelfQty} system={item.systemQty} compact />}</td>
+                                </>}
                                 <td className="py-1.5 text-right text-slate-500">{pace == null ? '–' : pace}</td>
                               </tr>
                             );

@@ -165,3 +165,28 @@ test('a distributor is due for a count by the same days rule as a store', () => 
   assert.equal(storeStockStatus(DIST, counts, [], '2026-12-14').daysSinceCount, 24);
   assert.equal(storeStockStatus('dist-never', counts, [], '2026-12-14').daysSinceCount, null);
 });
+
+test('a later count is compared with what the system showed: short, extra and matching, per product and in total', () => {
+  const input = {
+    ...base,
+    dispatches: [billed({ items: [line('p1', 24), line('p2', 10), line('p3', 5)] })],
+    stockCounts: [
+      counted('c1', DIST, '2026-12-01', { p1: 100, p2: 50, p3: 20 }, '2026-12-01T08:00:00Z'),
+      // after billing the system shows p1 76, p2 40, p3 15; the distributor counts 70 (short 6), 40 (matches), 18 (3 extra)
+      counted('c2', DIST, '2026-12-10', { p1: 70, p2: 40, p3: 18 }, '2026-12-10T08:00:00Z'),
+    ],
+  };
+  const sheet = balanceSheet(input, '2026-12-01', '2026-12-31');
+  const row = (id: string) => sheet.rows.find((r) => r.productId === id)!;
+  assert.equal(row('p1').countDifference, -6);
+  assert.equal(row('p2').countDifference, 0);
+  assert.equal(row('p3').countDifference, 3);
+  assert.equal(sheet.totals.countDifference, -3);
+  // the count statement says what the system had and by how much the count differed
+  const count = row('p1').movements.filter((m) => m.kind === 'COUNT' && !m.opening)[0];
+  assert.equal(count.balanceBefore, 76);
+  assert.equal(count.counted, 70);
+  assert.equal(count.change, -6);
+  // closing stock is what was counted
+  assert.equal(row('p1').closing, 70);
+});

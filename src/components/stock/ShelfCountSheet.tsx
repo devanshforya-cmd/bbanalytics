@@ -9,7 +9,8 @@ import { db } from '@/lib/db/db-service';
 import { toast } from '@/components/common/Toast';
 import { formatDualDate } from '@/lib/nepali-calendar';
 import { productLabel } from '@/lib/sub-brands';
-import { checkCount, type SheetRow } from '@/lib/stock-count-sheet';
+import { checkCount, countGap, type SheetRow } from '@/lib/stock-count-sheet';
+import CountGapBadge from './CountGapBadge';
 import { extraRows, loadStockDraft, saveStockDraft, savedQuantities, stockItems, visitStockSheet, type Quantities, type StockMode } from '@/lib/visit-drafts';
 import type { StockCount } from '@/lib/types';
 
@@ -106,6 +107,13 @@ export default function ShelfCountSheet({ target, onClose, onSaved }: { target: 
   const shownRows = words.length ? rows.filter((row) => words.every((w) => `${row.label} ${row.fullName} ${row.brandCode}`.toLowerCase().includes(w))) : rows;
   const counted = rows.filter((row) => typeof quantities[row.productId] === 'number').length;
   const missing = rows.length - counted;
+  // How far the count is from what the system shows, added up over the products counted so far.
+  const gapTotals = selling ? null : rows.reduce((sum, row) => {
+    const qty = quantities[row.productId];
+    if (typeof qty !== 'number') return sum;
+    const gap = countGap(qty, stock.get(row.productId));
+    return gap.kind === 'SHORT' ? { ...sum, short: sum.short + Math.abs(gap.diff) } : gap.kind === 'EXTRA' ? { ...sum, extra: sum.extra + gap.diff } : sum;
+  }, { short: 0, extra: 0 });
   const set = (id: string, value: number | null) => {
     setConfirmPartial(false);
     setByMode((all) => ({ ...all, [mode]: { ...all[mode], [id]: value === null ? null : Math.max(0, value) } }));
@@ -164,7 +172,7 @@ export default function ShelfCountSheet({ target, onClose, onSaved }: { target: 
         </div>
         {distributor ? (
           <div className="border-b border-slate-100 px-5 py-3">
-            <p className="text-[11px] text-slate-600">Count what is in the distributor&apos;s stock now. The count becomes its stock, and orders billed to the stores it supplies take units off from here. Photos are not needed.</p>
+            <p className="text-[11px] text-slate-600">Count what is in the distributor&apos;s stock now. The count becomes its stock, and orders billed to the stores it supplies take units off from here. Beside each product you see how far your count is from what the system shows. Photos are not needed.</p>
           </div>
         ) : (
         <div className="border-b border-slate-100 px-5 py-3">
@@ -217,12 +225,15 @@ export default function ShelfCountSheet({ target, onClose, onSaved }: { target: 
                           {after !== null && <> · after: <strong className={after < 0 ? 'text-rose-700' : 'text-emerald-700'}>{after}</strong></>}
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center rounded-xl border border-slate-300 bg-white">
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                      <div className="flex items-center rounded-xl border border-slate-300 bg-white">
                         <button type="button" aria-label={`One fewer ${row.label}`} onClick={() => set(row.productId, (qty ?? 0) - 1)} className="h-10 w-10 text-lg text-slate-600 hover:bg-slate-100 rounded-l-xl">−</button>
                         <NumberInput aria-label={`${selling ? 'Units sold' : 'Shelf count'} of ${row.label}`} type="number" inputMode="numeric" min={0} placeholder="–" value={qty ?? ''}
                           onChange={(e) => set(row.productId, e.target.value === '' ? null : parseInt(e.target.value) || 0)}
                           className="h-10 w-14 border-x border-slate-200 text-center text-base font-bold outline-none placeholder:text-slate-300" />
                         <button type="button" aria-label={`One more ${row.label}`} onClick={() => set(row.productId, (qty ?? 0) + 1)} className="h-10 w-10 text-lg text-slate-600 hover:bg-slate-100 rounded-r-xl">+</button>
+                      </div>
+                      {!selling && typeof qty === 'number' && <CountGapBadge counted={qty} system={inStock} />}
                       </div>
                     </div>
                     {after !== null && after < 0 && (
@@ -266,6 +277,9 @@ export default function ShelfCountSheet({ target, onClose, onSaved }: { target: 
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0 text-xs text-slate-500">
                 <span className="block">{selling ? `${counted} ${counted === 1 ? 'product' : 'products'} sold. Leave the rest empty.` : `${counted} of ${rows.length} counted. Empty means not counted.`}</span>
+                {gapTotals && (gapTotals.short || gapTotals.extra) ? (
+                  <span className="block font-semibold text-slate-700">Difference from the system: {gapTotals.short ? <span className="text-rose-700">−{gapTotals.short} short</span> : null}{gapTotals.short && gapTotals.extra ? ' · ' : ''}{gapTotals.extra ? <span className="text-amber-800">+{gapTotals.extra} extra</span> : null}</span>
+                ) : null}
                 {visitId && (dirty[mode]
                   ? <span className="block font-semibold text-amber-700">Not saved yet. Your numbers stay here until you save or check out.</span>
                   : existing ? <span className="block text-emerald-700">Saved. Change anything and save again until you check out.</span> : null)}

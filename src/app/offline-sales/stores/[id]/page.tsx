@@ -1,5 +1,6 @@
 'use client';
 
+import CountGapBadge from '@/components/stock/CountGapBadge';
 import { cleanContactPhone } from '@/lib/phone';
 import { hasCreditLimit } from '@/lib/payment-terms';
 import StoredPhoto from '@/components/common/StoredPhoto';
@@ -1024,7 +1025,7 @@ export default function StoreDetailPage() {
                         <div className="flex justify-between items-center text-[11px] mt-1 text-slate-600">
                           {sc.mode === 'SALES'
                             ? <span>Sold: <strong>{item.soldQty || 0}</strong> (stock {item.previousQty} → {item.shelfQty})</span>
-                            : <span>Shelf: <strong>{item.shelfQty}</strong> (before: {item.previousQty})</span>}
+                            : <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">Shelf: <strong>{item.shelfQty}</strong> (before: {item.previousQty}){item.systemQty !== undefined && <><span>system had {item.systemQty}</span><CountGapBadge counted={item.shelfQty} system={item.systemQty} compact /></>}</span>}
                           {item.flaggedDrop && (
                             <span className="text-[11px] text-rose-600 font-semibold bg-rose-50 px-1 rounded">
                               &gt;50% Drop

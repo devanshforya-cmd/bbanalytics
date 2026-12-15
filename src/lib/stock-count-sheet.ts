@@ -107,13 +107,31 @@ export function checkCount(row: Pick<SheetRow, 'lastQty' | 'deliveredSince' | 'e
   return 'OK';
 }
 
-/** The items to save: counted rows only, with the previous count and the drop flag set properly. */
-export function buildCountItems(rows: SheetRow[], quantities: Record<string, number | null | undefined>) {
+/**
+ * How a count compares with what the system said was in stock. `system` is the stock the records showed
+ * just before the count (undefined or null: nothing was recorded yet, so this count is the opening stock).
+ */
+export type CountGap = { kind: 'FIRST' } | { kind: 'MATCH'; diff: 0 } | { kind: 'SHORT'; diff: number } | { kind: 'EXTRA'; diff: number };
+export function countGap(counted: number, system: number | null | undefined): CountGap {
+  if (system === undefined || system === null) return { kind: 'FIRST' };
+  const diff = Math.round(counted) - Math.round(system);
+  if (diff === 0) return { kind: 'MATCH', diff: 0 };
+  return diff < 0 ? { kind: 'SHORT', diff } : { kind: 'EXTRA', diff };
+}
+
+/**
+ * The items to save: counted rows only, with the previous count and the drop flag set properly.
+ * `stock` is what the records showed in stock at that moment; it is kept with the count so the
+ * difference (counted minus system) can always be shown later.
+ */
+export function buildCountItems(rows: SheetRow[], quantities: Record<string, number | null | undefined>, stock?: Map<string, number>) {
   return rows.filter((row) => typeof quantities[row.productId] === 'number').map((row) => {
     const shelfQty = Math.max(0, Math.round(quantities[row.productId] as number));
     const previousQty = row.lastQty ?? 0;
+    const system = stock?.get(row.productId);
     return { productId: row.productId, productName: row.fullName, brandCode: row.brandCode, ...(row.subBrandId ? { subBrandId: row.subBrandId } : {}),
-      shelfQty, previousQty, flaggedDrop: row.lastQty !== null && row.lastQty > 0 && shelfQty < row.lastQty * 0.5 };
+      shelfQty, previousQty, flaggedDrop: row.lastQty !== null && row.lastQty > 0 && shelfQty < row.lastQty * 0.5,
+      ...(typeof system === 'number' ? { systemQty: Math.round(system) } : {}) };
   });
 }
 

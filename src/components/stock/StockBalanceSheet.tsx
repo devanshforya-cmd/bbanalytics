@@ -47,8 +47,8 @@ function describe(move: StockMovement) {
   if (move.kind === 'SOLD') return { what: 'Sold', detail: move.by ? `entered by ${move.by}` : 'sales entry' };
   const by = move.by ? ` by ${move.by}` : '';
   if (move.opening) return { what: 'Opening stock', detail: `first count, ${move.counted}${by}` };
-  const gap = move.change < 0 ? `: ${-move.change} sold since last record` : move.change > 0 ? `: ${move.change} more than recorded, came in without an order here` : ': matches the records';
-  return { what: 'Shelf count', detail: `counted ${move.counted}${by}${gap}` };
+  const gap = move.change < 0 ? `${-move.change} short (gone without a recorded sale or billed order)` : move.change > 0 ? `${move.change} extra (came in without an order here)` : 'matches';
+  return { what: 'Shelf count', detail: `counted ${move.counted}${by}, system had ${move.balanceBefore}: ${gap}` };
 }
 
 /**
@@ -107,7 +107,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
   const notBilledRows = sheet.rows.filter((row) => row.notBilledToDate > 0);
   const notBilledUnits = notBilledRows.reduce((sum, row) => sum + row.notBilledToDate, 0);
   const neverBilled = notBilledRows.filter((row) => row.source === 'NOT_BILLED').length;
-  const totals = rows.reduce((sum, row) => ({ opening: sum.opening + row.opening, received: sum.received + row.received, supplied: sum.supplied + row.supplied, restored: sum.restored + row.restored, sold: sum.sold + row.sold, entered: sum.entered + row.soldEntered, byCount: sum.byCount + row.soldByCount, found: sum.found + row.found, closing: sum.closing + row.closing, onOrder: sum.onOrder + row.onOrder }), { opening: 0, received: 0, supplied: 0, restored: 0, sold: 0, entered: 0, byCount: 0, found: 0, closing: 0, onOrder: 0 });
+  const totals = rows.reduce((sum, row) => ({ opening: sum.opening + row.opening, received: sum.received + row.received, supplied: sum.supplied + row.supplied, restored: sum.restored + row.restored, sold: sum.sold + row.sold, entered: sum.entered + row.soldEntered, byCount: sum.byCount + row.soldByCount, found: sum.found + row.found, diff: sum.diff + row.countDifference, closing: sum.closing + row.closing, onOrder: sum.onOrder + row.onOrder }), { opening: 0, received: 0, supplied: 0, restored: 0, sold: 0, entered: 0, byCount: 0, found: 0, diff: 0, closing: 0, onOrder: 0 });
   // A distributor's sheet: units billed to the stores it supplies leave its stock.
   const showSupplied = sheet.rows.some((row) => row.supplied > 0 || row.restored > 0);
   const valueNow = rows.reduce((sum, row) => sum + Math.max(0, row.closing) * (products.find((p) => p.id === row.productId)?.mrp || 0), 0);
@@ -121,7 +121,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
       { key: 'productName', label: 'Product', formatter: (_v, row) => name(row) },
       { key: 'brandCode', label: 'Brand', formatter: (v) => brandName(String(v)) },
       { key: 'opening', label: `Opening ${range.from}` }, { key: 'received', label: 'Received' }, { key: 'supplied', label: 'Billed to stores' }, { key: 'restored', label: 'Back from cancelled orders' }, { key: 'sold', label: 'Sold' },
-      { key: 'soldEntered', label: 'Sold: entered' }, { key: 'soldByCount', label: 'Sold: from counts' }, { key: 'found', label: 'Found by counts' },
+      { key: 'soldEntered', label: 'Sold: entered' }, { key: 'soldByCount', label: 'Sold: from counts' }, { key: 'found', label: 'Found by counts' }, { key: 'countDifference', label: 'Count difference (counted minus system)' },
       { key: 'closing', label: `Closing ${range.to}` }, { key: 'onOrder', label: 'On order' },
       { key: 'perDay', label: 'Goes per day' }, { key: 'daysLeft', label: 'Days left' }, { key: 'lastCountAd', label: 'Last counted' },
       { key: 'status', label: 'Status', formatter: (v) => STATUS[v as BalanceRow['status']].label },
@@ -167,7 +167,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
             { label: 'Received', value: signed(totals.received), tone: 'text-emerald-700' },
             ...(showSupplied ? [{ label: 'Billed to stores', value: totals.supplied - totals.restored ? `−${(totals.supplied - totals.restored).toLocaleString()}` : '0', tone: 'text-rose-700', sub: totals.restored ? `${totals.supplied.toLocaleString()} billed, ${totals.restored.toLocaleString()} back from cancelled orders` : 'taken off when the order is billed' }] : []),
             { label: 'Sold', value: totals.sold ? `−${totals.sold.toLocaleString()}` : '0', tone: 'text-slate-900', sub: totals.sold ? `${totals.entered.toLocaleString()} entered · ${totals.byCount.toLocaleString()} from counts` : undefined },
-            { label: 'Found by counts', value: totals.found ? `+${totals.found.toLocaleString()}` : '0', tone: 'text-slate-900', sub: 'more than recorded, after the opening count' },
+            { label: 'Count difference', value: signed(totals.diff), tone: totals.diff < 0 ? 'text-rose-700' : totals.diff > 0 ? 'text-amber-800' : 'text-slate-900', sub: totals.byCount || totals.found ? `${totals.byCount ? `−${totals.byCount.toLocaleString()} short` : ''}${totals.byCount && totals.found ? ' · ' : ''}${totals.found ? `+${totals.found.toLocaleString()} extra` : ''}, counted vs system` : 'counts matched the system' },
             { label: 'In stock now', value: totals.closing.toLocaleString(), tone: 'text-blue-800', sub: valueNow ? `Rs. ${Math.round(valueNow).toLocaleString()} at MRP` : undefined },
             { label: 'On order', value: totals.onOrder.toLocaleString(), tone: 'text-violet-700', sub: 'not delivered yet' },
           ].map((tile) => (
@@ -218,6 +218,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
                   {showSupplied && <th className="px-3 py-2 text-right font-semibold" title="Units billed to the stores this distributor supplies, taken off the day the order is billed. Orders cancelled put them back">Billed to stores</th>}
                   <th className="px-3 py-2 text-right font-semibold" title="Entered as sold, plus units gone as found by shelf counts">Sold</th>
                   <th className="px-3 py-2 text-right font-semibold" title="Units a count found above the records: opening stock, an unrecorded delivery, or a miscount">Found</th>
+                  <th className="px-3 py-2 text-right font-semibold" title="Counted minus what the system showed, added up for the period. Minus: fewer than the system. Plus: more than the system">Count difference</th>
                   <th className="bg-blue-50/70 px-3 py-2 text-right font-bold text-blue-900">Closing</th>
                   <th className="px-3 py-2 text-right font-semibold">On order</th>
                   <th className="px-3 py-2 text-right font-semibold">Goes / day</th>
@@ -243,6 +244,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
                         {showSupplied && <td className={`${num} ${row.supplied - row.restored ? 'font-semibold text-rose-700' : 'text-slate-400'}`} title={row.restored ? `${row.supplied} billed, ${row.restored} back from cancelled orders` : undefined}>{row.supplied - row.restored > 0 ? `−${(row.supplied - row.restored).toLocaleString()}` : '–'}</td>}
                         <td className={`${num} ${row.sold ? 'font-semibold text-slate-900' : 'text-slate-400'}`} title={row.sold ? `${row.soldEntered} entered, ${row.soldByCount} from counts` : undefined}>{row.sold ? `−${row.sold.toLocaleString()}` : '–'}</td>
                         <td className={`${num} ${row.found ? 'font-semibold text-slate-700' : 'text-slate-400'}`}>{row.found ? `+${row.found.toLocaleString()}` : '–'}</td>
+                        <td className={`${num} font-semibold ${row.countDifference < 0 ? 'text-rose-700' : row.countDifference > 0 ? 'text-amber-800' : 'text-slate-400'}`} title={row.countDifference ? `${row.soldByCount} fewer and ${row.found} more than the system showed, added up` : 'Counts matched the system'}>{row.countDifference ? signed(row.countDifference) : '–'}</td>
                         <td className={`${num} bg-blue-50/40 text-sm font-black ${row.closing < 0 ? 'text-amber-800' : row.closing === 0 ? 'text-rose-700' : 'text-blue-900'}`}>{row.closing.toLocaleString()}</td>
                         <td className={`${num} ${row.onOrder ? 'font-semibold text-violet-700' : 'text-slate-400'}`}>{row.onOrder || '–'}</td>
                         <td className={`${num} text-slate-600`}>{row.perDay === null ? '–' : row.perDay}</td>
@@ -252,7 +254,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
                       </tr>
                       {expanded && (
                         <tr>
-                          <td colSpan={showSupplied ? 12 : 11} className="bg-slate-50/70 px-3 pb-3 pt-0">
+                          <td colSpan={showSupplied ? 13 : 12} className="bg-slate-50/70 px-3 pb-3 pt-0">
                             {row.movements.length === 0 ? (
                               <p className="rounded-lg bg-white p-3 text-[11px] text-slate-500">No movements in this period. Opening and closing are both {row.closing}.</p>
                             ) : (
@@ -291,6 +293,7 @@ export default function StockBalanceSheet({ storeIds, title, fileLabel, onCount,
                   {showSupplied && <td className={`${num} text-rose-700`}>{totals.supplied - totals.restored > 0 ? `−${(totals.supplied - totals.restored).toLocaleString()}` : '–'}</td>}
                   <td className={num}>{totals.sold ? `−${totals.sold.toLocaleString()}` : '–'}</td>
                   <td className={num}>{totals.found ? `+${totals.found.toLocaleString()}` : '–'}</td>
+                  <td className={`${num} ${totals.diff < 0 ? 'text-rose-700' : totals.diff > 0 ? 'text-amber-800' : ''}`}>{totals.diff ? signed(totals.diff) : '–'}</td>
                   <td className={`${num} bg-blue-50/70 text-sm text-blue-900`}>{totals.closing.toLocaleString()}</td>
                   <td className={`${num} text-violet-700`}>{totals.onOrder || '–'}</td>
                   <td colSpan={4} />

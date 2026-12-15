@@ -641,6 +641,8 @@ export interface StockCountItem {
   damagedQty?: number;
   /** On a "Sold today" entry: units sold. shelfQty is then the balance after the sale. */
   soldQty?: number;
+  /** On a shelf count: what the records showed in stock just before it. shelfQty minus this is the difference. */
+  systemQty?: number;
 }
 
 export interface StockCount {

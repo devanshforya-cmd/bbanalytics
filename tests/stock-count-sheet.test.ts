@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCountItems, checkCount, countSheet, storeStockStatus } from '../src/lib/stock-count-sheet.ts';
+import { buildCountItems, checkCount, countGap, countSheet, storeStockStatus } from '../src/lib/stock-count-sheet.ts';
 
 const products = [
   { id: 'a', name: 'Forya Underarm Deodorant Roll On - Aqua', alias: 'Aqua roll-on', brandCode: 'FORYA', subBrandId: 'sb_forya_body', active: true },
@@ -51,4 +51,25 @@ test('store status: last count, out of stock and running low', () => {
   assert.equal(status.outOfStock, 1);
   assert.equal(status.runningLow, 1, 'a: 10 left at 2 a day = 5 days');
   assert.equal(storeStockStatus('none', [], [], '2026-11-20').daysSinceCount, null);
+});
+
+test('count gap: counted compared with what the system showed', () => {
+  assert.deepEqual(countGap(12, 15), { kind: 'SHORT', diff: -3 });
+  assert.deepEqual(countGap(20, 15), { kind: 'EXTRA', diff: 5 });
+  assert.deepEqual(countGap(15, 15), { kind: 'MATCH', diff: 0 });
+  assert.deepEqual(countGap(0, 4), { kind: 'SHORT', diff: -4 });
+  assert.deepEqual(countGap(7, undefined), { kind: 'FIRST' });
+  assert.deepEqual(countGap(7, null), { kind: 'FIRST' });
+  assert.deepEqual(countGap(3, 0), { kind: 'EXTRA', diff: 3 }, 'system said none, three found');
+});
+
+test('a saved count keeps what the system showed, so the difference can be shown later', () => {
+  const rows = [
+    { productId: 'a', fullName: 'Full A', label: 'A', brandCode: 'FORYA', lastQty: 10, lastDateAd: '2026-11-11', deliveredSince: 0, perDay: null, expected: null },
+    { productId: 'b', fullName: 'Full B', label: 'B', brandCode: 'FORYA', lastQty: null, lastDateAd: null, deliveredSince: 0, perDay: null, expected: null },
+  ];
+  const items = buildCountItems(rows as any, { a: 4, b: 9 }, new Map([['a', 7]]));
+  assert.equal(items.find((i) => i.productId === 'a')?.systemQty, 7);
+  assert.equal('systemQty' in items.find((i) => i.productId === 'b')!, false, 'no record yet: nothing to compare with');
+  assert.equal(buildCountItems(rows as any, { a: 4 }).some((i) => 'systemQty' in i), false, 'without a stock map nothing is stored');
 });

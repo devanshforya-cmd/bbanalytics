@@ -139,7 +139,7 @@ export function savedQuantities(existing: StockCount | undefined, mode: StockMod
 export function stockItems(rows: SheetRow[], quantities: Quantities, mode: StockMode, stock: Map<string, number>): StockCountItem[] {
   return mode === 'SALES'
     ? buildSalesItems(rows.map((row) => ({ productId: row.productId, productName: row.fullName, brandCode: row.brandCode, subBrandId: row.subBrandId })), quantities, stock) as StockCountItem[]
-    : buildCountItems(rows, quantities) as StockCountItem[];
+    : buildCountItems(rows, quantities, stock) as StockCountItem[];
 }
 
 /** Save what a rider has entered for one kind of entry. Returns the saved record, or null when nothing was entered. */
