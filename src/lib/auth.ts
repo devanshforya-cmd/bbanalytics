@@ -4,6 +4,7 @@ import { User } from './types';
 import { db } from './db/db-service';
 import { firstAllowedPath, hasAccess, isSuperAdmin } from './permissions';
 import { normalizePhoneNumber } from './auth-utils';
+import { resetNativeTracker } from './native-tracker';
 
 const SESSION_KEY = 'bb_auth_user_session_v3';
 const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -123,6 +124,8 @@ export function logout(): void {
       await fetch('/api/auth/logout', { method: 'POST', signal: controller.signal });
     } catch { /* Clear local access even if the server is unreachable. */ }
     finally { window.clearTimeout(timeout); }
+    // The phone's tracking key and anything not yet sent are cleared, so the next person on this phone starts clean.
+    await resetNativeTracker();
     try {
       if ('serviceWorker' in navigator) {
         const registration = await navigator.serviceWorker.getRegistration('/sw.js');

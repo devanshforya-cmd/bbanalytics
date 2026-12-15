@@ -5,7 +5,7 @@ import { withoutPhoneAppOverlap } from './gps-backlog';
 import { inWorkHours, nepalClock, validateWorkHours } from './work-hours';
 
 export interface GpsMeta {
-  source?: 'owntracks' | 'traccar' | 'browser';
+  source?: 'owntracks' | 'traccar' | 'app' | 'browser';
   speedKmh?: number;
   /** OwnTracks trigger letter (p, c, b, r, u, t, v). */
   trigger?: string;
@@ -26,7 +26,7 @@ export async function saveTrustedGps(user: User, fix: GpsFix, status: StaffLiveS
   if (meta.source === 'browser') {
     const { data: current, error } = await supabaseAdmin.from('gps_pings').select('created_at,source').eq('officer_id', user.id).maybeSingle();
     if (error) throw unavailable();
-    if ((current?.source === 'owntracks' || current?.source === 'traccar') && Math.abs(Date.parse(fix.capturedAt) - Date.parse(current.created_at)) < 120000) return { saved: false, capturedAt: current.created_at, skipped: 'phone-app' as const };
+    if ((current?.source === 'owntracks' || current?.source === 'traccar' || current?.source === 'app') && Math.abs(Date.parse(fix.capturedAt) - Date.parse(current.created_at)) < 120000) return { saved: false, capturedAt: current.created_at, skipped: 'phone-app' as const };
   }
   // 1. The trail. A repeat of the same fix (a phone retrying) is ignored by the unique index.
   const track = await supabaseAdmin.from('gps_track').upsert({
@@ -72,7 +72,7 @@ export async function saveTrustedGpsBatch(user: User, fixes: GpsFix[], status: S
   if (meta.source === 'browser') {
     const from = new Date(Date.parse(sorted[0].capturedAt) - 120000).toISOString();
     const to = new Date(Date.parse(sorted[sorted.length - 1].capturedAt) + 120000).toISOString();
-    const { data, error } = await supabaseAdmin.from('gps_track').select('captured_at').eq('officer_id', user.id).in('source', ['owntracks', 'traccar']).gte('captured_at', from).lte('captured_at', to).limit(5000);
+    const { data, error } = await supabaseAdmin.from('gps_track').select('captured_at').eq('officer_id', user.id).in('source', ['owntracks', 'traccar', 'app']).gte('captured_at', from).lte('captured_at', to).limit(5000);
     if (error) throw unavailable();
     kept = withoutPhoneAppOverlap(sorted, (data || []).map((row) => Date.parse(row.captured_at)).filter(Number.isFinite));
   }

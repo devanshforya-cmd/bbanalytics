@@ -153,7 +153,7 @@ export default function DayReportView({ people, officerId, day, onChange, canDow
       {analysis && analysis.fixes.used === 0 && !loading && (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-600">
           <p className="font-semibold text-slate-800">No usable GPS for {report!.officerName} on this day.</p>
-          <p className="mt-1">{analysis.fixes.received ? `${analysis.fixes.received} positions arrived but none were precise enough.` : 'The phone did not report anything. For tracking in a pocket it needs the OwnTracks app set up under Profile → GPS sharing.'}</p>
+          <p className="mt-1">{analysis.fixes.received ? `${analysis.fixes.received} positions arrived but none were precise enough.` : 'The phone did not report anything. For tracking in a pocket it needs the Brand Bucket Field app (Android) or OwnTracks, set up under Profile → GPS sharing.'}</p>
         </div>
       )}
 

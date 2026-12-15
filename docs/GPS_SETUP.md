@@ -8,7 +8,30 @@
 
 ## Why a phone app is needed
 
-Browsers pause web pages when the phone locks or the app is not in front. The in-app GPS control (a foreground tracker) therefore only reports while the app is open. For a phone in a pocket with the screen off, each person installs the free **OwnTracks** app once. It keeps reporting in the background and queues positions while there is no signal, then sends them when the connection returns. The server accepts those late positions into the trail.
+Browsers pause web pages when the phone locks or the app is not in front. The in-app GPS control (a foreground tracker) therefore only reports while the app is open. For a phone in a pocket with the screen off there are two routes:
+
+- **Android: the Brand Bucket Field app** (below). The same website inside an app shell, plus a background location service. It connects itself to the person's account, so there is nothing to type or import.
+- **iPhone, or anyone who prefers it: the free OwnTracks app**, set up once as described after that.
+
+### Brand Bucket Field (Android app)
+
+Source: `android-app/` (Capacitor shell + a small native plugin; see `android-app/README.md`). The signed install file is served from `public/app/brandbucket-field.apk` and linked from **Profile → GPS sharing → Keep tracking when the phone is locked** in any browser. The app loads the live website, so website updates need no new install.
+
+How it works:
+
+1. The rider installs the file (allowing "install unknown apps" for the browser once), opens it and signs in as usual.
+2. The website, running in the app, makes the person's private key through their signed-in session (`POST /api/gps/devices`, same as OwnTracks) and hands it to the app. The key is stored encrypted on the phone (Android Keystore). A new key replaces the old one every 60 days, or when the server refuses it.
+3. The website also hands down the working schedule (hours, days off, holidays, leave, "end my day", manual duty). The app starts and stops its own foreground service by it, so a rider who never opens the app in the morning is still tracked, and the phone does not track at night.
+4. While active, the service asks Google's fused location provider for high-accuracy fixes (every 15 s while moving, every 60 s when standing still), keeps a fix only if it is better than 100 m, and has moved about 20 m or has not been recorded for 3 minutes. Fixes from a mock-location app are not recorded. Each fix is saved in a file on the phone, then posted in batches to `/api/gps/owntracks` (the same receiver and format as OwnTracks, Basic auth, `User-Agent: BrandBucketField/...`, saved with source `app`). Without signal, fixes wait (up to about 12,000) and are sent when it returns. Fixes older than 60 hours are dropped; the server takes 72.
+5. After a restart or an app update it starts again by itself. A 15-minute alarm restarts it if the phone's battery manager stops it.
+
+In the app, **Profile → GPS sharing** shows a checklist: location "all the time", battery "Unrestricted", notifications, connected, the last position and accuracy, and positions waiting to be sent. A banner at the top asks to finish the first two when missing.
+
+Things that cannot be tested without a phone, and that should be checked on the first rider's phone: that background fixes keep arriving with the screen off for a full working day (Xiaomi, Oppo, Vivo, Realme and Samsung phones are the usual trouble: allow Autostart and set battery to Unrestricted), the permission screens on that Android version, and photo capture and PDF sharing inside the app shell.
+
+### OwnTracks
+
+Each person installs the free **OwnTracks** app once. It keeps reporting in the background and queues positions while there is no signal, then sends them when the connection returns. The server accepts those late positions into the trail.
 
 ### One-time setup (about two minutes, on the staff member's own phone)
 
@@ -18,7 +41,7 @@ Browsers pause web pages when the phone locks or the app is not in front. The in
 4. Allow location **all the time** with **Precise** on. On Android set the app's battery use to **Unrestricted**; on iPhone turn on Background App Refresh. Do not swipe the app away.
 5. Press **Check that it is reporting**. The panel shows the last position, its accuracy and the battery once the first position arrives.
 
-The private key is shown once, is stored only as a SHA-256 hash, lasts 90 days and is replaced when set up again (the old phone stops working). It only allows sending that person's position. Disconnecting removes it immediately.
+The private key is shown once, is stored only as a SHA-256 hash, lasts 90 days and is replaced when set up again (the old phone stops working; there is one key per person, so setting up the Android app on a phone replaces an OwnTracks setup on another). It only allows sending that person's position. Disconnecting removes it immediately.
 
 An existing **Traccar Client** pairing keeps working through the older receiver (`/api/gps/native`). OwnTracks is recommended because it queues offline positions and needs no typing.
 

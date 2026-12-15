@@ -8,7 +8,7 @@ import { hasAccess } from '@/lib/permissions';
 import { geolocationMessage, freshGpsFix, type GpsFix } from '@/lib/gps-validation';
 import { nepalClock } from '@/lib/work-hours';
 
-const consentKey = (id: string) => `bb_gps_enabled_v1_${id}`;
+export const consentKey = (id: string) => `bb_gps_enabled_v1_${id}`;
 /** Set when someone ends their day early, so working-hours sharing stops for the rest of that day. */
 export const dayEndedKey = (id: string) => `bb_day_ended_v1_${id}`;
 

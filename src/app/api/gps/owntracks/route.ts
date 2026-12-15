@@ -12,11 +12,14 @@ const MAX_MESSAGES = 100;
 /** Fixes this inaccurate are kept out of the trail altogether; the app is told "received" so it does not retry them. */
 const STORE_MAX_ACCURACY_M = 1000;
 
+/** The Brand Bucket Field Android app names itself in its User-Agent; anything else is the OwnTracks app. */
+const APP_USER_AGENT = /^BrandBucketField\//;
+
 const json = (body: unknown, status = 200, extra: Record<string, string> = {}) =>
   NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store', ...extra } });
 
 /**
- * OwnTracks HTTP-mode receiver. The OwnTracks app (free, Android and iPhone) keeps reporting in the
+ * OwnTracks HTTP-mode receiver. The Brand Bucket Field Android app and the OwnTracks app (free, Android and iPhone) keep reporting in the
  * background with the screen off, and queues fixes while there is no signal. It POSTs one JSON
  * message per fix with Basic auth: the username is the person's id and the password is the private
  * token created on the GPS panel. Any 2xx counts as "delivered"; an empty array is the normal reply.
@@ -48,9 +51,10 @@ export async function POST(request: Request) {
     if (!fixes.length && invalid && invalid === results.length) return json({ error: 'Invalid position or timestamp' }, 400);
 
     const status = user.dutyStatus === 'ON_BREAK' && !working ? 'IDLE' : 'IN_TRANSIT';
+    const source = APP_USER_AGENT.test(request.headers.get('user-agent') || '') ? 'app' : 'owntracks';
     for (const fix of fixes) {
       if (fix.accuracy !== undefined && fix.accuracy > STORE_MAX_ACCURACY_M) continue;
-      await saveTrustedGps(user, fix, status, undefined, fix.batteryLevel, { source: 'owntracks', speedKmh: fix.speedKmh, trigger: fix.trigger, conn: fix.conn });
+      await saveTrustedGps(user, fix, status, undefined, fix.batteryLevel, { source, speedKmh: fix.speedKmh, trigger: fix.trigger, conn: fix.conn });
     }
     return json([]);
   } catch { return json({ error: 'GPS receiver temporarily unavailable' }, 503); }

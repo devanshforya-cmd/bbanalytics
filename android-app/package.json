@@ -1,0 +1,16 @@
+{
+  "name": "brandbucket-field-android",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Brand Bucket Field: Android shell for the web app, with a background location service for rider tracking",
+  "scripts": {
+    "sync": "cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/core": "^7.6.11"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.6.11"
+  }
+}

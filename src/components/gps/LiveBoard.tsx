@@ -179,7 +179,7 @@ export default function LiveBoard({ selectedId, onSelect, onOpenDay, canEdit, on
                       <p className="mt-1 flex flex-wrap items-center gap-x-3 text-[11px] text-slate-500">
                         {position.accuracyM != null && <span className={position.accuracyM > 100 ? 'font-medium text-amber-700' : ''}><Crosshair className="mr-0.5 inline h-3 w-3" />±{Math.round(position.accuracyM)} m</span>}
                         {position.battery != null && <span className={position.battery <= 15 ? 'font-medium text-rose-700' : ''}>{position.battery <= 15 && <BatteryLow className="mr-0.5 inline h-3 w-3" />}{Math.round(position.battery)}%</span>}
-                        <span>{position.source === 'owntracks' || position.source === 'traccar' ? 'Phone app' : position.source === 'browser' ? 'Browser only' : ''}</span>
+                        <span>{position.source === 'owntracks' || position.source === 'traccar' || position.source === 'app' ? 'Phone app' : position.source === 'browser' ? 'Browser only' : ''}</span>
                       </p>
                     )}
                   </button>

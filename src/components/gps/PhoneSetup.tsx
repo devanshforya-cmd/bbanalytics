@@ -10,6 +10,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { BatteryMedium, CheckCircle2, Download, ExternalLink, Smartphone, TriangleAlert } from 'lucide-react';
 import { ageLabel, freshness } from '@/lib/gps-view';
+import { ANDROID_APP, useNativeTracker } from '@/lib/native-tracker';
+import NativePhonePanel from './NativePhonePanel';
 
 interface Pairing { owntracks: { url: string; username: string; password: string; link: string; configuration: object }; identifier: string; serverUrl: string; expiresAt: string }
 interface Status { paired: boolean; expiresAt: string | null; lastFix: { at: string; source: string | null; accuracyM: number | null; battery: number | null } | null }
@@ -17,9 +19,39 @@ interface Status { paired: boolean; expiresAt: string | null; lastFix: { at: str
 const PLAY_STORE = 'https://play.google.com/store/apps/details?id=org.owntracks.android';
 const APP_STORE = 'https://apps.apple.com/app/owntracks/id692424691';
 
-const SOURCE_NAME: Record<string, string> = { owntracks: 'OwnTracks', traccar: 'Traccar', browser: 'the browser' };
+const SOURCE_NAME: Record<string, string> = { owntracks: 'OwnTracks', traccar: 'Traccar', app: 'the Brand Bucket Field app', browser: 'the browser' };
 
+/**
+ * Inside the Brand Bucket Field Android app: its own checklist. In a browser: the app download (Android)
+ * and the OwnTracks route, which is what iPhones use.
+ */
 export default function PhoneSetup({ userId }: { userId: string }) {
+  const native = useNativeTracker();
+  if (native.available) return <NativePhonePanel userId={userId} />;
+  return (
+    <div className="space-y-5">
+      <section className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-slate-700">
+        <h4 className="text-sm font-semibold text-slate-900">Android: install the Brand Bucket Field app</h4>
+        <p className="mt-1 text-xs text-slate-600">The same app you use now, with tracking that keeps working when the phone is locked. It connects itself to your account, with nothing to type.</p>
+        <a href={ANDROID_APP.url} download className="btn btn-primary mt-2 inline-flex text-xs"><Download className="h-3.5 w-3.5" />Download for Android ({ANDROID_APP.sizeLabel})</a>
+        <details className="mt-2 text-xs">
+          <summary className="w-fit cursor-pointer text-slate-500 hover:text-slate-800">How to install it</summary>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-slate-600">
+            <li>Open the downloaded file. If the phone says it cannot install apps from this source, tap <strong>Settings</strong> and allow it for this browser, then go back.</li>
+            <li>Tap <strong>Install</strong>, then open <strong>Brand Bucket Field</strong> and sign in as usual.</li>
+            <li>When it asks, allow location <strong>all the time</strong> and remove the battery limit. A checklist in the app shows what is left.</li>
+          </ol>
+        </details>
+      </section>
+      <div>
+        <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">iPhone, or if you prefer OwnTracks</h4>
+        <OwnTracksSetup userId={userId} />
+      </div>
+    </div>
+  );
+}
+
+function OwnTracksSetup({ userId }: { userId: string }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState('');
   const [pairing, setPairing] = useState<Pairing | null>(null);
@@ -71,7 +103,7 @@ export default function PhoneSetup({ userId }: { userId: string }) {
   const last = status?.lastFix;
   const state = freshness(last?.at, now);
   const working = state === 'LIVE' || state === 'RECENT';
-  const fromPhoneApp = last?.source === 'owntracks' || last?.source === 'traccar';
+  const fromPhoneApp = last?.source === 'owntracks' || last?.source === 'traccar' || last?.source === 'app';
   const insecure = pairing?.owntracks.url.startsWith('http:');
 
   return (

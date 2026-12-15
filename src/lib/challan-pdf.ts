@@ -6,6 +6,8 @@
  * Nepali text comes out right because the browser, not a PDF library, shapes the letters.
  */
 import { buildPdf, type PdfPage } from './pdf-pages';
+import { nativeTrackerAvailable } from './native-tracker';
+import { nativeShareFile } from './native-downloads';
 import type { ChallanModel } from './challan';
 
 const PAGE_W = 210;
@@ -281,6 +283,7 @@ export async function makeChallanPdf(model: ChallanModel, printedAt: Date = new 
 /** True when this phone's "Share" sheet can take a PDF file (WhatsApp, Drive, Files…). */
 export function canSharePdf(): boolean {
   try {
+    if (nativeTrackerAvailable()) return true; // the Android app opens its own share sheet
     if (typeof navigator === 'undefined' || typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') return false;
     return navigator.canShare({ files: [new File([new Uint8Array(1)], 'a.pdf', { type: 'application/pdf' })] });
   } catch { return false; }
@@ -289,6 +292,7 @@ export function canSharePdf(): boolean {
 /** Opens the phone's Share sheet with the PDF. 'cancelled' when the person closed it. */
 export async function sharePdf(file: File, title: string): Promise<'shared' | 'cancelled'> {
   try {
+    if (nativeTrackerAvailable()) { await nativeShareFile(file, title); return 'shared'; }
     await navigator.share({ files: [file], title });
     return 'shared';
   } catch (error) {

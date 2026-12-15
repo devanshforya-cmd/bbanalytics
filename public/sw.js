@@ -41,6 +41,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // The Android app download is large and never needs the shell cache.
+  if (url.pathname.endsWith('.apk')) return;
+
   // Private API responses, account-specific RSC payloads, and other origins
   // must always go to the network; their data is never stored in the shell cache.
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/') || request.headers.has('RSC')) return;

@@ -1,0 +1,19 @@
+{
+  "appId": "com.brandbucket.field",
+  "appName": "Brand Bucket Field",
+  "webDir": "www",
+  "server": {
+    "url": "https://bbanalytics-three.vercel.app",
+    "cleartext": false,
+    "androidScheme": "https",
+    "allowNavigation": [
+      "bbanalytics-three.vercel.app"
+    ],
+    "errorPath": "offline.html"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false,
+    "adjustMarginsForEdgeToEdge": "auto"
+  }
+}

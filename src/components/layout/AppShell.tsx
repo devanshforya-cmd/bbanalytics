@@ -14,6 +14,7 @@ import UploadIndicator from '@/components/common/UploadIndicator';
 import { ConfirmHost } from '@/components/common/confirm';
 import OfflineBar from '@/components/common/OfflineBar';
 import FieldGpsTracker from '@/components/common/FieldGpsTracker';
+import NativeTrackerSync from '@/components/common/NativeTrackerSync';
 import { confirmSessionWithServer, getSessionUser, logout } from '@/lib/auth';
 import { firstAllowedPath, hasAccess, isSuperAdmin, setActivePage } from '@/lib/permissions';
 import { OPEN_PATHS, OPEN_PREFIXES, PAGES, pageForPath } from '@/lib/access-catalog';
@@ -121,6 +122,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <div className="app-chrome contents"><Header /></div>
         <main id="main-content" tabIndex={-1} className="relative flex-1 overflow-y-auto focus:outline-none p-4 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:p-6 sm:pb-[calc(6rem+env(safe-area-inset-bottom))] lg:p-8 lg:pb-8">
           <FieldGpsTracker />
+          <NativeTrackerSync />
           {confirmed && pageAllowed && <BrandFilterBanner />}
           {confirmed && <SyncConflictDialog />}
           {confirmed && pageAllowed ? <div key={pathname} className="bb-page">{children}</div> : (

@@ -104,3 +104,16 @@ test('oversized requests are refused and GET only reports that the endpoint is a
   assert.equal(alive.status, 200);
   assert.equal((await alive.json()).ok, true);
 });
+
+test('the Brand Bucket Field Android app is told apart from OwnTracks by its User-Agent and saved as source "app"', async () => {
+  const { route, saved } = loadRoute();
+  const app = await route.POST(post(location(-5), { Authorization: basic(), 'User-Agent': 'BrandBucketField/1.0.0 (Android 14)' }));
+  assert.equal(app.status, 200);
+  assert.equal(saved[0].meta.source, 'app');
+  const other = await route.POST(post(location(-2), { Authorization: basic(), 'User-Agent': 'OwnTracks/2.5.0 (Android)' }));
+  assert.equal(other.status, 200);
+  assert.equal(saved[1].meta.source, 'owntracks');
+  // someone merely mentioning the name later in the string is not the app
+  await route.POST(post(location(-1), { Authorization: basic(), 'User-Agent': 'curl BrandBucketField/1.0' }));
+  assert.equal(saved[2].meta.source, 'owntracks');
+});
