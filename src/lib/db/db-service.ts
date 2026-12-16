@@ -5825,6 +5825,78 @@ export class DatabaseService {
     return true;
   }
 
+  /**
+   * Link one content piece to a send, or unlink it (no send id). The send must be this influencer's own and
+   * not cancelled, so content can never be attached to someone else's parcel by mistake.
+   */
+  public linkContentToSend(contentId: string, sendId?: string): InfluencerContent {
+    const piece = this.influencerContent.find((row) => row.id === contentId);
+    if (!piece) throw new Error('That content piece no longer exists.');
+    if (sendId) this.assertSendAcceptsContent(sendId, piece.influencerId);
+    const previous = piece.sendId;
+    if (sendId) piece.sendId = sendId; else delete piece.sendId;
+    this.refreshSendStatus(sendId);
+    if (previous && previous !== sendId) this.refreshSendStatus(previous);
+    this.persistState();
+    return piece;
+  }
+
+  /**
+   * Make exactly these content pieces the ones linked to a send: pieces in the list are linked, pieces that
+   * were linked but are not in the list are unlinked. Content for the same send is moved from any other send.
+   */
+  public setSendContent(sendId: string, contentIds: string[]): { linked: number; unlinked: number } {
+    const send = this.marketingSends.find((row) => row.id === sendId);
+    if (!send) throw new Error('That send no longer exists.');
+    this.assertSendAcceptsContent(sendId, send.influencerId);
+    const wanted = new Set(contentIds);
+    const touched = new Set<string>([sendId]);
+    let linked = 0; let unlinked = 0;
+    for (const piece of this.influencerContent) {
+      if (piece.influencerId !== send.influencerId) {
+        if (wanted.has(piece.id)) throw new Error('Content from a different influencer cannot be linked to this send.');
+        continue;
+      }
+      if (wanted.has(piece.id) && piece.sendId !== sendId) {
+        if (piece.sendId) touched.add(piece.sendId);
+        piece.sendId = sendId; linked += 1;
+      } else if (!wanted.has(piece.id) && piece.sendId === sendId) {
+        delete piece.sendId; unlinked += 1;
+      }
+    }
+    for (const id of touched) this.refreshSendStatus(id);
+    this.persistState();
+    return { linked, unlinked };
+  }
+
+  private assertSendAcceptsContent(sendId: string, influencerId: string) {
+    const send = this.marketingSends.find((row) => row.id === sendId);
+    if (!send) throw new Error('That send no longer exists.');
+    if (send.influencerId !== influencerId) throw new Error('That send belongs to a different influencer.');
+    if (send.status === 'CANCELLED') throw new Error('A cancelled send cannot receive content.');
+  }
+
+  /**
+   * Remove a send that was recorded by mistake (for example under the wrong influencer). Content linked to it is
+   * kept and simply unlinked, and the influencer's send totals are worked out again from what is left.
+   */
+  public deleteMarketingSend(id: string): { unlinked: number } | undefined {
+    const send = this.marketingSends.find((row) => row.id === id);
+    if (!send) return undefined;
+    let unlinked = 0;
+    for (const piece of this.influencerContent) if (piece.sendId === id) { delete piece.sendId; unlinked += 1; }
+    this.marketingSends = this.marketingSends.filter((row) => row.id !== id);
+    const influencer = this.influencers.find((row) => row.id === send.influencerId);
+    if (influencer && canPerform(this.currentUser, 'marketing', 'EDIT')) {
+      const own = this.marketingSends.filter((row) => row.influencerId === influencer.id && row.status !== 'CANCELLED');
+      const last = own.reduce<MarketingSend | null>((best, row) => !best || row.sentDateAd > best.sentDateAd ? row : best, null);
+      influencer.totalSends = own.length;
+      influencer.lastSendDate = last?.sentDateAd; influencer.lastSendDateBs = last?.sentDateBs;
+    }
+    this.persistState();
+    return { unlinked };
+  }
+
   /** Orders still carrying the old marketing flag. Shown to admins until the data upgrade has moved them. */
   public getLegacyMarketingOrderCount(): number {
     return this.orders.filter((o) => o.isMarketing).length;

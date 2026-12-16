@@ -1,4 +1,4 @@
-import type { CollaborationType, ContentPlatformLink, Influencer, InfluencerContent, InfluencerNiche, MarketingSend } from './types';
+import type { CollaborationType, ContentPlatformLink, Influencer, InfluencerContent, InfluencerContentType, InfluencerNiche, MarketingSend } from './types';
 
 /** Pure helpers for the marketing module, shared by screens, the server and tests. */
 
@@ -30,6 +30,14 @@ export function contentBrandCodes(content: InfluencerContent): string[] {
 export function contentProductNames(content: InfluencerContent): string[] {
   if (Array.isArray(content.productNames) && content.productNames.length) return content.productNames;
   return content.productName ? [content.productName] : [];
+}
+
+export const CONTENT_TYPE_LABEL: Record<InfluencerContentType, string> = { REEL: 'Reel', STORY: 'Story', POST: 'Feed post', VIDEO: 'Full video', SHORT: 'Short', BLOG: 'Blog or article', OTHER: 'Other' };
+
+/** A short name for a piece of content, such as "Reel · Instagram + TikTok", for lists and pickers. */
+export function contentSummary(content: InfluencerContent): string {
+  const platforms = [...new Set(contentLinks(content).map((link) => link.platform).filter(Boolean))];
+  return [CONTENT_TYPE_LABEL[content.contentType] || content.contentType, platforms.join(' + ')].filter(Boolean).join(' · ');
 }
 
 export function isDriveLink(url: string): boolean {

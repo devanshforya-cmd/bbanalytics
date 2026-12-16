@@ -8,7 +8,7 @@ import { db } from '@/lib/db/db-service';
 import { canPerform } from '@/lib/permissions';
 import type { Influencer, InfluencerContent, InfluencerQualityRating, MarketingSend } from '@/lib/types';
 import { getTodayAd } from '@/lib/nepali-calendar';
-import { collaborationCounts, contentBrandCodes, contentLinks, contentProductNames, influencerNicheNames, influencerSendStats, sendStatusLabel } from '@/lib/marketing';
+import { collaborationCounts, contentBrandCodes, contentLinks, contentProductNames, contentSummary, influencerNicheNames, influencerSendStats, sendStatusLabel } from '@/lib/marketing';
 import Money, { canSeeMoney } from '@/components/common/Money';
 import { displayDocumentId } from '@/lib/document-ids';
 import { useCalendarPreference } from '@/lib/hooks/useCalendarPreference';
@@ -22,7 +22,8 @@ import SendProductsForm from '../../components/SendProductsForm';
 import ContentPieceForm from '../../components/ContentPieceForm';
 import CollaborationBadge from '../../components/CollaborationBadge';
 import CollaborationEditor from '../../components/CollaborationEditor';
-import { AlertCircle, AlertTriangle, ArrowLeft, Archive, ExternalLink, Gift, HardDrive, MapPin, Pencil, Phone, Plus, Send, Trash2, Video } from 'lucide-react';
+import { LinkContentToSendModal, LinkSendToContentModal } from '../../components/LinkContentModal';
+import { AlertCircle, AlertTriangle, ArrowLeft, Archive, ExternalLink, Gift, HardDrive, Link2, Link2Off, MapPin, Pencil, Phone, Plus, Send, Trash2, Video } from 'lucide-react';
 
 const STATUS_STYLE: Record<string, string> = {
   'Content received': 'bg-emerald-50 text-emerald-800 border-emerald-200',
@@ -48,6 +49,9 @@ export default function InfluencerDetailPage() {
   const [contentToDelete, setContentToDelete] = useState<InfluencerContent | null>(null);
   const [sendToCancel, setSendToCancel] = useState<MarketingSend | null>(null);
   const [sendToMark, setSendToMark] = useState<MarketingSend | null>(null);
+  const [sendToDelete, setSendToDelete] = useState<MarketingSend | null>(null);
+  const [linkContentFor, setLinkContentFor] = useState<MarketingSend | null>(null);
+  const [linkSendFor, setLinkSendFor] = useState<InfluencerContent | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [notes, setNotes] = useState<string | null>(null);
 
@@ -93,6 +97,11 @@ export default function InfluencerDetailPage() {
   const receivedCount = sends.filter((send) => sendStatusLabel(send, allContent, today) === 'Content received').length;
   const brandName = (code: string) => db.getBrands('ALL').find((brand) => brand.code === code)?.name || code;
   const archived = influencer.isActive === false;
+  const liveSends = sends.filter((send) => send.status !== 'CANCELLED');
+  const unlink = async (piece: InfluencerContent) => {
+    try { db.linkContentToSend(piece.id, undefined); await sync(); toast.info('Content unlinked from the send'); }
+    catch (problem) { toast.error(problem instanceof Error ? problem.message : 'The content could not be unlinked.'); }
+  };
 
   const changeRating = async (rating: InfluencerQualityRating) => { db.updateInfluencer(influencer.id, { qualityRating: rating }); await sync(); toast.success('Rating updated'); };
   const saveNotes = async () => { if (notes === null) return; db.updateInfluencer(influencer.id, { notes: notes.trim() || undefined }); setNotes(null); await sync(); toast.success('Notes saved'); };
@@ -222,14 +231,30 @@ export default function InfluencerDetailPage() {
                       <span>Content expected <strong className={status === 'Content overdue' ? 'text-amber-800' : 'text-slate-700'}>{send.expectedContentDateAd ? formatDate(send.expectedContentDateAd, send.expectedContentDateBs) : 'no date agreed'}</strong></span>
                     </div>
                     {send.notes && <p className="mt-1.5 text-[11px] text-slate-600">{send.notes}</p>}
-                    {send.status !== 'CANCELLED' && (
-                      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
-                        {linked.length > 0 && <span className="text-[11px] font-semibold text-emerald-700">{linked.length} content piece{linked.length === 1 ? '' : 's'} linked</span>}
+                    {linked.length > 0 && (
+                      <ul className="mt-3 space-y-1.5 border-t border-slate-100 pt-3" aria-label={`Content linked to ${displayDocumentId(send.sendNumber)}`}>
+                        {linked.map((piece) => (
+                          <li key={piece.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-50/60 px-3 py-2">
+                            <span className="min-w-0 text-[11px]"><span className="font-bold text-slate-900">{contentSummary(piece)}</span> <span className="text-slate-500">· posted {formatDate(piece.datePostedAd, piece.datePostedBs)}</span></span>
+                            <span className="flex items-center gap-1">
+                              {contentLinks(piece)[0] && <a href={contentLinks(piece)[0].url} target="_blank" rel="noopener noreferrer" aria-label="Open the post" className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-blue-600"><ExternalLink className="h-3.5 w-3.5" /></a>}
+                              {canEdit && <button type="button" aria-label="Edit content" onClick={() => setContentForm({ content: piece })} className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-blue-600"><Pencil className="h-3.5 w-3.5" /></button>}
+                              {canEdit && <button type="button" onClick={() => void unlink(piece)} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-600 hover:bg-white hover:text-amber-700"><Link2Off className="h-3 w-3" /> Unlink</button>}
+                              {canDelete && <button type="button" aria-label="Delete content" onClick={() => setContentToDelete(piece)} className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {(send.status !== 'CANCELLED' || canDelete) && <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+                      {send.status !== 'CANCELLED' && <>
                         {canCreate && <button type="button" onClick={() => setContentForm({ sendId: send.id })} className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-800 hover:bg-blue-100"><Plus className="h-3 w-3" /> Add content for this send</button>}
+                        {canEdit && <button type="button" onClick={() => setLinkContentFor(send)} className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-bold text-blue-800 hover:bg-blue-50"><Link2 className="h-3 w-3" /> {linked.length ? 'Change linked content' : 'Link existing content'}</button>}
                         {canEdit && (canSeeMoney() || send.collaborationType !== 'PAID') && <button type="button" onClick={() => setSendToMark(send)} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"><Pencil className="h-3 w-3" /> {send.collaborationType ? 'Change PR / Paid' : 'Mark PR or Paid'}</button>}
                         {canEdit && !linked.length && <button type="button" onClick={() => setSendToCancel(send)} className="rounded-lg px-2.5 py-1 text-[11px] font-bold text-slate-500 hover:bg-slate-100 hover:text-rose-600">Cancel send</button>}
-                      </div>
-                    )}
+                      </>}
+                      {canDelete && <button type="button" onClick={() => setSendToDelete(send)} className="ml-auto inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-50"><Trash2 className="h-3 w-3" /> Delete send</button>}
+                    </div>}
                   </li>
                 );
               })} />}
@@ -267,6 +292,7 @@ export default function InfluencerDetailPage() {
                         {contentBrandCodes(piece).map((code) => <span key={code} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">{brandName(code)}</span>)}
                         {!piece.driveUrl && <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800"><HardDrive className="h-3 w-3" /> No backup saved</span>}
                         {send && <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-800">{displayDocumentId(send.sendNumber)}</span>}
+                        {!piece.sendId && liveSends.length > 0 && <span className="rounded-full border border-slate-300 bg-slate-50 px-2 py-0.5 text-[11px] font-bold text-slate-600">Not linked to a send</span>}
                       </div>
                       <div className="flex items-center gap-1">
                         <span className="mr-1 text-[11px] text-slate-500">Posted {formatDate(piece.datePostedAd, piece.datePostedBs)}</span>
@@ -284,6 +310,12 @@ export default function InfluencerDetailPage() {
                     </div>
                     {contentProductNames(piece).length > 0 && <p className="mt-2 text-slate-700"><span className="text-slate-500">Products:</span> {contentProductNames(piece).join(', ')}</p>}
                     {piece.notes && <p className="mt-1 text-[11px] text-slate-600">{piece.notes}</p>}
+                    {canEdit && (liveSends.length > 0 || piece.sendId) && (
+                      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+                        <button type="button" onClick={() => setLinkSendFor(piece)} className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-bold text-blue-800 hover:bg-blue-50"><Link2 className="h-3 w-3" /> {piece.sendId ? 'Change send' : 'Link to a send'}</button>
+                        {piece.sendId && <button type="button" onClick={() => void unlink(piece)} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold text-slate-500 hover:bg-slate-100 hover:text-amber-700"><Link2Off className="h-3 w-3" /> Unlink</button>}
+                      </div>
+                    )}
                   </li>
                 );
               })} />}
@@ -312,12 +344,28 @@ export default function InfluencerDetailPage() {
       {showEdit && <InfluencerForm influencer={influencer} onClose={() => setShowEdit(false)} onSaved={() => setShowEdit(false)} />}
       {sendToMark && <CollaborationEditor send={sendToMark} onClose={() => setSendToMark(null)} onSaved={() => setSendToMark(null)} />}
       {showSend && <SendProductsForm influencer={influencer} onClose={() => setShowSend(false)} onSaved={() => setShowSend(false)} />}
+      {linkContentFor && <LinkContentToSendModal send={linkContentFor} content={content} sends={sends} onClose={() => setLinkContentFor(null)} onAddNew={() => { const send = linkContentFor; setLinkContentFor(null); setContentForm({ sendId: send.id }); }} />}
+      {linkSendFor && <LinkSendToContentModal piece={linkSendFor} sends={sends} content={content} onClose={() => setLinkSendFor(null)} />}
       {contentForm && <ContentPieceForm influencer={influencer} content={contentForm.content} sendId={contentForm.sendId} onClose={() => setContentForm(null)} onSaved={() => setContentForm(null)} />}
 
       <ConfirmModal isOpen={!!contentToDelete} isDestructive title="Delete this content piece?" confirmLabel="Delete content"
         message="Its links and backup link are removed from this profile." consequences={contentToDelete?.sendId ? ['The linked send goes back to Awaiting content if no other content is linked.'] : undefined}
         onCancel={() => setContentToDelete(null)}
         onConfirm={async () => { if (contentToDelete) { db.deleteInfluencerContent(contentToDelete.id); setContentToDelete(null); await sync(); toast.info('Content deleted'); } }} />
+      <ConfirmModal isOpen={!!sendToDelete} isDestructive title={`Delete send ${displayDocumentId(sendToDelete?.sendNumber)}?`} confirmLabel="Delete send"
+        message="Use this when the send was recorded by mistake, for example under the wrong influencer. Record it again from the right profile afterwards."
+        consequences={sendToDelete ? [
+          'The send is removed for good, so it stops counting in this influencer\'s totals and in the Marketing sends list.',
+          ...(content.some((piece) => piece.sendId === sendToDelete.id) ? [(() => { const count = content.filter((piece) => piece.sendId === sendToDelete.id).length; return count === 1 ? 'The linked content piece stays on this profile and becomes unlinked.' : `The ${count} linked content pieces stay on this profile and become unlinked.`; })()] : []),
+          ...(sendToDelete.collaborationType === 'PAID' ? ['Its paid-collaboration fee no longer counts towards what you paid this influencer.'] : []),
+        ] : undefined}
+        onCancel={() => setSendToDelete(null)}
+        onConfirm={async () => {
+          if (!sendToDelete) return;
+          const target = sendToDelete; setSendToDelete(null);
+          try { const result = db.deleteMarketingSend(target.id); await sync(); toast.info('Send deleted', result?.unlinked ? `${result.unlinked} content piece${result.unlinked === 1 ? ' was' : 's were'} kept and unlinked.` : undefined); }
+          catch (problem) { toast.error(problem instanceof Error ? problem.message : 'The send could not be deleted.'); }
+        }} />
       <ConfirmModal isOpen={!!sendToCancel} variant="warning" title={`Cancel send ${displayDocumentId(sendToCancel?.sendNumber)}?`} confirmLabel="Cancel this send" cancelLabel="Keep it"
         message="Use this when a send was recorded by mistake or never went out. It stays in the history marked Cancelled and stops counting towards totals."
         onCancel={() => setSendToCancel(null)}

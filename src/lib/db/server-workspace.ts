@@ -499,6 +499,13 @@ export function prepareRecordData(person: User, mutation: WorkspaceMutation, pri
     if (data.collaborationType !== 'PAID') delete data.creatorFee;
     if (prior) { data.sendNumber = prior.data.sendNumber; if (prior.data.createdAt) data.createdAt = prior.data.createdAt; }
   }
+  if (mutation.collection === 'influencerContent' && typeof data.sendId === 'string' && data.sendId && data.sendId !== prior?.data.sendId) {
+    // Content can only be linked to a live send of the same influencer, so a mix-up cannot attach it to someone else's parcel.
+    const send = context.records.find(row => row.collection === 'marketingSends' && row.id === data.sendId);
+    if (!send) throw new WorkspaceError(400, 'That send no longer exists.');
+    if (send.data.influencerId !== data.influencerId) throw new WorkspaceError(400, 'That send belongs to a different influencer.');
+    if (send.data.status === 'CANCELLED') throw new WorkspaceError(400, 'A cancelled send cannot receive content.');
+  }
   if (isLookupCollection(mutation.collection)) {
     data.name = String(data.name).trim();
     const clash = context.records.find(row => row.collection === mutation.collection && row.id !== mutation.id && sameName(row.data.name, data.name)
@@ -971,9 +978,11 @@ export async function saveWorkspaceMutation(person: User, input: unknown, suppli
       }
     } catch (error) { console.error('[Workspace] Customer profile could not be created:', error instanceof Error ? error.message : 'unknown'); }
   }
-  if (mutation.collection === 'influencerContent' && mutation.operation === 'upsert' && typeof mutation.data?.sendId === 'string' && mutation.data.sendId) {
-    // Linking content to a send clears its overdue follow-up task.
-    const taskId = `task_send_overdue_${mutation.data.sendId}`.slice(0, 170);
+  const settledSendId = mutation.collection === 'influencerContent' && mutation.operation === 'upsert' && typeof mutation.data?.sendId === 'string' && mutation.data.sendId ? mutation.data.sendId
+    : mutation.collection === 'marketingSends' && (mutation.operation === 'delete' || mutation.data?.status === 'CANCELLED') ? mutation.id : '';
+  if (settledSendId) {
+    // Linking content to a send, cancelling it or deleting it all clear its overdue follow-up task.
+    const taskId = `task_send_overdue_${settledSendId}`.slice(0, 170);
     const task = await supabaseAdmin.from('workspace_records').select('data,version').eq('collection', 'tasks').eq('id', taskId).maybeSingle();
     if (task.data && task.data.data?.status !== 'COMPLETED') {
       await supabaseAdmin.from('workspace_records').update({ data: { ...task.data.data, status: 'COMPLETED' }, version: task.data.version + 1, last_mutation_id: `close_${mutation.mutationId}`.slice(0, 170), updated_at: new Date().toISOString() })

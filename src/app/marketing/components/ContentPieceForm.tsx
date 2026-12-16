@@ -6,7 +6,7 @@ import { db } from '@/lib/db/db-service';
 import { canAccessBrand } from '@/lib/permissions';
 import type { ContentPlatformLink, ContentPostStatus, Influencer, InfluencerContent, InfluencerContentType } from '@/lib/types';
 import { getTodayAd, getTodayBs } from '@/lib/nepali-calendar';
-import { contentBrandCodes, contentLinks, detectPlatform, isDriveLink, isHttpUrl } from '@/lib/marketing';
+import { CONTENT_TYPE_LABEL, contentBrandCodes, contentLinks, detectPlatform, isDriveLink, isHttpUrl } from '@/lib/marketing';
 import { displayDocumentId } from '@/lib/document-ids';
 import { useSubmitGuard } from '@/hooks/useSubmitGuard';
 import { useCalendarPreference } from '@/lib/hooks/useCalendarPreference';
@@ -28,7 +28,7 @@ interface ContentPieceFormProps {
 
 interface LinkRow { platformId: string[]; url: string; ownDate: boolean; dateAd: string; dateBs: string }
 const field = 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100';
-const TYPES: [InfluencerContentType, string][] = [['REEL', 'Reel'], ['STORY', 'Story'], ['POST', 'Feed post'], ['VIDEO', 'Full video'], ['SHORT', 'Short'], ['BLOG', 'Blog or article'], ['OTHER', 'Other']];
+const TYPES = Object.entries(CONTENT_TYPE_LABEL) as [InfluencerContentType, string][];
 
 /**
  * One content piece is one piece of work, such as a single reel. It can carry
