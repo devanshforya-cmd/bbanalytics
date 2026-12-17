@@ -2,7 +2,7 @@
 
 import NumberInput from '@/components/common/NumberInput';
 import React, { useRef, useState } from 'react';
-import { AlertTriangle, Camera } from 'lucide-react';
+import { AlertTriangle, Camera, Check } from 'lucide-react';
 import { db } from '@/lib/db/db-service';
 import { canPerform, canWorkOrders, hasAccess } from '@/lib/permissions';
 import type { Order, ReturnEntry, ReturnReason } from '@/lib/types';
@@ -20,7 +20,8 @@ import DynamicCheckboxes from '@/components/common/DynamicCheckboxes';
 import { toast } from '@/components/common/Toast';
 import { capturePhoto } from '@/lib/photo-capture';
 import { valleyOf } from '@/app/orderflow/delivery-failures/components/LogFailureForm';
-import { returnableLines } from '@/lib/return-lines';
+import { buildReturnLines, describeReturnLines, returnableLines, type ReturnPicks } from '@/lib/return-lines';
+import { isCustomerReturn } from '@/lib/order-tickets';
 import { waitingExchangeOrders } from '@/lib/exchange';
 
 const field = 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100';
@@ -48,11 +49,11 @@ export default function LogReturnForm({ onClose, onSaved, onViewCustomer, initia
   });
   const combos = db.getCombos('ALL');
   const linesFor = (next: Order | null) => next ? returnableLines(next, combos, db.getReturns('ALL')) : [];
-  // One line ordered: pick it. A single combo: pick the whole combo; staff switch to one product if needed.
-  const firstKey = (next: Order | null) => { const lines = linesFor(next); return next?.items.length === 1 ? lines[0]?.key || '' : ''; };
+  // One line ordered: tick it. A single combo: tick the whole combo; staff switch to single products if needed.
+  const firstPicks = (next: Order | null): ReturnPicks => { const first = next?.items.length === 1 ? linesFor(next)[0] : undefined; return first && first.remaining > 0 ? { [first.key]: 1 } : {}; };
   const [order, setOrder] = useState<Order | null>(initialOrder);
-  const [productId, setProductId] = useState(() => firstKey(initialOrder));
-  const [quantity, setQuantity] = useState(1);
+  // The products that came back, each with how many units: line key to quantity.
+  const [picks, setPicks] = useState<ReturnPicks>(() => firstPicks(initialOrder));
   const [reason, setReason] = useState<ReturnReason | ''>('');
   const [returnAd, setReturnAd] = useState(getTodayAd());
   const [returnBs, setReturnBs] = useState(getTodayBs());
@@ -65,9 +66,8 @@ export default function LogReturnForm({ onClose, onSaved, onViewCustomer, initia
   const lookupRef = useRef<HTMLDivElement>(null);
 
   const lines = linesFor(order);
-  const item = lines.find((entry) => entry.key === productId) || null;
-  const alreadyReturned = item?.returned || 0;
-  const remaining = item?.remaining || 0;
+  const pickedCount = Object.keys(picks).length;
+  const pickedUnits = Object.values(picks).reduce((sum, value) => sum + value, 0);
   const waiting = customer.phone ? waitingExchangeOrders(db.getOrders('ALL'), customer.phone, order?.id) : [];
   // The first waiting exchange is linked unless staff choose "Not now".
   const chosenLink = linkExchangeId || waiting[0]?.id || '';
@@ -76,7 +76,7 @@ export default function LogReturnForm({ onClose, onSaved, onViewCustomer, initia
 
   const pickOrder = (next: Order | null) => {
     setOrder(next); setErrors({});
-    setProductId(firstKey(next)); setQuantity(1);
+    setPicks(firstPicks(next));
     if (next && customer.link !== 'LINKED') {
       const owner = db.getCustomerByPhone(next.customerPhone);
       setCustomer(owner ? { phone: phoneDigits(owner.phone), name: owner.name, link: 'LINKED', customer: owner } : { phone: phoneDigits(next.customerPhone), name: next.customerName, link: 'NEW' });
@@ -88,6 +88,27 @@ export default function LogReturnForm({ onClose, onSaved, onViewCustomer, initia
     const own = db.getOrders('ALL').filter((entry) => phoneDigits(entry.customerPhone) === phoneDigits(next.phone) && !entry.exchangeRequested);
     pickOrder(own.length === 1 ? own[0] : null);
   };
+  const togglePick = (entry: (typeof lines)[number]) => {
+    setErrors((current) => ({ ...current, product: '' }));
+    setPicks((current) => {
+      const next = { ...current };
+      if (entry.key in next) { delete next[entry.key]; return next; }
+      next[entry.key] = 1;
+      // A whole combo and single products from it are alternatives: ticking one clears the other.
+      if (entry.wholeCombo) { for (const other of lines) if (other.comboId === entry.productId) delete next[other.key]; }
+      else if (entry.comboId) delete next[entry.comboId];
+      return next;
+    });
+  };
+  const setPickQuantity = (key: string, value: number, remaining: number) => {
+    setErrors((current) => ({ ...current, product: '' }));
+    setPicks((current) => ({ ...current, [key]: Math.min(remaining, Math.max(1, Math.round(value) || 1)) }));
+  };
+  // Everything still returnable, whole combos included, for a parcel that came back complete.
+  const pickEverything = () => {
+    setErrors((current) => ({ ...current, product: '' }));
+    setPicks(Object.fromEntries(lines.filter((entry) => !entry.comboId && entry.remaining > 0).map((entry) => [entry.key, entry.remaining])));
+  };
   const onEvidence = (event: React.ChangeEvent<HTMLInputElement>) => {
     // Compressed automatically and saved to Google Drive, so any size of phone photo is fine.
     void capturePhoto(event.target.files?.[0], 'reviews', setEvidence);
@@ -96,22 +117,26 @@ export default function LogReturnForm({ onClose, onSaved, onViewCustomer, initia
 
   const save = () => guardedSubmit(async () => {
     const problems: Record<string, string> = {};
+    const built = buildReturnLines(lines, picks);
     if (!order) { const lookup = customerLookupError(customer); if (lookup && customer.link !== 'NEW') problems.customer = lookup; problems.order = 'Pick the order this return belongs to.'; }
-    else if (!item) problems.product = 'Choose which product came back.';
-    else if (remaining < 1) problems.product = 'Every unit of this product on this order has already been returned.';
-    else if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > remaining) problems.quantity = `Enter a quantity between 1 and ${remaining}.`;
+    else if (built.problem) problems.product = built.problem;
     if (!reason) problems.reason = 'Choose the reason.';
     if (order && returnAd < order.orderDateAd) problems.date = 'The return cannot be before the order date.';
     setErrors(problems);
-    if (Object.keys(problems).length || !order || !item || !reason) { toast.error('Check the highlighted fields', Object.values(problems)[0]); return; }
+    if (Object.keys(problems).length || !order || !reason) { toast.error('Check the highlighted fields', Object.values(problems)[0]); return; }
     try {
       const days = Math.max(0, Math.round((Date.parse(returnAd) - Date.parse(order.orderDateAd)) / 86400000));
-      const recent = db.getReturns('ALL').filter((entry) => phoneDigits(entry.customerPhone) === phoneDigits(order.customerPhone) && Date.parse(entry.dateAd) >= Date.now() - 30 * 86400000).length;
+      // Returns, not products: one parcel with three products back is one return.
+      const recent = db.getOrderIssues('ALL').filter((entry) => isCustomerReturn(entry) && phoneDigits(entry.customerPhone) === phoneDigits(order.customerPhone) && Date.parse(entry.dateAd) >= Date.now() - 30 * 86400000).length;
+      const [first] = built.lines;
+      const many = built.lines.length > 1;
       const saved = db.addReturn({
-        orderId: order.id, orderNumber: order.orderNumber, brandCode: item.brandCode || order.brandCode, productId: item.productId, productName: item.productName,
-        ...(item.comboId ? { comboId: item.comboId, comboName: item.comboName } : {}),
+        orderId: order.id, orderNumber: order.orderNumber, brandCode: (first.brandCode || order.brandCode) as ReturnEntry['brandCode'],
+        productId: first.productId, productName: many ? `${first.productName} +${built.lines.length - 1} more` : first.productName,
+        ...(!many && first.comboId ? { comboId: first.comboId, comboName: first.comboName } : {}),
+        ...(many ? { lines: built.lines } : {}),
         customerName: order.customerName, customerPhone: order.customerPhone, dateAd: returnAd, dateBs: returnBs,
-        orderProcessedDateAd: order.orderDateAd, orderProcessedDateBs: order.orderDateBs, platform: order.platform, quantity, reasonCategory: reason,
+        orderProcessedDateAd: order.orderDateAd, orderProcessedDateBs: order.orderDateBs, platform: order.platform, quantity: built.lines.reduce((sum, line) => sum + line.quantity, 0), reasonCategory: reason,
         orderStatus: resolution, valley: valleyOf(order.district), issueCategories: issues, ...(remarks.trim() ? { remarks: remarks.trim() } : {}), ...(evidence ? { evidenceUrl: evidence } : {}),
       });
       let exchangeLinked = false;
@@ -120,10 +145,10 @@ export default function LogReturnForm({ onClose, onSaved, onViewCustomer, initia
         catch (problem) { toast.error('Return saved, exchange not linked', problem instanceof Error ? problem.message : 'Link it from the Returns page.'); }
       }
       try { await syncManager.forceSyncNow(); } catch { /* The return stays in the sync queue. */ }
-      const what = item.comboName ? `${item.productName} (from ${item.comboName})` : item.productName;
-      toast.success(`Return logged for ${displayDocumentId(order.orderNumber)}`, `${quantity}× ${what} · ${reason}${exchangeLinked ? ` · exchange ${displayDocumentId(linkTo!.orderNumber)} linked` : ''}`,
+      const what = describeReturnLines(built.lines);
+      toast.success(`Return logged for ${displayDocumentId(order.orderNumber)}`, `${what} · ${reason}${exchangeLinked ? ` · exchange ${displayDocumentId(linkTo!.orderNumber)} linked` : ''}`,
         hasAccess(user, 'customers') && onViewCustomer ? { label: 'View customer', onClick: () => onViewCustomer(phoneDigits(order.customerPhone)) } : undefined);
-      onSaved({ returnId: saved.id, resolution, customerName: order.customerName, customerPhone: phoneDigits(order.customerPhone), productId: item.productId, productName: what, isSerialReturner: recent + 1 >= 3, timeToReturnDays: days, exchangeLinked });
+      onSaved({ returnId: saved.id, resolution, customerName: order.customerName, customerPhone: phoneDigits(order.customerPhone), productId: first.productId, productName: what, isSerialReturner: recent + 1 >= 3, timeToReturnDays: days, exchangeLinked });
     } catch (problem) { toast.error(problem instanceof Error ? problem.message : 'The return could not be saved.'); }
   });
 
@@ -136,7 +161,7 @@ export default function LogReturnForm({ onClose, onSaved, onViewCustomer, initia
   );
 
   return (
-    <SlideOverPanel isOpen onClose={isSubmitting ? () => {} : onClose} width="lg" title="Log a product return" subtitle="A product that came back after delivery. Failed deliveries are logged separately." footer={footer}>
+    <SlideOverPanel isOpen onClose={isSubmitting ? () => {} : onClose} width="lg" title="Log a product return" subtitle="One or more products that came back after delivery. Failed deliveries are logged separately." footer={footer}>
       <div className="space-y-5 p-5 text-xs">
         <section ref={lookupRef}>
           <p className="mb-2 text-[11px] font-bold text-slate-500">1 · Customer</p>
@@ -168,28 +193,34 @@ export default function LogReturnForm({ onClose, onSaved, onViewCustomer, initia
               </div>
             </section>
             <section>
-              <span className="mb-1.5 block font-bold text-slate-700">Which product came back? <span className="text-rose-600">*</span></span>
-              <div className="space-y-1.5" role="radiogroup" aria-label="Returned product">
-                {lines.map((entry) => { const on = entry.key === productId; const done = entry.remaining < 1; return (
-                  <button key={entry.key} type="button" role="radio" aria-checked={on} disabled={done && !on} onClick={() => { setProductId(entry.key); setQuantity(1); setErrors({}); }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left disabled:cursor-not-allowed disabled:opacity-50 ${entry.comboId ? 'ml-5 w-[calc(100%-1.25rem)]' : ''} ${on ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-100' : 'border-slate-200 hover:border-blue-300'}`}>
-                    <span className="min-w-0">
-                      <span className="block truncate font-semibold text-slate-900">{entry.wholeCombo ? `Whole combo: ${entry.productName}` : entry.productName}</span>
-                      {entry.comboId && <span className="block text-[11px] text-slate-500">One product from {entry.comboName}</span>}
-                    </span>
-                    <span className="shrink-0 text-slate-500">{done ? 'all returned' : `${entry.ordered - entry.remaining > 0 ? `${entry.remaining} of ` : ''}${entry.ordered} ${entry.wholeCombo ? 'set' : 'unit'}${entry.ordered === 1 ? '' : 's'}`}</span>
-                  </button>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span id="return-products-label" className="font-bold text-slate-700">Which products came back? <span className="text-rose-600">*</span> <span className="font-normal text-slate-500">Tick every product in this return.</span></span>
+                {lines.filter((entry) => !entry.comboId && entry.remaining > 0).length > 1 && <button type="button" onClick={pickEverything} className="shrink-0 font-bold text-blue-700 hover:underline">Tick everything left</button>}
+              </div>
+              <div className="space-y-1.5" role="group" aria-labelledby="return-products-label">
+                {lines.map((entry) => { const on = entry.key in picks; const done = entry.remaining < 1; return (
+                  <div key={entry.key} className={`flex items-center gap-2 rounded-xl border ${entry.comboId ? 'ml-5' : ''} ${on ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-100' : 'border-slate-200 hover:border-blue-300'} ${done && !on ? 'opacity-50' : ''}`}>
+                    <button type="button" role="checkbox" aria-checked={on} disabled={done && !on} onClick={() => togglePick(entry)}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 py-2 text-left disabled:cursor-not-allowed">
+                      <span aria-hidden="true" className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white'}`}>{on && <Check className="h-3 w-3" strokeWidth={3} />}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-semibold text-slate-900">{entry.wholeCombo ? `Whole combo: ${entry.productName}` : entry.productName}</span>
+                        {entry.comboId && <span className="block text-[11px] text-slate-500">One product from {entry.comboName}</span>}
+                      </span>
+                      <span className="shrink-0 text-slate-500">{done ? 'all returned' : `${entry.ordered - entry.remaining > 0 ? `${entry.remaining} of ` : ''}${entry.ordered} ${entry.wholeCombo ? 'set' : 'unit'}${entry.ordered === 1 ? '' : 's'}`}</span>
+                    </button>
+                    {on && entry.remaining > 1 && (
+                      <div className="mr-2 flex shrink-0 items-center gap-1.5">
+                        <label htmlFor={`return-quantity-${entry.key}`} className="text-[11px] font-bold text-slate-600">Qty</label>
+                        <NumberInput id={`return-quantity-${entry.key}`} type="number" min={1} max={entry.remaining} value={picks[entry.key]} onChange={(event) => setPickQuantity(entry.key, Number(event.target.value), entry.remaining)}
+                          aria-label={`Quantity of ${entry.productName} returned`} className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+                      </div>
+                    )}
+                  </div>
                 ); })}
               </div>
-              {errors.product && <p className="mt-1 text-[11px] font-medium text-rose-600">{errors.product}</p>}
-              {item && remaining > 1 && (
-                <div className="mt-2 max-w-[160px]">
-                  <label htmlFor="return-quantity" className="mb-1 block font-bold text-slate-700">Quantity returned</label>
-                  <NumberInput id="return-quantity" type="number" min={1} max={remaining} value={quantity} onChange={(event) => setQuantity(Math.round(Number(event.target.value)) || 1)} className={`${field} ${errors.quantity ? 'border-rose-400' : ''}`} />
-                  {errors.quantity && <p className="mt-1 text-[11px] font-medium text-rose-600">{errors.quantity}</p>}
-                </div>
-              )}
-              {item && alreadyReturned > 0 && <p className="mt-1 text-[11px] text-amber-700">{alreadyReturned} of {item.ordered} already returned on this order.</p>}
+              {errors.product && <p className="mt-1 text-[11px] font-medium text-rose-600" role="alert">{errors.product}</p>}
+              {pickedCount > 0 && <p className="mt-1.5 text-[11px] text-slate-600">{pickedCount} {pickedCount === 1 ? 'product' : 'products'} · {pickedUnits} {pickedUnits === 1 ? 'unit' : 'units'} in this return. They are logged as one return and share the reason, date and resolution below.</p>}
             </section>
           </>
         )}

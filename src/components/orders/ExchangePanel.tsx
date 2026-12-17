@@ -7,6 +7,7 @@ import { Link2, Minus, PackagePlus, Plus, Repeat, Search, Trash2 } from 'lucide-
 import { db } from '@/lib/db/db-service';
 import { canWorkOrders } from '@/lib/permissions';
 import type { ReturnEntry } from '@/lib/types';
+import { linesComingBack } from '@/lib/order-tickets';
 import { phoneDigits } from '@/lib/customer-lookup';
 import { displayDocumentId } from '@/lib/document-ids';
 import { activeOrderOptionNames } from '@/lib/order-options';
@@ -35,9 +36,18 @@ export default function ExchangePanel({ ret, onClose, onDone }: ExchangePanelPro
   const original = ret.orderId ? db.getOrderById(ret.orderId) : undefined;
   const canCreate = !!original && canWorkOrders(db.getCurrentUser(), 'CREATE');
   const [modeChoice, setMode] = useState<'CREATE' | 'LINK' | null>(null);
-  const sameProduct = db.getProducts('ALL').find((product) => product.id === ret.productId) || db.getCombos('ALL').find((combo) => combo.id === ret.productId);
-  const [items, setItems] = useState<{ productId: string; productName: string; brandCode: string; quantity: number }[]>(
-    sameProduct ? [{ productId: sameProduct.id, productName: sameProduct.name, brandCode: sameProduct.brandCode, quantity: ret.quantity || 1 }] : []);
+  // The replacement starts as the same products that came back (a return can hold several).
+  const backLines = linesComingBack(ret);
+  const [items, setItems] = useState<{ productId: string; productName: string; brandCode: string; quantity: number }[]>(() => {
+    const out: { productId: string; productName: string; brandCode: string; quantity: number }[] = [];
+    for (const line of backLines) {
+      const same = db.getProducts('ALL').find((product) => product.id === line.productId) || db.getCombos('ALL').find((combo) => combo.id === line.productId);
+      if (!same) continue;
+      const prior = out.find((entry) => entry.productId === same.id);
+      if (prior) prior.quantity += line.quantity || 1; else out.push({ productId: same.id, productName: same.name, brandCode: same.brandCode, quantity: line.quantity || 1 });
+    }
+    return out;
+  });
   const [amount, setAmount] = useState('0');
   const [deliveryMethod, setDeliveryMethod] = useState(original?.deliveryMethod || '');
   const [notes, setNotes] = useState('');
@@ -93,7 +103,7 @@ export default function ExchangePanel({ ret, onClose, onDone }: ExchangePanelPro
   );
 
   return (
-    <SlideOverPanel isOpen onClose={isSubmitting ? () => {} : onClose} width="lg" title="Exchange" subtitle={`${ret.quantity}× ${ret.productName} returned by ${ret.customerName} · ${ret.reasonCategory}`} footer={footer}>
+    <SlideOverPanel isOpen onClose={isSubmitting ? () => {} : onClose} width="lg" title="Exchange" subtitle={`${backLines.map((line) => `${line.quantity}× ${line.productName}`).join(', ')} returned by ${ret.customerName} · ${ret.reasonCategory}`} footer={footer}>
       <div className="space-y-5 p-5 text-xs">
         <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="How to record the exchange">
           {([['CREATE', 'Create replacement order', 'Pre-filled from the original order', Repeat], ['LINK', 'Link an existing order', 'The replacement was already entered', Link2]] as const).map(([value, title, hint, Icon]) => (

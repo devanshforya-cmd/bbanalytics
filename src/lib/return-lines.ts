@@ -1,4 +1,5 @@
 import type { Combo, Order, ReturnEntry } from './types';
+import type { TicketLine } from './order-tickets';
 
 /** One thing that can come back from an order: a product, a whole combo, or one product out of a combo. */
 export interface ReturnableLine {
@@ -57,4 +58,42 @@ export function returnableLines(order: Pick<Order, 'id' | 'items' | 'brandCode'>
 /** How a return names what came back: "Rosemary Shampoo (from Hair Care Pair)". */
 export function returnedProductLabel(entry: Pick<ReturnEntry, 'productName' | 'comboName'>): string {
   return entry.comboName ? `${entry.productName} (from ${entry.comboName})` : entry.productName;
+}
+
+/** What staff ticked on the form: line key to the quantity coming back. */
+export type ReturnPicks = Record<string, number>;
+
+/**
+ * Turn the products ticked on the return form into ticket lines, or say what is wrong.
+ * Each ticked line must have units left to return, and a whole combo shares its products with the
+ * single-product lines of that combo, so the two are checked together.
+ */
+export function buildReturnLines(available: ReturnableLine[], picks: ReturnPicks): { lines: TicketLine[]; problem?: string } {
+  const chosen = available.filter((line) => line.key in picks);
+  if (!chosen.length) return { lines: [], problem: 'Choose which products came back.' };
+  const lines: TicketLine[] = [];
+  for (const line of chosen) {
+    const quantity = picks[line.key];
+    const label = line.wholeCombo ? `Whole combo ${line.productName}` : line.productName;
+    if (line.remaining < 1) return { lines: [], problem: `${label}: every unit on this order has already been returned.` };
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > line.remaining) return { lines: [], problem: `${label}: enter a quantity between 1 and ${line.remaining}.` };
+    lines.push({
+      productId: line.productId, productName: line.productName, brandCode: line.brandCode, kind: 'BACK', quantity,
+      ...(line.comboId ? { comboId: line.comboId, comboName: line.comboName } : {}),
+    });
+  }
+  // A whole combo uses up one of every product inside it: together with single products of the same combo it cannot exceed what is left.
+  for (const whole of chosen.filter((line) => line.wholeCombo)) {
+    const sets = picks[whole.key];
+    for (const part of available.filter((line) => line.comboId === whole.productId && line.key in picks)) {
+      const perSet = whole.ordered ? part.ordered / whole.ordered : 1;
+      if (sets * perSet + picks[part.key] > part.remaining) return { lines: [], problem: `${part.productName}: only ${part.remaining} left to return, and the whole combo ${whole.productName} already includes it. Return the whole combo or the single products, not both.` };
+    }
+  }
+  return { lines };
+}
+
+/** "2× Body Wash, 1× Shampoo (from Hair Care Pair)". */
+export function describeReturnLines(lines: Pick<TicketLine, 'quantity' | 'productName' | 'comboName'>[]): string {
+  return lines.map((line) => `${line.quantity}× ${returnedProductLabel(line)}`).join(', ');
 }

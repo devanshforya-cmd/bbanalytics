@@ -3803,7 +3803,7 @@ export class DatabaseService {
       ticketType: type, stage, expectGoodsBack: ret.expectGoodsBack ?? true,
       ...(resolutionType && stage === 'RESOLVED' && !ret.resolution ? { resolution: { type: resolutionType, dateAd: ret.dateAd, by: this.currentUser.fullName } } : {}),
       ...(stage === 'RESOLVED' && !ret.resolvedDateAd ? { resolvedDateAd: getTodayAd() } : {}),
-      timeline: ret.timeline || [{ at: now, by: this.currentUser.fullName, stage, note: `${TICKET_TYPE_LABEL[type]} logged: ${ret.quantity}× ${ret.productName} (${ret.reasonCategory}).` }],
+      timeline: ret.timeline || [{ at: now, by: this.currentUser.fullName, stage, note: `${TICKET_TYPE_LABEL[type]} logged: ${ret.lines && ret.lines.length > 1 ? ret.lines.map((line) => `${line.quantity}× ${line.productName}`).join(', ') : `${ret.quantity}× ${ret.productName}`} (${ret.reasonCategory}).` }],
       id: this.generateId('ret_item'),
       createdAt: now,
     };
