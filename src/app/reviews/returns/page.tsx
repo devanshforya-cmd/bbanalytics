@@ -10,7 +10,7 @@ import Link from '@/components/common/AccessLink';
 import { db } from '@/lib/db/db-service';
 import Breadcrumbs from '@/components/common/Breadcrumbs';
 import PageGuard from '@/components/common/PageGuard';
-import { ReturnEntry, ReturnReason, BrandCode, OrderPlatform } from '@/lib/types';
+import { ReturnEntry, BrandCode, OrderPlatform } from '@/lib/types';
 import {
   getTodayAd,
   getTodayBs,
@@ -56,17 +56,6 @@ import {
   Eye,
 } from 'lucide-react';
 
-const ACTUAL_RETURN_REASONS: ReturnReason[] = [
-  'Damage',
-  'Wrong product sent',
-  'Product not as described',
-  'Allergic reaction',
-  'Quality defect',
-  'Size issue',
-  'Color mismatch',
-  'Changed mind',
-];
-
 const RESOLUTION_OPTIONS: Array<'Exchanged' | 'Refunded' | 'Pending' | 'Rejected'> = [
   'Exchanged',
   'Refunded',
@@ -77,6 +66,8 @@ const RESOLUTION_OPTIONS: Array<'Exchanged' | 'Refunded' | 'Pending' | 'Rejected
 export default function ReturnsPage() {
   const router = useRouter();
   const [returnsList, setReturnsList] = useState<ReturnEntry[]>(db.getReturns());
+  // The reasons to filter by: the standard ones, any staff added, and archived ones that saved returns still use.
+  const reasonOptions = useMemo(() => db.getReturnReasons(true).filter((row) => !row.isArchived || returnsList.some((entry) => entry.reasonCategory === row.name)).map((row) => row.name), [returnsList]);
   const [tickets, setTickets] = useState<ReturnEntry[]>(() => db.getOrderIssues());
   const [view, setView] = useState<'tickets' | 'returns' | 'reports'>('tickets');
   const [openTicketId, setOpenTicketId] = useState<string | null>(null);
@@ -344,7 +335,7 @@ export default function ReturnsPage() {
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 outline-none"
             >
               <option value="ALL">All return reasons</option>
-              {ACTUAL_RETURN_REASONS.map((r) => (
+              {reasonOptions.map((r) => (
                 <option key={r} value={r}>
                   {r}
                 </option>

@@ -1102,7 +1102,18 @@ export type ReturnReason =
   /** Our side, logged as order-issue tickets rather than customer returns. */
   | 'Short shipped'
   | 'Wrong item packed'
-  | 'Returned to origin';
+  | 'Returned to origin'
+  /** Reasons staff added in Settings or on the return form are plain text too. */
+  | (string & Record<never, never>);
+
+/** A reason offered on the return form: the standard ones plus any staff added. Saved returns keep the text they were logged with. */
+export interface ReturnReasonOption {
+  id: string;
+  name: string;
+  isArchived: boolean;
+  createdBy?: string;
+  createdAt: string;
+}
 
 export interface ReturnEntry {
   id: string;

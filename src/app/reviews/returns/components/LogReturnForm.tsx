@@ -2,7 +2,7 @@
 
 import NumberInput from '@/components/common/NumberInput';
 import React, { useRef, useState } from 'react';
-import { AlertTriangle, Camera, Check } from 'lucide-react';
+import { AlertTriangle, Camera, Check, Plus } from 'lucide-react';
 import { db } from '@/lib/db/db-service';
 import { canPerform, canWorkOrders, hasAccess } from '@/lib/permissions';
 import type { Order, ReturnEntry, ReturnReason } from '@/lib/types';
@@ -25,7 +25,6 @@ import { isCustomerReturn } from '@/lib/order-tickets';
 import { waitingExchangeOrders } from '@/lib/exchange';
 
 const field = 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100';
-const REASONS: ReturnReason[] = ['Damage', 'Wrong product sent', 'Product not as described', 'Allergic reaction', 'Quality defect', 'Size issue', 'Color mismatch', 'Changed mind'];
 const RESOLUTIONS: ReturnEntry['orderStatus'][] = ['Pending', 'Exchanged', 'Refunded', 'Returned', 'Rejected'];
 
 export interface SavedReturnSummary { returnId: string; resolution: ReturnEntry['orderStatus']; customerName: string; customerPhone: string; productId: string; productName: string; isSerialReturner: boolean; timeToReturnDays: number; exchangeLinked?: boolean }
@@ -55,6 +54,10 @@ export default function LogReturnForm({ onClose, onSaved, onViewCustomer, initia
   // The products that came back, each with how many units: line key to quantity.
   const [picks, setPicks] = useState<ReturnPicks>(() => firstPicks(initialOrder));
   const [reason, setReason] = useState<ReturnReason | ''>('');
+  // Reasons are a shared list: staff add a missing one here and it is saved for everyone.
+  const [reasons, setReasons] = useState(() => db.getReturnReasons().map((entry) => entry.name));
+  const [addingReason, setAddingReason] = useState(false);
+  const [newReason, setNewReason] = useState('');
   const [returnAd, setReturnAd] = useState(getTodayAd());
   const [returnBs, setReturnBs] = useState(getTodayBs());
   const [resolution, setResolution] = useState<ReturnEntry['orderStatus']>(exchangeOrder ? 'Exchanged' : 'Pending');
@@ -87,6 +90,17 @@ export default function LogReturnForm({ onClose, onSaved, onViewCustomer, initia
     if (next.link !== 'LINKED') { pickOrder(null); return; }
     const own = db.getOrders('ALL').filter((entry) => phoneDigits(entry.customerPhone) === phoneDigits(next.phone) && !entry.exchangeRequested);
     pickOrder(own.length === 1 ? own[0] : null);
+  };
+  const addReason = () => {
+    const text = newReason.trim().replace(/\s+/g, ' ');
+    if (!text) return;
+    try {
+      const made = db.addReturnReason(text);
+      setReasons(db.getReturnReasons().map((entry) => entry.name));
+      setReason(made.name); setErrors((current) => ({ ...current, reason: '' }));
+      setNewReason(''); setAddingReason(false);
+      toast.success(`Added "${made.name}" to the return reasons`);
+    } catch (problem) { toast.error(problem instanceof Error ? problem.message : 'The reason could not be added.'); }
   };
   const togglePick = (entry: (typeof lines)[number]) => {
     setErrors((current) => ({ ...current, product: '' }));
@@ -227,12 +241,25 @@ export default function LogReturnForm({ onClose, onSaved, onViewCustomer, initia
 
         <section>
           <p className="mb-2 text-[11px] font-bold text-slate-500">3 · Reason</p>
-          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Return reason">
-            {REASONS.map((entry) => (
+          <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Return reason">
+            {reasons.map((entry) => (
               <button key={entry} type="button" role="radio" aria-checked={reason === entry} onClick={() => { setReason(entry); setErrors((current) => ({ ...current, reason: '' })); }}
                 className={`rounded-xl border px-3 py-1.5 font-bold transition ${reason === entry ? 'border-blue-500 bg-blue-600 text-white' : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300'}`}>{entry}</button>
             ))}
+            {/* A reason chosen earlier that is no longer on the list (archived while the form was open) stays selectable. */}
+            {reason && !reasons.includes(reason) && <button type="button" role="radio" aria-checked className="rounded-xl border border-blue-500 bg-blue-600 px-3 py-1.5 font-bold text-white">{reason}</button>}
+            {!addingReason && (
+              <button type="button" onClick={() => setAddingReason(true)} className="inline-flex items-center gap-1 rounded-xl border border-dashed border-blue-400 bg-white px-3 py-1.5 font-bold text-blue-700 hover:bg-blue-50"><Plus className="h-3.5 w-3.5" /> Add a reason</button>
+            )}
           </div>
+          {addingReason && (
+            <form className="mt-2 flex gap-2" onSubmit={(event) => { event.preventDefault(); addReason(); }}>
+              <input autoFocus aria-label="New return reason" value={newReason} maxLength={60} onChange={(event) => setNewReason(event.target.value)} placeholder="Type the reason, e.g. Leaked in transit" className={field} />
+              <button type="submit" disabled={!newReason.trim()} className="btn btn-primary shrink-0 disabled:cursor-not-allowed disabled:bg-blue-300">Add</button>
+              <button type="button" onClick={() => { setAddingReason(false); setNewReason(''); }} className="btn btn-secondary shrink-0">Cancel</button>
+            </form>
+          )}
+          {addingReason && <p className="mt-1 text-[11px] text-slate-500">Saved for everyone, so the next return can pick it. An admin can rename or archive it in Settings → Lists.</p>}
           {errors.reason && <p className="mt-1 text-[11px] font-medium text-rose-600">{errors.reason}</p>}
           {reason === 'Wrong product sent' && <p className="mt-2 rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-[11px] text-orange-900">If we packed the wrong product, cancel and use <strong>Log packing error</strong> instead. That keeps it off the customer’s return count and karma, and tracks what should have been sent.</p>}
         </section>

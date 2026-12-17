@@ -28,6 +28,7 @@ import { findRouteConflicts, holderNames, type RouteConflict } from '../route-co
 import { buildRtoTicket, canClose, isCustomerReturn, legacyStatusFor, resolutionFromLegacy, returnRowsForMetrics, ticketLinesOf, ticketStageOf, ticketTypeOf, validateReceipt, validateTicketLines, OPEN_STAGES, RESOLUTION_LABEL, TICKET_STAGE_LABEL, TICKET_TYPE_LABEL, type GoodsCondition, type TicketEvent, type TicketFault, type TicketLine, type TicketResolutionType, type TicketStage, type TicketType } from '../order-tickets';
 import { DEFAULT_BANKS } from '../banks';
 import { DEFAULT_PURCHASE_PLATFORMS } from '../purchase-platforms';
+import { DEFAULT_RETURN_REASONS } from '../return-reasons';
 import { autoDeliverTimeFor, startsDispatched } from '../order-auto-flow';
 import { DEFAULT_DOCUMENT_TYPES } from '../document-types';
 import { DEFAULT_CONTENT_PLATFORMS, DEFAULT_FAILURE_REASONS, DEFAULT_REACH_OUT_PLATFORMS, collaborationProblem, lookupId, sameName } from '../marketing';
@@ -98,6 +99,7 @@ import {
   FailureReason,
   Bank,
   PurchasePlatform,
+  ReturnReasonOption,
   SaleCampaign,
   UserPreferenceRecord,
   DeliveryAttempt,
@@ -185,6 +187,7 @@ export class DatabaseService {
   private failureReasons: FailureReason[] = [];
   private banks: Bank[] = [];
   private purchasePlatforms: PurchasePlatform[] = [];
+  private returnReasons: ReturnReasonOption[] = [];
   private campaigns: SaleCampaign[] = [];
   private customerCalls: CustomerCall[] = [];
   private staffLeaves: StaffLeave[] = [];
@@ -523,7 +526,7 @@ export class DatabaseService {
         if (parsed.comparisonMode) this.comparisonMode = parsed.comparisonMode;
         if (parsed.influencers) this.influencers = parsed.influencers;
         if (parsed.influencerContent) this.influencerContent = parsed.influencerContent;
-        for (const key of ['marketingSends', 'influencerNiches', 'marketingOptions', 'failureReasons', 'userPreferences', 'campaigns', 'customerCalls', 'banks', 'purchasePlatforms', 'staffLeaves', 'beatCatchUps'] as const) if (Array.isArray(parsed[key])) (this as any)[key] = parsed[key];
+        for (const key of ['marketingSends', 'influencerNiches', 'marketingOptions', 'failureReasons', 'userPreferences', 'campaigns', 'customerCalls', 'banks', 'purchasePlatforms', 'returnReasons', 'staffLeaves', 'beatCatchUps'] as const) if (Array.isArray(parsed[key])) (this as any)[key] = parsed[key];
         if (parsed.brandPrefixes && typeof parsed.brandPrefixes === 'object') this.brandPrefixes = parsed.brandPrefixes;
         if (parsed.followUpPlan) { try { this.followUpPlan = validateFollowUpPlan(parsed.followUpPlan); } catch { /* keep default */ } }
         if (Array.isArray(parsed.dashboardTemplates)) { try { this.dashboardTemplates = cleanTemplates(parsed.dashboardTemplates); } catch { /* ignore an old copy */ } }
@@ -690,6 +693,7 @@ export class DatabaseService {
         failureReasons: this.failureReasons,
         banks: this.banks,
         purchasePlatforms: this.purchasePlatforms,
+        returnReasons: this.returnReasons,
         userPreferences: this.userPreferences,
         campaigns: this.campaigns,
         customerCalls: this.customerCalls,
@@ -3638,6 +3642,33 @@ export class DatabaseService {
     return this.addLookup('purchasePlatforms', 'platform', name, this.getPurchasePlatforms(true)) as PurchasePlatform;
   }
 
+  /**
+   * Reasons offered on the return form: the standard ones in their usual order, then any staff added.
+   * A reason already used on a saved return stays available (and filterable) even if it was never added to the list.
+   */
+  public getReturnReasons(includeArchived = false): ReturnReasonOption[] {
+    const saved = this.returnReasons;
+    const merged: ReturnReasonOption[] = [];
+    for (const name of DEFAULT_RETURN_REASONS) {
+      const id = lookupId('return-reason', name);
+      const kept = saved.find((row) => row.id === id);
+      if (kept) merged.push(kept);
+      else if (!saved.some((row) => sameName(row.name, name))) merged.push({ id, name, isArchived: false, createdAt: '' });
+    }
+    for (const row of saved) if (!merged.includes(row)) merged.push(row);
+    // Our own packing-error and RTO tickets use their own wording; only customer returns add reasons here.
+    for (const entry of this.returns) {
+      const name = (entry.reasonCategory || '').trim();
+      if (name && isCustomerReturn(entry) && !merged.some((row) => sameName(row.name, name))) merged.push({ id: lookupId('return-reason', name), name, isArchived: false, createdAt: '' });
+    }
+    return includeArchived ? merged : merged.filter((row) => !row.isArchived);
+  }
+
+  /** Adds the reason if the name is new (case ignored) and returns it; returns the existing one otherwise. */
+  public addReturnReason(name: string): ReturnReasonOption {
+    return this.addLookup('returnReasons', 'return-reason', name, this.getReturnReasons(true)) as ReturnReasonOption;
+  }
+
   public getOpenDeliveryFailure(orderId: string): DeliveryFailure | undefined {
     return this.deliveryFailures.find((df) => df.orderId === orderId && (!df.status || df.status === 'FAILED' || df.status === 'REATTEMPT_SCHEDULED'));
   }
@@ -5600,7 +5631,7 @@ export class DatabaseService {
 
   // ----- Shared lists: niches, reach-out platforms, content platforms, failure reasons -----
 
-  private addLookup(collection: 'influencerNiches' | 'marketingOptions' | 'failureReasons' | 'banks' | 'purchasePlatforms', prefix: string, rawName: string, existing: { id: string; name: string; isArchived: boolean; list?: string }[], extra: Record<string, unknown> = {}) {
+  private addLookup(collection: 'influencerNiches' | 'marketingOptions' | 'failureReasons' | 'banks' | 'purchasePlatforms' | 'returnReasons', prefix: string, rawName: string, existing: { id: string; name: string; isArchived: boolean; list?: string }[], extra: Record<string, unknown> = {}) {
     const name = rawName.trim().replace(/\s+/g, ' ');
     if (!name) throw new Error('Enter a name.');
     if (name.length > 60) throw new Error('Use a name of at most 60 characters.');
@@ -5615,7 +5646,7 @@ export class DatabaseService {
     return row;
   }
 
-  private saveLookup(collection: 'influencerNiches' | 'marketingOptions' | 'failureReasons' | 'banks' | 'purchasePlatforms', row: { id: string; name: string; isArchived: boolean }) {
+  private saveLookup(collection: 'influencerNiches' | 'marketingOptions' | 'failureReasons' | 'banks' | 'purchasePlatforms' | 'returnReasons', row: { id: string; name: string; isArchived: boolean }) {
     const list = (this as any)[collection] as { id: string }[];
     const index = list.findIndex((entry) => entry.id === row.id);
     if (index < 0) list.push({ ...row }); else list[index] = { ...list[index], ...row };
@@ -5635,10 +5666,10 @@ export class DatabaseService {
     return this.influencers.filter((inf) => (inf.nicheIds || []).includes(id)).length;
   }
 
-  public renameLookup(collection: 'influencerNiches' | 'marketingOptions' | 'failureReasons' | 'banks' | 'purchasePlatforms', id: string, rawName: string): void {
+  public renameLookup(collection: 'influencerNiches' | 'marketingOptions' | 'failureReasons' | 'banks' | 'purchasePlatforms' | 'returnReasons', id: string, rawName: string): void {
     const name = rawName.trim().replace(/\s+/g, ' ');
     if (!name || name.length > 60) throw new Error('Enter a name of at most 60 characters.');
-    const all: { id: string; name: string; isArchived: boolean; list?: string }[] = collection === 'failureReasons' ? this.getFailureReasons(true) : collection === 'banks' ? this.getBanks(true) : collection === 'purchasePlatforms' ? this.getPurchasePlatforms(true)
+    const all: { id: string; name: string; isArchived: boolean; list?: string }[] = collection === 'failureReasons' ? this.getFailureReasons(true) : collection === 'banks' ? this.getBanks(true) : collection === 'purchasePlatforms' ? this.getPurchasePlatforms(true) : collection === 'returnReasons' ? this.getReturnReasons(true)
       : collection === 'influencerNiches' ? this.influencerNiches : this.getAllMarketingOptions();
     const row = all.find((entry) => entry.id === id);
     if (!row) throw new Error('This entry no longer exists.');
@@ -5646,8 +5677,8 @@ export class DatabaseService {
     this.saveLookup(collection, { ...row, name });
   }
 
-  public setLookupArchived(collection: 'influencerNiches' | 'marketingOptions' | 'failureReasons' | 'banks' | 'purchasePlatforms', id: string, isArchived: boolean): void {
-    const all: { id: string; name: string; isArchived: boolean }[] = collection === 'failureReasons' ? this.getFailureReasons(true) : collection === 'banks' ? this.getBanks(true) : collection === 'purchasePlatforms' ? this.getPurchasePlatforms(true)
+  public setLookupArchived(collection: 'influencerNiches' | 'marketingOptions' | 'failureReasons' | 'banks' | 'purchasePlatforms' | 'returnReasons', id: string, isArchived: boolean): void {
+    const all: { id: string; name: string; isArchived: boolean }[] = collection === 'failureReasons' ? this.getFailureReasons(true) : collection === 'banks' ? this.getBanks(true) : collection === 'purchasePlatforms' ? this.getPurchasePlatforms(true) : collection === 'returnReasons' ? this.getReturnReasons(true)
       : collection === 'influencerNiches' ? this.influencerNiches : this.getAllMarketingOptions();
     const row = all.find((entry) => entry.id === id);
     if (!row) throw new Error('This entry no longer exists.');

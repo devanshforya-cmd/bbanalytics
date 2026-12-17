@@ -8,7 +8,7 @@ import { syncManager } from '@/lib/offline-sync';
 import ConfirmModal from '@/components/common/ConfirmModal';
 import { toast } from '@/components/common/Toast';
 
-type Collection = 'influencerNiches' | 'marketingOptions' | 'failureReasons' | 'banks' | 'purchasePlatforms';
+type Collection = 'influencerNiches' | 'marketingOptions' | 'failureReasons' | 'banks' | 'purchasePlatforms' | 'returnReasons';
 interface Row { id: string; name: string; isArchived: boolean; usage?: number }
 interface Section { key: string; title: string; description: string; collection: Collection; noun: string; rows: () => Row[]; add: (name: string) => void; niche?: boolean }
 
@@ -36,6 +36,8 @@ export default function ListsSettings() {
       rows: () => db.getMarketingOptions('CONTENT_PLATFORM', true), add: (name) => { db.addMarketingOption('CONTENT_PLATFORM', name); } },
     { key: 'reason', title: 'Delivery failure reasons', description: 'Reasons offered on the delivery failure form. Saved failures keep the reason they were logged with.', collection: 'failureReasons', noun: 'reason',
       rows: () => db.getFailureReasons(true), add: (name) => { db.addFailureReason(name); } },
+    { key: 'return', title: 'Return reasons', description: 'Reasons offered when logging a product return. Staff can add one on the form while logging a return. Saved returns keep the reason they were logged with, and reports group by it.', collection: 'returnReasons', noun: 'return reason',
+      rows: () => db.getReturnReasons(true), add: (name) => { db.addReturnReason(name); } },
     { key: 'bank', title: 'Banks', description: 'Banks offered on cheque forms. Staff can add a bank while entering a cheque. Saved cheques keep the bank name they were entered with.', collection: 'banks', noun: 'bank',
       rows: () => db.getBanks(true), add: (name) => { db.addBank(name); } },
     { key: 'platform', title: 'Purchase platforms', description: 'Where a customer bought from, offered on feedback and complaint forms next to your own sales channels. Staff can add one while logging an entry. Saved entries keep the name they were logged with.', collection: 'purchasePlatforms', noun: 'platform',
