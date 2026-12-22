@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/db/supabase-server';
 import { normalizePhoneNumber } from '@/lib/auth-utils';
 import { verifyPassword } from '@/lib/password-utils';
-import { createSessionToken, AUTH_SESSION_COOKIE, AUTH_SESSION_MAX_AGE_SECONDS, getAuthSessionSecret, secureSessionCookie } from '@/lib/auth-session';
+import { createSessionToken, AUTH_SESSION_COOKIE, sessionMaxAgeSeconds, getAuthSessionSecret, secureSessionCookie } from '@/lib/auth-session';
 import { leadsPeopleInDb } from '@/lib/db/team-lead';
 import { rateLimitCheck, rateLimitRecordFailure, rateLimitReset } from '@/lib/rate-limit';
 import { isLocalPreviewAuthEnabled, LOCAL_PREVIEW_USER, matchesLocalPreviewCredentials } from '@/lib/local-preview-auth';
@@ -87,7 +87,7 @@ export async function POST(request: NextRequest) {
       secure: false,
       sameSite: 'lax',
       path: '/',
-      maxAge: AUTH_SESSION_MAX_AGE_SECONDS,
+      maxAge: sessionMaxAgeSeconds(),
     });
     return response;
   }
@@ -140,7 +140,7 @@ export async function POST(request: NextRequest) {
       secure: secureSessionCookie(request),
       sameSite: 'lax',
       path: '/',
-      maxAge: AUTH_SESSION_MAX_AGE_SECONDS,
+      maxAge: sessionMaxAgeSeconds(),
     });
     return response;
   } catch (error) {

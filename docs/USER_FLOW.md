@@ -4,7 +4,7 @@ Updated for the recovery release, 27 October 2026. This describes the implemente
 
 ## Sign-in and permissions
 
-A Super Admin creates staff accounts in Settings → Staff & Roles, assigns brands and a reporting manager, and grants each feature and action. Staff sign in using email or Nepal mobile number and their password. The server issues a 24-hour HTTP-only session and rechecks the current account on every protected API request. Deactivating an account blocks subsequent requests. Login attempts are limited using shared Supabase storage, with a local preview limiter only for preview mode.
+A Super Admin creates staff accounts in Settings → Staff & Roles, assigns brands and a reporting manager, and grants each feature and action. Staff sign in using email or Nepal mobile number and their password. The server issues an HTTP-only session that ends at 12:00 am Nepal time that night (so everyone starts each morning with a fresh sign-in; open tabs sign out at that moment and warn in the last ten minutes), and rechecks the current account on every protected API request. Deactivating an account blocks subsequent requests. Login attempts are limited using shared Supabase storage, with a local preview limiter only for preview mode.
 
 Hidden features disappear from navigation, search categories, dashboard sections, mobile shortcuts and guarded pages. Typing a hidden route redirects to an allowed page. Server reads and writes independently enforce feature, action, brand and OWN/TEAM/ALL restrictions. TEAM includes reporting descendants. Catalog/store data needed for an allowed field operation can be loaded without granting its management screen. Users cannot choose another officer's identity when sending GPS coordinates.
 

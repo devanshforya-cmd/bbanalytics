@@ -3,8 +3,9 @@
 import BrandLogo from '@/components/layout/BrandLogo';
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, ArrowRight, Eye, EyeOff, Lock, Mail, Phone, ShieldAlert } from 'lucide-react';
+import { AlertCircle, ArrowRight, Clock, Eye, EyeOff, Lock, Mail, Phone, ShieldAlert } from 'lucide-react';
 import { loginWithMobile, getSessionUser, getRedirectPathForUser } from '@/lib/auth';
+import { consumeSignOutNotice, type SignOutReason } from '@/lib/session-window';
 import { LOGIN_WARN_AFTER_FAILURES, clearLoginGuard, formatCountdown, readLoginGuard, recordLoginFailure, recordLoginLock, secondsUntil, type LoginGuard } from '@/lib/login-lockout';
 
 export default function LoginPage() {
@@ -16,6 +17,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [guard, setGuard] = useState<LoginGuard>({ failures: 0, firstFailureAt: 0, lockedUntil: 0 });
   const [now, setNow] = useState(() => Date.now());
+  const [signedOut, setSignedOut] = useState<SignOutReason | null>(null);
 
   // Remember wrong attempts for this tab so the warning and countdown survive a reload.
   useEffect(() => { setGuard(readLoginGuard(window.sessionStorage)); }, []);
@@ -40,6 +42,9 @@ export default function LoginPage() {
       window.location.href = getRedirectPathForUser(existing);
     }
   }, []);
+
+  // Why the person is back here, if they were signed out rather than arriving fresh. Runs after the check above, which can end an old sign-in.
+  useEffect(() => { setSignedOut(consumeSignOutNotice()); }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,6 +92,15 @@ export default function LoginPage() {
           <p className="mt-1.5 text-center text-[15px] text-slate-500">Use your work email or mobile number.</p>
 
           <form onSubmit={handleLogin} className="mt-7 w-full" noValidate>
+            {signedOut && !locked && (
+              <div role="status" className="mb-4 flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-3 text-[13px] text-blue-900">
+                <Clock className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" aria-hidden="true" />
+                <div>
+                  <p className="font-semibold">{signedOut === 'midnight' ? 'You were signed out at 12:00 am' : 'You were signed out'}</p>
+                  <p className="mt-1">{signedOut === 'midnight' ? 'Everyone is signed out every night at 12:00 am Nepal time. Sign in again to carry on; anything you had not sent yet is still kept for you.' : 'Your sign-in ended. Sign in again to carry on; anything you had not sent yet is still kept for you.'}</p>
+                </div>
+              </div>
+            )}
             {locked && (
               <div role="alert" className="mb-4 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-[13px] text-amber-900">
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
@@ -142,7 +156,7 @@ export default function LoginPage() {
               className="btn btn-primary mt-5 h-12 w-full rounded-xl text-[15px] disabled:opacity-70">
               {loading ? <><span className="bb-spinner" aria-hidden="true" /> Signing in…</> : locked ? <>Try again in {formatCountdown(lockSeconds)}</> : <>Sign in <ArrowRight aria-hidden="true" /></>}
             </button>
-            <p className="mt-4 text-center text-xs text-slate-500">You stay signed in for 24 hours on this device.</p>
+            <p className="mt-4 text-center text-xs text-slate-500">You stay signed in until 12:00 am Nepal time. Everyone is signed out then each night.</p>
           </form>
         </div>
       </div>

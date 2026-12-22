@@ -5,18 +5,22 @@ import { requireAuth } from '../src/lib/auth-guard.ts';
 import { requireCronAuth } from '../src/lib/cron-auth.ts';
 import { assertSyncSuccess } from '../src/lib/offline-sync.ts';
 
-test('Session tokens are signed, expire after 24 hours, and reject tampering', () => {
+test('Session tokens are signed, end at the next 12:00 am Nepal time, and reject tampering', () => {
   const secret = 'test-session-secret-with-at-least-32-bytes';
-  const now = 1_800_000_000_000;
+  const now = Date.parse('2027-01-15T04:00:00Z'); // 09:45 in Nepal
+  const midnight = Date.parse('2027-01-15T18:15:00Z'); // the next 12:00 am in Nepal (UTC+5:45)
   const token = createSessionToken('user-123', secret, now);
 
   assert.deepEqual(verifySessionToken(token, secret, now), {
     sub: 'user-123',
-    exp: Math.floor(now / 1000) + AUTH_SESSION_MAX_AGE_SECONDS,
+    exp: midnight / 1000,
+    iat: now / 1000,
   });
+  assert.ok(midnight - now < AUTH_SESSION_MAX_AGE_SECONDS * 1000);
   assert.equal(verifySessionToken(token, 'different-session-secret-with-32-bytes', now), null);
   assert.equal(verifySessionToken(`${token.slice(0, -1)}x`, secret, now), null);
-  assert.equal(verifySessionToken(token, secret, now + AUTH_SESSION_MAX_AGE_SECONDS * 1000 + 1), null);
+  assert.ok(verifySessionToken(token, secret, midnight - 1000), 'still signed in one second before midnight');
+  assert.equal(verifySessionToken(token, secret, midnight), null, 'signed out at 12:00 am');
 });
 
 test('API auth rejects caller-supplied user IDs and bearer IDs', async () => {

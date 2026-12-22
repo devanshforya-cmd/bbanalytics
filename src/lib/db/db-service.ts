@@ -29,6 +29,7 @@ import { buildRtoTicket, canClose, isCustomerReturn, legacyStatusFor, resolution
 import { DEFAULT_BANKS } from '../banks';
 import { DEFAULT_PURCHASE_PLATFORMS } from '../purchase-platforms';
 import { DEFAULT_RETURN_REASONS } from '../return-reasons';
+import { clampSessionEnd, nextSessionEnd, rememberSignOutNotice } from '../session-window';
 import { autoDeliverTimeFor, startsDispatched } from '../order-auto-flow';
 import { DEFAULT_DOCUMENT_TYPES } from '../document-types';
 import { DEFAULT_CONTENT_PLATFORMS, DEFAULT_FAILURE_REASONS, DEFAULT_REACH_OUT_PLATFORMS, collaborationProblem, lookupId, sameName } from '../marketing';
@@ -273,7 +274,7 @@ export class DatabaseService {
   private readSessionUser(): User | null {
     try {
       const session = JSON.parse(localStorage.getItem('bb_auth_user_session_v3') || 'null');
-      return session?.user?.id && session.expiresAt > Date.now() ? session.user as User : null;
+      return session?.user?.id && clampSessionEnd(Number(session.expiresAt), session.createdAt) > Date.now() ? session.user as User : null;
     } catch { return null; }
   }
   private cacheKey() { return this.activeUserId ? `bb_workspace_cache_v1:${this.activeUserId}` : null; }
@@ -408,6 +409,7 @@ export class DatabaseService {
       if (owner !== this.activeUserId || this.readSessionUser()?.id !== owner) return { success: false, syncedCount: 0, message: 'Account changed during sync.' };
       if (response.ok && result?.success && result.unchanged && known && result.tag === known) return { success: true, syncedCount: 0, message: 'Workspace data is up to date.' };
       if (response.status === 401 || response.status === 403) {
+        rememberSignOutNotice('ended');
         localStorage.removeItem('bb_auth_user_session_v3'); this.setSessionUser(null);
         window.location?.replace('/login');
         return { success: false, syncedCount: 0, message: 'Sign in again. Pending work has been kept for its owner.' };
@@ -1031,7 +1033,7 @@ export class DatabaseService {
         const sessionData = {
           user: safeUser,
           createdAt: now,
-          expiresAt: now + 24 * 60 * 60 * 1000,
+          expiresAt: nextSessionEnd(now),
           sessionId: `sess_${now}_${Math.random().toString(36).slice(2, 9)}`,
         };
         localStorage.setItem('bb_auth_user_session_v3', JSON.stringify(sessionData));

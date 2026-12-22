@@ -5,9 +5,9 @@ import { db } from './db/db-service';
 import { firstAllowedPath, hasAccess, isSuperAdmin } from './permissions';
 import { normalizePhoneNumber } from './auth-utils';
 import { resetNativeTracker } from './native-tracker';
+import { clampSessionEnd, nextSessionEnd, rememberSignOutNotice } from './session-window';
 
 const SESSION_KEY = 'bb_auth_user_session_v3';
-const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export { normalizePhoneNumber };
 
@@ -25,9 +25,30 @@ export function setAuthSession(user: User): void {
   const sessionData: UserSessionData = {
     user: safeUser,
     createdAt: now,
-    expiresAt: now + SESSION_MAX_AGE_MS,
+    // Every sign-in ends at 12:00 am Nepal time, the same moment the server stops accepting the session.
+    expiresAt: nextSessionEnd(now),
   };
   localStorage.setItem(SESSION_KEY, JSON.stringify(sessionData));
+}
+
+/** When this device's sign-in ends (ms): the stored end, or the first 12:00 am Nepal time after it was opened, whichever is first. */
+function storedSessionEnd(stored: Partial<UserSessionData>): number {
+  return clampSessionEnd(Number(stored.expiresAt), stored.createdAt);
+}
+
+/** When the signed-in person will be signed out (ms), or null when nobody is signed in on this device. */
+export function sessionEndsAt(): number | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null') as Partial<UserSessionData> | null;
+    return parsed && Number.isFinite(parsed.expiresAt) ? storedSessionEnd(parsed) : null;
+  } catch { return null; }
+}
+
+/** The nightly sign-out: leave a note for the sign-in page, then sign out like any other sign-out. */
+export function endSessionForTheNight(): void {
+  rememberSignOutNotice('midnight');
+  logout();
 }
 
 export async function loginWithMobile(
@@ -65,7 +86,7 @@ export async function confirmSessionWithServer(timeoutMs = 4000): Promise<{ user
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
-    if (response.status === 401 || response.status === 403) return { user: null, offline: false };
+    if (response.status === 401 || response.status === 403) { rememberSignOutNotice('ended'); return { user: null, offline: false }; }
     const result = await response.json().catch(() => null);
     if (!response.ok || !result?.user) return { user: getSessionUser(), offline: true };
     const fresh = result.user as User;
@@ -92,8 +113,10 @@ export function getSessionUser(): User | null {
       typeof user !== 'object' ||
       typeof user.id !== 'string' ||
       !Number.isFinite(parsed.expiresAt) ||
-      (parsed.expiresAt as number) <= Date.now()
+      storedSessionEnd(parsed) <= Date.now()
     ) {
+      // A valid sign-in that has run out was ended by the nightly sign-out: say so on the sign-in page.
+      if (user && typeof user === 'object' && typeof user.id === 'string' && Number.isFinite(parsed.expiresAt)) rememberSignOutNotice('midnight');
       localStorage.removeItem(SESSION_KEY);
       return null;
     }
@@ -114,8 +137,10 @@ export function getSessionUser(): User | null {
   }
 }
 
+let signingOut = false;
 export function logout(): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || signingOut) return;
+  signingOut = true;
   void (async () => {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 8000);
@@ -125,7 +150,7 @@ export function logout(): void {
     } catch { /* Clear local access even if the server is unreachable. */ }
     finally { window.clearTimeout(timeout); }
     // The phone's tracking key and anything not yet sent are cleared, so the next person on this phone starts clean.
-    await resetNativeTracker();
+    try { await resetNativeTracker(); } catch { /* Signing out must still finish if the phone tracker cannot be reached. */ }
     try {
       if ('serviceWorker' in navigator) {
         const registration = await navigator.serviceWorker.getRegistration('/sw.js');

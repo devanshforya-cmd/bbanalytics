@@ -17,6 +17,7 @@ import FieldGpsTracker from '@/components/common/FieldGpsTracker';
 import NativeTrackerSync from '@/components/common/NativeTrackerSync';
 import { confirmSessionWithServer, getSessionUser, logout } from '@/lib/auth';
 import { firstAllowedPath, hasAccess, isSuperAdmin, setActivePage } from '@/lib/permissions';
+import SessionEndWatcher from './SessionEndWatcher';
 import { OPEN_PATHS, OPEN_PREFIXES, PAGES, pageForPath } from '@/lib/access-catalog';
 import type { User } from '@/lib/types';
 import { db } from '@/lib/db/db-service';
@@ -48,7 +49,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     });
     const onUpdate = () => {
       const latest = getSessionUser();
-      if (!latest) { setAuthorized(false); router.replace('/login'); return; }
+      // Signed out while the page was open (the nightly sign-out, or another tab): sign out fully, including this phone's tracker.
+      if (!latest) { setAuthorized(false); logout(); return; }
       setUser(latest);
     };
     window.addEventListener('bb-db-updated', onUpdate);
@@ -133,6 +135,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         </main>
         <div className="app-chrome contents"><MobileNav pending={!confirmed} /></div>
       </div>
+      <SessionEndWatcher />
       <PWAInstallBanner />
       <UploadIndicator />
       <OfflineBar />

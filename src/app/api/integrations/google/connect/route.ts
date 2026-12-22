@@ -1,7 +1,7 @@
 import { requestOrigin } from '@/lib/request-origin';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireFeatureAccess } from '@/lib/auth-guard';
-import { AUTH_SESSION_COOKIE, AUTH_SESSION_MAX_AGE_SECONDS, getAuthSessionSecret, secureSessionCookie } from '@/lib/auth-session';
+import { AUTH_SESSION_COOKIE, sessionMaxAgeSeconds, getAuthSessionSecret, secureSessionCookie } from '@/lib/auth-session';
 import { isSuperAdmin } from '@/lib/permissions';
 import { createGoogleOAuthClient, googleOAuthConfiguration, GOOGLE_SCOPES, logGoogleFailure } from '@/lib/google-workspace';
 import { createGoogleState, GOOGLE_STATE_COOKIE, GOOGLE_STATE_TTL_SECONDS, isSameOriginGoogleMutation } from '@/lib/google-workspace-security';
@@ -21,7 +21,7 @@ export async function POST(request: NextRequest) {
     response.cookies.set(GOOGLE_STATE_COOKIE, state.cookie, { httpOnly: true, secure: secureSessionCookie(request), sameSite: 'lax', path: '/api/integrations/google', maxAge: GOOGLE_STATE_TTL_SECONDS });
     // Existing sessions issued before OAuth support may still carry SameSite=Strict.
     const sessionCookie = request.cookies.get(AUTH_SESSION_COOKIE)?.value;
-    if (sessionCookie) response.cookies.set(AUTH_SESSION_COOKIE, sessionCookie, { httpOnly: true, secure: secureSessionCookie(request), sameSite: 'lax', path: '/', maxAge: AUTH_SESSION_MAX_AGE_SECONDS });
+    if (sessionCookie) response.cookies.set(AUTH_SESSION_COOKIE, sessionCookie, { httpOnly: true, secure: secureSessionCookie(request), sameSite: 'lax', path: '/', maxAge: sessionMaxAgeSeconds() });
     return response;
   } catch (error) {
     logGoogleFailure('connect', error);

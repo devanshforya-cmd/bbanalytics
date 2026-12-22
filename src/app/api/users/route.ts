@@ -7,7 +7,7 @@ import { requireFeatureAccess } from '@/lib/auth-guard';
 import { isSuperAdmin } from '@/lib/permissions';
 import { hashPassword } from '@/lib/password-utils';
 import { passwordPolicyError } from '@/lib/password-policy';
-import { AUTH_SESSION_COOKIE, AUTH_SESSION_MAX_AGE_SECONDS, createSessionToken, getAuthSessionSecret, secureSessionCookie } from '@/lib/auth-session';
+import { AUTH_SESSION_COOKIE, sessionMaxAgeSeconds, createSessionToken, getAuthSessionSecret, secureSessionCookie } from '@/lib/auth-session';
 import { supabaseAdmin } from '@/lib/db/supabase-server';
 import { mapStoredUser, readStoredUsers, recordAccessChange } from '@/lib/db/server-workspace';
 import { normalizeAccessMap, resolveAccess } from '@/lib/roles';
@@ -106,7 +106,7 @@ async function save(request: Request, creating: boolean) {
     const secret = getAuthSessionSecret();
     if (!creating && id === auth.user.id && patch.password_hash && secret) {
       response.cookies.set(AUTH_SESSION_COOKIE, createSessionToken(id, secret, Date.now(), patch.password_hash), {
-        httpOnly: true, secure: secureSessionCookie(request), sameSite: 'lax', path: '/', maxAge: AUTH_SESSION_MAX_AGE_SECONDS,
+        httpOnly: true, secure: secureSessionCookie(request), sameSite: 'lax', path: '/', maxAge: sessionMaxAgeSeconds(),
       });
     }
     return response;
